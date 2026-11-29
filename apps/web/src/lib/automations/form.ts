@@ -5,6 +5,7 @@
 
 import type { z } from "zod";
 import {
+  AUTOMATION_TEXT_MAX_LENGTH,
   ACTION_KEYS,
   NEAR_RADIUS_DEFAULT_M,
   automationDefinitionSchema,
@@ -93,6 +94,11 @@ export interface AutomationForm {
 }
 
 /** Spanish labels of the condition fields, in the builder's order. */
+/** Provider text clipped to what the schema accepts (maxLength only bounds typing). */
+export function clipText(value: string | null | undefined): string {
+  return (value ?? "").slice(0, AUTOMATION_TEXT_MAX_LENGTH);
+}
+
 export const CONDITION_FIELD_LABELS: Record<ConditionField, string> = {
   description: "Descripción",
   amount: "Monto",
