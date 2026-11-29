@@ -298,7 +298,8 @@ export function LocationPickerShell({
             size="xs"
             className="text-muted-foreground"
             onClick={locateMe}
-            disabled={disabled || locating}
+            // While the provider loads this shell is replaced, which would drop the fix.
+            disabled={disabled || locating || (!adapter && !notice)}
           >
             <LocateFixed />
             {locating ? "Ubicando..." : "Usar mi ubicación"}
