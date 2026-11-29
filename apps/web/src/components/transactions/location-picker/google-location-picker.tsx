@@ -25,6 +25,8 @@ import type { LocationPickerProps, MapFocus, MapViewProps, SearchAdapter } from 
 const DEMO_MAP_ID = "DEMO_MAP_ID";
 /** Radius of the search bias around the pin or the map centre. */
 const BIAS_RADIUS_METERS = 50_000;
+/** Google expires an autocomplete session after a few minutes; renew before that. */
+const SESSION_TOKEN_MAX_AGE_MS = 3 * 60 * 1000;
 
 const toLiteral = (point: LatLng): google.maps.LatLngLiteral => ({
   lat: point.latitude,
@@ -114,7 +116,10 @@ function useGoogleAdapter(): SearchAdapter | null {
   const places = useMapsLibrary("places");
   const geocoding = useMapsLibrary("geocoding");
   // One session token per search-and-pick, so Google bills it as one session.
-  const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
+  const tokenRef = useRef<{
+    token: google.maps.places.AutocompleteSessionToken;
+    createdAt: number;
+  } | null>(null);
   const predictionsRef = useRef(new globalThis.Map<string, google.maps.places.PlacePrediction>());
 
   return useMemo(() => {
@@ -122,10 +127,13 @@ function useGoogleAdapter(): SearchAdapter | null {
     const geocoder = new geocoding.Geocoder();
     return {
       search: async (query, bias, signal) => {
-        tokenRef.current ??= new places.AutocompleteSessionToken();
+        const now = Date.now();
+        if (!tokenRef.current || now - tokenRef.current.createdAt > SESSION_TOKEN_MAX_AGE_MS) {
+          tokenRef.current = { token: new places.AutocompleteSessionToken(), createdAt: now };
+        }
         const { suggestions } = await places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
           input: query,
-          sessionToken: tokenRef.current,
+          sessionToken: tokenRef.current.token,
           language: "es",
           ...(bias && { locationBias: { center: toLiteral(bias), radius: BIAS_RADIUS_METERS } }),
         });

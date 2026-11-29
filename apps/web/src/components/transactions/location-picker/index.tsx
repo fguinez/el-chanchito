@@ -19,16 +19,21 @@ const GoogleLocationPicker = dynamic(() => import("./google-location-picker"), {
 
 const OSM: MapsConfig = { provider: "osm" };
 
-// Fetched once per page load; a failure falls back to OpenStreetMap, which
-// needs no configuration.
+// Fetched once per page load. A failure falls back to OpenStreetMap, which
+// needs no configuration, and is forgotten so the next open retries.
 let configPromise: Promise<MapsConfig> | null = null;
 function loadMapsConfig(): Promise<MapsConfig> {
+  const failed = () => {
+    configPromise = null;
+    return OSM;
+  };
   configPromise ??= fetch("/api/maps/config", { cache: "no-store" })
-    .then((res) => (res.ok ? (res.json() as Promise<MapsConfig>) : OSM))
-    .then((config) =>
-      config?.provider === "google" && typeof config.apiKey === "string" ? config : OSM
-    )
-    .catch(() => OSM);
+    .then((res) => (res.ok ? (res.json() as Promise<MapsConfig>) : failed()))
+    .then((config) => {
+      if (config?.provider === "google" && typeof config.apiKey === "string") return config;
+      return config?.provider === "osm" ? OSM : failed();
+    })
+    .catch(failed);
   return configPromise;
 }
 
