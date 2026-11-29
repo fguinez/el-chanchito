@@ -36,6 +36,15 @@ const ALL_CONDITIONS: AutomationCondition[] = [
   { field: "day_of_month", from: 1, to: 5 },
   { field: "weekday", values: [1, 7] },
   { field: "location", subfield: "country", op: "exact", value: "Chile" },
+  { field: "location", op: "near", latitude: -33, longitude: -70, radius_m: 500 },
+  {
+    field: "location",
+    op: "near",
+    latitude: -33.000001,
+    longitude: -70,
+    radius_m: 50000,
+    label: "Tienda de ejemplo",
+  },
   { field: "category", op: "is_empty" },
   { field: "category", op: "in", values: [CATEGORY_ID] },
 ];
@@ -371,7 +380,14 @@ describe("issueMessage", () => {
 describe("set_location", () => {
   it("round-trips its parts and leaves blank ones out", () => {
     const form = presetForm("custom", { description: "CAFE" });
-    form.actions.set_location = { on: true, name: " ", city: "Santiago", country: "Chile" };
+    form.actions.set_location = {
+      on: true,
+      name: " ",
+      city: "Santiago",
+      country: "Chile",
+      latitude: null,
+      longitude: null,
+    };
     const built = buildAutomationBody(form);
     expect(built.ok && built.body).toMatchObject({
       actions: { set_location: { city: "Santiago", country: "Chile" } },
@@ -385,15 +401,55 @@ describe("set_location", () => {
       name: "Cafe de prueba",
       city: "",
       country: "",
+      latitude: null,
+      longitude: null,
     });
+  });
+
+  it("sends a pin with or without text, and reads it back", () => {
+    const form = presetForm("custom", { description: "CAFE" });
+    form.actions.set_location = {
+      on: true,
+      name: "",
+      city: "",
+      country: "",
+      latitude: -33,
+      longitude: -70,
+    };
+    const built = buildAutomationBody(form);
+    expect(built.ok && built.body).toMatchObject({
+      actions: { set_location: { latitude: -33, longitude: -70 } },
+      name: 'Descripción contiene "CAFE" → Ubicación -33.000000, -70.000000',
+    });
+    form.actions.set_location.name = "Tienda de ejemplo";
+    const withText = buildAutomationBody(form);
+    expect(withText.ok && withText.body.name).toBe(
+      'Descripción contiene "CAFE" → Ubicación "Tienda de ejemplo" con pin'
+    );
+    const back = formFromAutomation(
+      automation({
+        actions: { set_location: { city: "Ciudad de ejemplo", latitude: -33, longitude: -70 } },
+      })
+    );
+    expect(back.actions.set_location).toMatchObject({ latitude: -33, longitude: -70 });
   });
 
   it("asks for at least one part, in Spanish", () => {
     const form = presetForm("custom", { description: "CAFE" });
-    form.actions.set_location = { on: true, name: "", city: "", country: "" };
+    form.actions.set_location = {
+      on: true,
+      name: "",
+      city: "",
+      country: "",
+      latitude: null,
+      longitude: null,
+    };
     const built = buildAutomationBody(form);
     expect(built.ok ? [] : issuesAt(built.issues, "actions.set_location")).toEqual([
-      { path: "actions.set_location", message: "Indica un lugar, una ciudad o un país" },
+      {
+        path: "actions.set_location",
+        message: "Indica un lugar, una ciudad, un país o un punto en el mapa",
+      },
     ]);
   });
 
@@ -403,5 +459,62 @@ describe("set_location", () => {
         ?.priority
     ).toBe("18");
     expect(presetForm("custom").priority).toBe("0");
+  });
+});
+
+describe("near location conditions", () => {
+  it("starts with the default radius and keeps both kinds' inputs", () => {
+    const draft = emptyConditionDraft("location");
+    expect(draft).toMatchObject({ op: "exact", radius: "500", latitude: null });
+    const back = conditionToDraft({
+      field: "location",
+      op: "near",
+      latitude: -33,
+      longitude: -70,
+      radius_m: 250,
+      label: "Tienda de ejemplo",
+    });
+    expect(back).toMatchObject({ op: "near", radius: "250", label: "Tienda de ejemplo" });
+  });
+
+  it("names a missing point and a bad radius in Spanish", () => {
+    const form = presetForm("custom");
+    form.conditions = [
+      conditionRow({
+        field: "location",
+        op: "near",
+        subfield: "country",
+        value: "",
+        latitude: null,
+        longitude: null,
+        radius: "12,5",
+        label: "",
+      }),
+    ];
+    form.actions.set_note = { on: true, value: "x" };
+    const parsed = parseFormDefinition(form);
+    expect(parsed.ok ? [] : issuesAt(parsed.issues, "conditions[0]")).toEqual([
+      { path: "conditions[0].latitude", message: "Elige un punto en el mapa" },
+      { path: "conditions[0].longitude", message: "Elige un punto en el mapa" },
+      { path: "conditions[0].radius_m", message: "Indica el radio en metros (número entero)" },
+    ]);
+  });
+
+  it("bounds the radius", () => {
+    const form = presetForm("custom");
+    form.conditions = [
+      conditionRow({
+        ...emptyConditionDraft("location"),
+        op: "near",
+        latitude: -33,
+        longitude: -70,
+        radius: "49",
+      } as ReturnType<typeof emptyConditionDraft>),
+    ];
+    form.actions.set_note = { on: true, value: "x" };
+    const parsed = parseFormDefinition(form);
+    expect(parsed.ok ? [] : parsed.issues).toEqual([
+      { path: "conditions[0].radius_m", message: "Debe ser al menos 50" },
+    ]);
   });
 });

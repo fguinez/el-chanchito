@@ -6,6 +6,7 @@
 import type { z } from "zod";
 import {
   ACTION_KEYS,
+  NEAR_RADIUS_DEFAULT_M,
   automationDefinitionSchema,
   createAutomationSchema,
   type ActionKey,
@@ -41,7 +42,21 @@ export type ConditionDraft =
   | { field: "date_range"; from: string; to: string }
   | { field: "day_of_month"; from: string; to: string }
   | { field: "weekday"; values: number[] }
-  | { field: "location"; subfield: LocationSubfield; op: LocationOp; value: string }
+  | {
+      field: "location";
+      /** "near" is the point-and-radius kind; the text ops test `subfield`
+       *  against `value`. Both kinds' inputs are kept, so switching back and
+       *  forth loses nothing. */
+      op: LocationOp | "near";
+      subfield: LocationSubfield;
+      value: string;
+      latitude: number | null;
+      longitude: number | null;
+      /** As typed, in metres. */
+      radius: string;
+      /** The picked place's name (display only). */
+      label: string;
+    }
   | { field: "category"; op: "is_empty" | "in"; values: string[] };
 
 /** A builder row: the draft plus a stable React key. */
@@ -55,7 +70,14 @@ export interface ActionsDraft {
   set_description: { on: boolean; value: string };
   set_note: { on: boolean; value: string };
   mark_internal_transfer: { on: boolean };
-  set_location: { on: boolean; name: string; city: string; country: string };
+  set_location: {
+    on: boolean;
+    name: string;
+    city: string;
+    country: string;
+    latitude: number | null;
+    longitude: number | null;
+  };
 }
 
 export interface AutomationForm {
@@ -121,6 +143,12 @@ export const LOCATION_OP_LABELS: Record<LocationOp, string> = {
   exact: "es exactamente",
 };
 
+/** The "Dato" choice of a near location condition. */
+export const LOCATION_NEAR_LABEL = "Cerca de (mapa)";
+
+/** Quick choices for a near condition's radius, in metres. */
+export const NEAR_RADIUS_PRESETS = [100, 250, 500, 1000, 5000] as const;
+
 export const DIRECTION_LABELS: Record<Direction, string> = {
   expense: "Gasto",
   income: "Ingreso",
@@ -159,7 +187,16 @@ export function emptyConditionDraft(field: ConditionField): ConditionDraft {
     case "day_of_month":
       return { field, from: "", to: "" };
     case "location":
-      return { field, subfield: "country", op: "exact", value: "" };
+      return {
+        field,
+        subfield: "country",
+        op: "exact",
+        value: "",
+        latitude: null,
+        longitude: null,
+        radius: String(NEAR_RADIUS_DEFAULT_M),
+        label: "",
+      };
     case "category":
       return { field, op: "is_empty", values: [] };
   }
@@ -172,9 +209,27 @@ function numberText(n: number | undefined): string {
 export function conditionToDraft(cond: AutomationCondition): ConditionDraft {
   switch (cond.field) {
     case "description":
-    case "location":
     case "direction":
       return { ...cond };
+    case "location":
+      return cond.op === "near"
+        ? {
+            field: "location",
+            op: "near",
+            subfield: "name",
+            value: "",
+            latitude: cond.latitude,
+            longitude: cond.longitude,
+            radius: String(cond.radius_m),
+            label: cond.label ?? "",
+          }
+        : {
+            ...cond,
+            latitude: null,
+            longitude: null,
+            radius: String(NEAR_RADIUS_DEFAULT_M),
+            label: "",
+          };
     case "amount":
       return {
         field: "amount",
@@ -280,6 +335,17 @@ export function draftToConditionInput(draft: ConditionDraft): Record<string, unk
       return draft.op === "is_empty"
         ? { field: "category", op: "is_empty" }
         : { field: "category", op: "in", values: draft.values };
+    case "location":
+      return draft.op === "near"
+        ? {
+            field: "location",
+            op: "near",
+            latitude: draft.latitude ?? undefined,
+            longitude: draft.longitude ?? undefined,
+            radius_m: integerOrRaw(draft.radius),
+            label: blankToUndefined(draft.label),
+          }
+        : { field: "location", subfield: draft.subfield, op: draft.op, value: draft.value };
     default:
       return { ...draft };
   }
@@ -302,6 +368,8 @@ function actionsDraft(actions: AutomationActions = {}): ActionsDraft {
       name: actions.set_location?.name ?? "",
       city: actions.set_location?.city ?? "",
       country: actions.set_location?.country ?? "",
+      latitude: actions.set_location?.latitude ?? null,
+      longitude: actions.set_location?.longitude ?? null,
     },
   };
 }
@@ -314,12 +382,17 @@ export function actionsToInput(actions: ActionsDraft): Record<string, unknown> {
   if (actions.set_note.on) out.set_note = actions.set_note.value;
   if (actions.mark_internal_transfer.on) out.mark_internal_transfer = true;
   if (actions.set_location.on) {
-    // Blank parts are left out; all blank fails as "set at least one".
-    const { name, city, country } = actions.set_location;
-    const location: Record<string, string> = {};
+    // Blank parts are left out; all blank and no pin fails as "set at
+    // least one".
+    const { name, city, country, latitude, longitude } = actions.set_location;
+    const location: Record<string, string | number> = {};
     if (name.trim()) location.name = name;
     if (city.trim()) location.city = city;
     if (country.trim()) location.country = country;
+    if (latitude !== null && longitude !== null) {
+      location.latitude = latitude;
+      location.longitude = longitude;
+    }
     out.set_location = location;
   }
   return out;
@@ -436,7 +509,10 @@ const MESSAGES: Record<string, string> = {
   "Must be greater than or equal to from": "Debe ser mayor o igual al primer día",
   "Add at least one condition": "Agrega al menos una condición",
   "Set at least one action": "Activa al menos una acción",
-  "Set a place, a city or a country": "Indica un lugar, una ciudad o un país",
+  "Set a place, a city, a country or a pin":
+    "Indica un lugar, una ciudad, un país o un punto en el mapa",
+  "Set both latitude and longitude": "Indica latitud y longitud",
+  "Expected a coordinate": "Elige un punto en el mapa",
   "Expected a YYYY-MM-DD date": "Fecha inválida",
   "Must be on or after 1000-01-01": "La fecha debe ser desde el año 1000",
   "Expected a uuid": "Elige un valor válido",
@@ -473,6 +549,9 @@ export function issueMessage(path: string, message: string): string {
   }
   if (/^conditions\[\d+\]\.values\[\d+\]$/.test(path) && message === "Expected a uuid") {
     return "Elige una categoría válida";
+  }
+  if (/^conditions\[\d+\]\.radius_m$/.test(path) && /^Invalid input: expected (number|int)/i.test(message)) {
+    return "Indica el radio en metros (número entero)";
   }
   if (MESSAGES[message]) return MESSAGES[message];
   const range = rangeMessage(message);

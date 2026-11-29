@@ -27,6 +27,17 @@ const DESCRIPTION_OP_LABELS = {
 
 const LOCATION_LABELS = { country: "País", city: "Ciudad", name: "Lugar" } as const;
 
+/** A radius for people: "500 m", "1,5 km". */
+export function formatRadius(meters: number): string {
+  if (meters < 1000) return `${meters.toLocaleString("es-CL")} m`;
+  return `${(meters / 1000).toLocaleString("es-CL", { maximumFractionDigits: 1 })} km`;
+}
+
+/** "-33.000000, -70.000000": the 6 decimals the coordinates keep. */
+function point(latitude: number, longitude: number): string {
+  return `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+}
+
 /** Longest quoted text a summary shows before cutting it. */
 const QUOTE_MAX = 40;
 
@@ -112,6 +123,11 @@ export function describeCondition(
         [...cond.values].sort((a, b) => a - b).map((d) => WEEKDAYS[d - 1] ?? String(d))
       )}`;
     case "location":
+      if (cond.op === "near") {
+        return `A menos de ${formatRadius(cond.radius_m)} de ${
+          cond.label ? quote(cond.label) : point(cond.latitude, cond.longitude)
+        }`;
+      }
       return `${LOCATION_LABELS[cond.subfield]} ${
         cond.op === "exact" ? "es" : "contiene"
       } ${quote(cond.value)}`;
@@ -145,9 +161,14 @@ export function describeActions(
     parts.push("Transferencia interna");
   }
   if (actions.set_location !== undefined) {
-    const { name, city, country } = actions.set_location;
+    const { name, city, country, latitude, longitude } = actions.set_location;
     const where = [name, city, country].filter((p): p is string => !!p).join(", ");
-    parts.push(`Ubicación ${quote(where)}`);
+    const pinned = latitude !== undefined && longitude !== undefined;
+    if (!where && pinned) {
+      parts.push(`Ubicación ${point(latitude, longitude)}`);
+    } else {
+      parts.push(`Ubicación ${quote(where)}${pinned ? " con pin" : ""}`);
+    }
   }
   return parts.join(", ");
 }
