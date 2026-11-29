@@ -1053,7 +1053,8 @@ nothing to run.
 an amount range), **Regla de categoría** (a description keyword categorized),
 **Transferencia interna** (a description keyword flagged as an internal
 transfer) or **Personalizada** (anything). The badge in the list keeps the
-preset only while the automation still has that shape. Leave the name empty to
+preset only while the automation still has that shape (an automation saved
+without a preset shows no badge). Leave the name empty to
 get one generated ("description → result" for a preset, the automation's
 summary otherwise).
 
@@ -1061,10 +1062,15 @@ The editor previews the automation as you build it: how many transactions its
 conditions match, how many an action would change, and the most recent matches
 with the fields each would get (a search box narrows them). Saving a new
 automation applies it to the existing transactions unless you untick "Aplicar a
-transacciones existentes"; editing, disabling or deleting one recalculates the
+transacciones existentes"; editing or deleting one recalculates the
 transactions it filled or now matches unless you untick "Recalcular
-transacciones afectadas". **Reaplicar todas** recalculates every transaction
-with the enabled automations and reports how many changed.
+transacciones afectadas". Switching one on or off in the list always
+recalculates them. **Reaplicar todas** recalculates every transaction with the
+enabled automations and reports how many changed.
+
+Amounts and priorities are typed as text: write `1.000.000` or `1000000`, and
+decimals with a comma (`1.234,56`) or a dot (`1234.56`); a value the editor
+cannot read is flagged instead of dropped.
 
 From a transaction's detail panel, "Crear alias para esta descripción" opens
 the editor with an alias already keyed on its exact original description
