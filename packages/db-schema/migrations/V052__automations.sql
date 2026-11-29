@@ -14,6 +14,10 @@
 --                             description); the scraped text is never touched)
 --   set_note               -> notes, when NULL or blank
 --   mark_internal_transfer -> is_internal_transfer, when false
+--   set_location           -> location_name/city/country, when the row has no
+--                             location at all and location_is_manual is false
+--                             (one field for ranking; scrapers never fill an
+--                             automation-owned location)
 -- Each target field is resolved on its own: the highest-ranked matching
 -- enabled automation that sets that field wins it (rank: priority DESC,
 -- created_at ASC, id ASC); the other actions of lower-ranked automations still
@@ -29,6 +33,11 @@
 -- internal_transfer_is_manual) so automations skip them from then on; it never
 -- sets is_manually_categorized (the web routes do). Automated writes run under
 -- the transaction-local GUC el_chanchito.applying_automations = 'on'.
+-- A changed location column likewise drops location_automation_id (the web
+-- sets location_is_manual itself). Recompute never clears a transfer flag on
+-- a row an internal_transfers link points at; it only drops the provenance.
+-- Previews: automation_pending_actions lists what a definition would change,
+-- automation_blocked_actions says why each other action would not.
 -- There is deliberately NO foreign key to
 -- automations: deleting an automation must first recompute the rows it owns
 -- (automation_scope -> DELETE -> recompute_automations), and ON DELETE SET
@@ -203,6 +212,23 @@ EXCEPTION
 END;
 $$;
 
+-- set_location: an object of name / city / country, at least one, each a
+-- non-blank string, no other keys.
+CREATE OR REPLACE FUNCTION automation_location_is_valid(value jsonb)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT COALESCE(
+    jsonb_typeof(value) = 'object'
+    AND value <> '{}'::jsonb
+    AND (value - ARRAY['name', 'city', 'country']) = '{}'::jsonb
+    AND (NOT value ? 'name' OR automation_json_is_text(value->'name'))
+    AND (NOT value ? 'city' OR automation_json_is_text(value->'city'))
+    AND (NOT value ? 'country' OR automation_json_is_text(value->'country')),
+    false)
+$$;
+
 CREATE OR REPLACE FUNCTION automation_definition_is_valid(
   match_mode text,
   conditions jsonb,
@@ -232,12 +258,14 @@ BEGIN
     AND jsonb_typeof(actions) = 'object'
     AND actions <> '{}'::jsonb
     AND (actions - ARRAY['set_category', 'set_description', 'set_note',
-                         'mark_internal_transfer']) = '{}'::jsonb
+                         'mark_internal_transfer', 'set_location']) = '{}'::jsonb
     AND (NOT actions ? 'set_category' OR automation_json_is_uuid(actions->'set_category'))
     AND (NOT actions ? 'set_description' OR automation_json_is_text(actions->'set_description'))
     AND (NOT actions ? 'set_note' OR automation_json_is_text(actions->'set_note'))
     AND (NOT actions ? 'mark_internal_transfer'
-         OR actions->'mark_internal_transfer' = 'true'::jsonb), false);
+         OR actions->'mark_internal_transfer' = 'true'::jsonb)
+    AND (NOT actions ? 'set_location' OR automation_location_is_valid(actions->'set_location')),
+    false);
 END;
 $$;
 
@@ -271,14 +299,15 @@ CREATE INDEX IF NOT EXISTS idx_automations_rank
 
 COMMENT ON TABLE automations IS
     'Rules that fill empty transaction fields (category, auto_description, '
-    'notes, is_internal_transfer) on insert and on recompute. Replaces '
+    'notes, is_internal_transfer, location) on insert and on recompute. Replaces '
     'category_rules and description_aliases (V052).';
 COMMENT ON COLUMN automations.conditions IS
     'Non-empty JSON array of {field, op?, value?/values?/...} conditions; see '
     'automation_condition_matches for each field.';
 COMMENT ON COLUMN automations.actions IS
     'JSON object with any of set_category (uuid), set_description (text), '
-    'set_note (text), mark_internal_transfer (true).';
+    'set_note (text), mark_internal_transfer (true), set_location '
+    '({name?, city?, country?}).';
 
 ALTER TABLE transactions
   ADD COLUMN IF NOT EXISTS auto_description TEXT,
@@ -287,7 +316,8 @@ ALTER TABLE transactions
   ADD COLUMN IF NOT EXISTS notes_automation_id UUID,
   ADD COLUMN IF NOT EXISTS internal_transfer_automation_id UUID,
   ADD COLUMN IF NOT EXISTS notes_is_manual BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS internal_transfer_is_manual BOOLEAN NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS internal_transfer_is_manual BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS location_automation_id UUID;
 
 COMMENT ON COLUMN transactions.notes_is_manual IS
     'Set when notes were written by hand (trg_transactions_track_manual_edits), '
@@ -309,6 +339,9 @@ COMMENT ON COLUMN transactions.notes_automation_id IS
 COMMENT ON COLUMN transactions.internal_transfer_automation_id IS
     'Automation that set is_internal_transfer; NULL when unset, set by hand or '
     'by a scraper. No FK.';
+COMMENT ON COLUMN transactions.location_automation_id IS
+    'Automation that set location_name/city/country (set_location); NULL when '
+    'unset, scraped or set by hand. No FK.';
 
 CREATE INDEX IF NOT EXISTS idx_transactions_category_automation
   ON transactions (category_automation_id) WHERE category_automation_id IS NOT NULL;
@@ -319,6 +352,8 @@ CREATE INDEX IF NOT EXISTS idx_transactions_notes_automation
 CREATE INDEX IF NOT EXISTS idx_transactions_internal_transfer_automation
   ON transactions (internal_transfer_automation_id)
   WHERE internal_transfer_automation_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_transactions_location_automation
+  ON transactions (location_automation_id) WHERE location_automation_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- Matching
@@ -539,6 +574,17 @@ AS $$
                     CASE WHEN on_off THEN 'on' ELSE 'off' END, true)
 $$;
 
+-- Whether the row has no location at all (the only state set_location fills).
+CREATE OR REPLACE FUNCTION automation_location_is_empty(t transactions)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT t.location_name IS NULL AND t.location_city IS NULL
+    AND t.location_country IS NULL AND t.location_latitude IS NULL
+    AND t.location_longitude IS NULL
+$$;
+
 -- The ranking loop behind apply_automations and previews. `candidate`, when
 -- given, joins the enabled automations as if saved (an unsaved or edited
 -- definition), replacing the stored row with the same id.
@@ -558,9 +604,11 @@ DECLARE
   want_description boolean := t.auto_description IS NULL;
   want_note boolean := (t.notes IS NULL OR btrim(t.notes) = '') AND NOT t.notes_is_manual;
   want_transfer boolean := NOT t.is_internal_transfer AND NOT t.internal_transfer_is_manual;
+  want_location boolean := automation_location_is_empty(t) AND NOT t.location_is_manual;
   category uuid;
 BEGIN
-  IF NOT (want_category OR want_description OR want_note OR want_transfer) THEN
+  IF NOT (want_category OR want_description OR want_note OR want_transfer
+          OR want_location) THEN
     RETURN t;
   END IF;
   SELECT * INTO ctx FROM automation_product_context(t.product_id);
@@ -579,6 +627,7 @@ BEGIN
       OR (want_description AND a.actions ? 'set_description')
       OR (want_note AND a.actions ? 'set_note')
       OR (want_transfer AND a.actions ? 'mark_internal_transfer')
+      OR (want_location AND a.actions ? 'set_location')
     );
     CONTINUE WHEN NOT automation_conditions_match(
       a.match_mode, a.conditions, orig,
@@ -610,8 +659,16 @@ BEGIN
       t.internal_transfer_automation_id := a.id;
       want_transfer := false;
     END IF;
+    IF want_location AND a.actions ? 'set_location' THEN
+      t.location_name := a.actions->'set_location'->>'name';
+      t.location_city := a.actions->'set_location'->>'city';
+      t.location_country := a.actions->'set_location'->>'country';
+      t.location_automation_id := a.id;
+      want_location := false;
+    END IF;
 
-    EXIT WHEN NOT (want_category OR want_description OR want_note OR want_transfer);
+    EXIT WHEN NOT (want_category OR want_description OR want_note OR want_transfer
+                   OR want_location);
   END LOOP;
   RETURN t;
 END;
@@ -628,10 +685,11 @@ $$;
 COMMENT ON FUNCTION apply_automations(transactions) IS
     'The row with every EMPTY field (category_id when NULL and not manual, '
     'auto_description when NULL, notes when blank and not notes_is_manual, '
-    'is_internal_transfer when false and not internal_transfer_is_manual) '
-    'filled by the highest-ranked matching enabled automation that sets it '
-    '(priority desc, created_at, id), with its provenance column. Conditions '
-    'see the row as passed in. Writes nothing.';
+    'is_internal_transfer when false and not internal_transfer_is_manual, the '
+    'location when it has none and is not location_is_manual) filled by the '
+    'highest-ranked matching enabled automation that sets it (priority desc, '
+    'created_at, id), with its provenance column. Conditions see the row as '
+    'passed in. Writes nothing.';
 
 CREATE OR REPLACE FUNCTION apply_automations_on_insert()
 RETURNS TRIGGER
@@ -648,8 +706,8 @@ $$;
 -- A manual UPDATE of a tracked field drops its provenance (and, for notes and
 -- the transfer flag, marks it manual so automations leave it alone). A write
 -- is automated when it sets the provenance column itself in the same UPDATE,
--- or runs under el_chanchito.applying_automations. Other columns (location,
--- billing status, soft delete) never trip it.
+-- or runs under el_chanchito.applying_automations. Other columns (billing
+-- status, soft delete) never trip it.
 CREATE OR REPLACE FUNCTION automation_track_manual_edits()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -677,17 +735,39 @@ BEGIN
     NEW.internal_transfer_automation_id := NULL;
     NEW.internal_transfer_is_manual := true;
   END IF;
+  -- location_is_manual is the caller's to set (the web PATCH route does).
+  IF (NEW.location_name, NEW.location_city, NEW.location_country,
+      NEW.location_latitude, NEW.location_longitude)
+     IS DISTINCT FROM
+     (OLD.location_name, OLD.location_city, OLD.location_country,
+      OLD.location_latitude, OLD.location_longitude)
+     AND NEW.location_automation_id IS NOT DISTINCT FROM OLD.location_automation_id THEN
+    NEW.location_automation_id := NULL;
+  END IF;
   RETURN NEW;
 END;
 $$;
 
+-- Whether an internal_transfers row links the transaction (either side, V028).
+CREATE OR REPLACE FUNCTION automation_is_transfer_linked(txn_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM internal_transfers it
+    WHERE it.from_transaction_id = txn_id OR it.to_transaction_id = txn_id
+  )
+$$;
+
 -- The row with every automation-owned field reset to empty and its provenance
--- cleared; fields without provenance (manual, scraper-set) are kept. A
--- category the user has since flagged manual stays, only losing provenance.
+-- cleared; fields without provenance (manual, scraper-set) are kept. A value
+-- the user has since taken over (manual category or location, a transfer
+-- link) stays and only loses its provenance.
 CREATE OR REPLACE FUNCTION automation_reset_owned(t transactions)
 RETURNS transactions
 LANGUAGE plpgsql
-IMMUTABLE
+STABLE
 AS $$
 BEGIN
   IF t.category_automation_id IS NOT NULL THEN
@@ -705,8 +785,18 @@ BEGIN
     t.notes_automation_id := NULL;
   END IF;
   IF t.internal_transfer_automation_id IS NOT NULL THEN
-    t.is_internal_transfer := false;
+    IF NOT automation_is_transfer_linked(t.id) THEN
+      t.is_internal_transfer := false;
+    END IF;
     t.internal_transfer_automation_id := NULL;
+  END IF;
+  IF t.location_automation_id IS NOT NULL THEN
+    IF NOT t.location_is_manual THEN
+      t.location_name := NULL;
+      t.location_city := NULL;
+      t.location_country := NULL;
+    END IF;
+    t.location_automation_id := NULL;
   END IF;
   RETURN t;
 END;
@@ -735,10 +825,14 @@ BEGIN
         OR description_automation_id IS NOT NULL
         OR notes_automation_id IS NOT NULL
         OR internal_transfer_automation_id IS NOT NULL
+        OR location_automation_id IS NOT NULL
         OR (category_id IS NULL AND NOT is_manually_categorized)
         OR auto_description IS NULL
         OR ((notes IS NULL OR btrim(notes) = '') AND NOT notes_is_manual)
         OR (NOT is_internal_transfer AND NOT internal_transfer_is_manual)
+        OR (location_name IS NULL AND location_city IS NULL
+            AND location_country IS NULL AND location_latitude IS NULL
+            AND NOT location_is_manual)
       )
     ORDER BY id
   LOOP
@@ -750,12 +844,16 @@ BEGIN
     IF (fresh.category_id, fresh.category_automation_id,
         fresh.auto_description, fresh.description_automation_id,
         fresh.notes, fresh.notes_automation_id,
-        fresh.is_internal_transfer, fresh.internal_transfer_automation_id)
+        fresh.is_internal_transfer, fresh.internal_transfer_automation_id,
+        fresh.location_name, fresh.location_city, fresh.location_country,
+        fresh.location_automation_id)
        IS DISTINCT FROM
        (r.category_id, r.category_automation_id,
         r.auto_description, r.description_automation_id,
         r.notes, r.notes_automation_id,
-        r.is_internal_transfer, r.internal_transfer_automation_id) THEN
+        r.is_internal_transfer, r.internal_transfer_automation_id,
+        r.location_name, r.location_city, r.location_country,
+        r.location_automation_id) THEN
       UPDATE transactions SET
         category_id = fresh.category_id,
         category_automation_id = fresh.category_automation_id,
@@ -765,6 +863,10 @@ BEGIN
         notes_automation_id = fresh.notes_automation_id,
         is_internal_transfer = fresh.is_internal_transfer,
         internal_transfer_automation_id = fresh.internal_transfer_automation_id,
+        location_name = fresh.location_name,
+        location_city = fresh.location_city,
+        location_country = fresh.location_country,
+        location_automation_id = fresh.location_automation_id,
         updated_at = now()
       WHERE id = r.id;
       changed := changed + 1;
@@ -798,6 +900,7 @@ AS $$
       OR t.description_automation_id = target_id
       OR t.notes_automation_id = target_id
       OR t.internal_transfer_automation_id = target_id
+      OR t.location_automation_id = target_id
       OR EXISTS (
         SELECT 1 FROM automations a
         WHERE a.id = target_id AND automation_matches(a, t)
@@ -805,11 +908,28 @@ AS $$
     )
 $$;
 
--- What a recompute would change on the row if this definition were saved
--- (enabled, at `priority`; as `self_id` when editing, replacing that row):
--- the action keys whose field this definition would win against the other
--- enabled automations and get a different value. Manual fields stay taken.
-CREATE OR REPLACE FUNCTION automation_pending_actions(
+-- For each action of a definition, what a recompute would do on the row if it
+-- were saved (enabled, at `priority`; as `self_id` when editing, replacing
+-- that row). A JSON array, in action order (set_category, set_description,
+-- set_note, mark_internal_transfer, set_location), of
+--   {action, pending: true}  the row would change
+--   {action, pending: false, reason, automation_id?, automation_name?,
+--    automation_priority?}
+-- with reason, exactly one per action:
+--   no_match         the definition does not match the row
+--   outranked        another enabled matching automation wins the field
+--                    (its id, name and priority are given)
+--   same_value       the row already has that value
+--   overridden_by_custom_description  set_description would win, but the
+--                    row's custom_description is what is shown
+--   manual           the user set the field (is_manually_categorized,
+--                    notes_is_manual, internal_transfer_is_manual,
+--                    location_is_manual, or an auto_description written by hand)
+--   not_empty        the field holds a value nobody automated (legacy or
+--                    scraped category, scraper or transfer-link flag, scraped
+--                    location, notes)
+--   missing_category set_category names a category that no longer exists
+CREATE OR REPLACE FUNCTION automation_action_outcomes(
   match_mode text,
   conditions jsonb,
   actions jsonb,
@@ -817,13 +937,23 @@ CREATE OR REPLACE FUNCTION automation_pending_actions(
   t transactions,
   self_id uuid DEFAULT NULL
 )
-RETURNS text[]
+RETURNS jsonb
 LANGUAGE plpgsql
 STABLE
 AS $$
 DECLARE
   candidate automations;
+  base transactions;
   fresh transactions;
+  matched boolean;
+  key text;
+  winner uuid;
+  won boolean;
+  same boolean;
+  taken_reason text;
+  item jsonb;
+  outcomes jsonb := '[]'::jsonb;
+  rival record;
 BEGIN
   candidate.id := COALESCE(self_id, '00000000-0000-0000-0000-000000000000'::uuid);
   candidate.name := 'preview';
@@ -837,22 +967,107 @@ BEGIN
     (SELECT a.created_at FROM automations a WHERE a.id = self_id), now()
   );
   candidate.updated_at := candidate.created_at;
-  fresh := automation_apply_ranked(automation_reset_owned(t), candidate);
-  RETURN array_remove(ARRAY[
-    CASE WHEN fresh.category_automation_id = candidate.id
-      AND fresh.category_id IS DISTINCT FROM t.category_id
-      THEN 'set_category' END,
-    CASE WHEN fresh.description_automation_id = candidate.id
-      AND fresh.auto_description IS DISTINCT FROM t.auto_description
-      THEN 'set_description' END,
-    CASE WHEN fresh.notes_automation_id = candidate.id
-      AND fresh.notes IS DISTINCT FROM t.notes
-      THEN 'set_note' END,
-    CASE WHEN fresh.internal_transfer_automation_id = candidate.id
-      AND fresh.is_internal_transfer IS DISTINCT FROM t.is_internal_transfer
-      THEN 'mark_internal_transfer' END
-  ], NULL);
+  matched := automation_definition_matches(match_mode, conditions, t);
+  base := automation_reset_owned(t);
+  fresh := automation_apply_ranked(base, candidate);
+
+  FOREACH key IN ARRAY ARRAY['set_category', 'set_description', 'set_note',
+                             'mark_internal_transfer', 'set_location'] LOOP
+    CONTINUE WHEN NOT actions ? key;
+    CASE key
+    WHEN 'set_category' THEN
+      winner := fresh.category_automation_id;
+      same := fresh.category_id IS NOT DISTINCT FROM t.category_id;
+      taken_reason := CASE
+        WHEN base.is_manually_categorized THEN 'manual'
+        WHEN base.category_id IS NOT NULL THEN 'not_empty'
+        ELSE 'missing_category'
+      END;
+    WHEN 'set_description' THEN
+      winner := fresh.description_automation_id;
+      same := fresh.auto_description IS NOT DISTINCT FROM t.auto_description;
+      taken_reason := 'manual';
+    WHEN 'set_note' THEN
+      winner := fresh.notes_automation_id;
+      same := fresh.notes IS NOT DISTINCT FROM t.notes;
+      taken_reason := CASE WHEN base.notes_is_manual THEN 'manual' ELSE 'not_empty' END;
+    WHEN 'mark_internal_transfer' THEN
+      winner := fresh.internal_transfer_automation_id;
+      same := fresh.is_internal_transfer IS NOT DISTINCT FROM t.is_internal_transfer;
+      taken_reason := CASE
+        WHEN base.internal_transfer_is_manual THEN 'manual' ELSE 'not_empty'
+      END;
+    WHEN 'set_location' THEN
+      winner := fresh.location_automation_id;
+      same := (fresh.location_name, fresh.location_city, fresh.location_country)
+              IS NOT DISTINCT FROM (t.location_name, t.location_city, t.location_country);
+      taken_reason := CASE WHEN base.location_is_manual THEN 'manual' ELSE 'not_empty' END;
+    END CASE;
+    won := winner = candidate.id;
+
+    item := jsonb_build_object('action', key);
+    IF NOT matched THEN
+      item := item || '{"pending": false, "reason": "no_match"}';
+    ELSIF won AND same THEN
+      item := item || '{"pending": false, "reason": "same_value"}';
+    ELSIF won AND key = 'set_description' AND t.custom_description IS NOT NULL THEN
+      item := item || '{"pending": false, "reason": "overridden_by_custom_description"}';
+    ELSIF won THEN
+      item := item || '{"pending": true}';
+    ELSIF winner IS NOT NULL THEN
+      SELECT a.id, a.name, a.priority INTO rival FROM automations a WHERE a.id = winner;
+      item := item || jsonb_build_object(
+        'pending', false, 'reason', 'outranked', 'automation_id', winner,
+        'automation_name', rival.name, 'automation_priority', rival.priority);
+    ELSE
+      item := item || jsonb_build_object('pending', false, 'reason', taken_reason);
+    END IF;
+    outcomes := outcomes || jsonb_build_array(item);
+  END LOOP;
+  RETURN outcomes;
 END;
+$$;
+
+-- The action keys a recompute would change on the row if this definition were
+-- saved (see automation_action_outcomes).
+CREATE OR REPLACE FUNCTION automation_pending_actions(
+  match_mode text,
+  conditions jsonb,
+  actions jsonb,
+  priority integer,
+  t transactions,
+  self_id uuid DEFAULT NULL
+)
+RETURNS text[]
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT COALESCE(array_agg(o->>'action' ORDER BY n), '{}')
+  FROM jsonb_array_elements(
+    automation_action_outcomes(match_mode, conditions, actions, priority, t, self_id)
+  ) WITH ORDINALITY AS e(o, n)
+  WHERE (o->>'pending')::boolean
+$$;
+
+-- The actions a definition would NOT change on the row, each with its reason
+-- (see automation_action_outcomes); the `pending` key is left out.
+CREATE OR REPLACE FUNCTION automation_blocked_actions(
+  match_mode text,
+  conditions jsonb,
+  actions jsonb,
+  priority integer,
+  t transactions,
+  self_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT COALESCE(jsonb_agg(o - 'pending' ORDER BY n), '[]'::jsonb)
+  FROM jsonb_array_elements(
+    automation_action_outcomes(match_mode, conditions, actions, priority, t, self_id)
+  ) WITH ORDINALITY AS e(o, n)
+  WHERE NOT (o->>'pending')::boolean
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -991,7 +1206,9 @@ CREATE OR REPLACE TRIGGER trg_transactions_apply_automations
   EXECUTE FUNCTION apply_automations_on_insert();
 
 CREATE OR REPLACE TRIGGER trg_transactions_track_manual_edits
-  BEFORE UPDATE OF category_id, auto_description, notes, is_internal_transfer
+  BEFORE UPDATE OF category_id, auto_description, notes, is_internal_transfer,
+    location_name, location_city, location_country, location_latitude,
+    location_longitude
   ON transactions
   FOR EACH ROW
   EXECUTE FUNCTION automation_track_manual_edits();

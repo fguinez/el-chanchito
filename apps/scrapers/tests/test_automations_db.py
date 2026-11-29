@@ -154,6 +154,11 @@ class TestDefinitionValidation:
             ),
             ("all", [{"field": "category", "op": "in", "values": []}], _label("X")),
             ("all", [{"field": "direction", "value": "both"}], _label("X")),
+            ("all", [_desc("exact", "A")], {"set_location": {}}),
+            ("all", [_desc("exact", "A")], {"set_location": {"street": "Calle"}}),
+            ("all", [_desc("exact", "A")], {"set_location": {"city": " "}}),
+            ("all", [_desc("exact", "A")], {"set_location": {"city": None}}),
+            ("all", [_desc("exact", "A")], {"set_location": "Ciudad Ficticia"}),
         ],
     )
     def test_a_malformed_definition_is_rejected(self, db_conn, match_mode, conditions, actions):
@@ -689,6 +694,219 @@ class TestManualEditTracking:
         row = _txn(db_conn, product, notes_is_manual=True, internal_transfer_is_manual=True)
 
         assert (row["notes"], row["is_internal_transfer"]) == (None, False)
+
+
+class TestSetLocation:
+    PLACE = {"name": "Tienda Ficticia", "city": "Ciudad Ficticia", "country": "XX"}
+
+    def _location(self, row):
+        return (row["location_name"], row["location_city"], row["location_country"])
+
+    def test_fills_a_row_with_no_location(self, db_conn, product):
+        rule = _automation(db_conn, [_desc("contains", "compra")], {"set_location": self.PLACE})
+
+        row = _txn(db_conn, product)
+
+        assert self._location(row) == ("Tienda Ficticia", "Ciudad Ficticia", "XX")
+        assert row["location_automation_id"] == rule
+
+    def test_a_partial_key_set_leaves_the_rest_null(self, db_conn, product):
+        _automation(db_conn, [_desc("contains", "compra")], {"set_location": {"country": "XX"}})
+
+        assert self._location(_txn(db_conn, product)) == (None, None, "XX")
+
+    @pytest.mark.parametrize(
+        "present",
+        [
+            {"location_city": "Otra Ciudad"},
+            {"location_latitude": -33.0, "location_longitude": -70.0},
+            {"location_is_manual": True},
+        ],
+    )
+    def test_any_location_or_a_manual_one_blocks_it(self, db_conn, product, present):
+        _automation(db_conn, [_desc("contains", "compra")], {"set_location": self.PLACE})
+
+        row = _txn(db_conn, product, **present)
+
+        assert row["location_name"] is None
+        assert row["location_automation_id"] is None
+
+    def test_the_location_is_one_field_for_ranking(self, db_conn, product):
+        high = _automation(
+            db_conn, [_desc("contains", "compra")], {"set_location": {"city": "Alta"}}, priority=10
+        )
+        _automation(db_conn, [_desc("contains", "compra")], {"set_location": self.PLACE})
+
+        row = _txn(db_conn, product)
+
+        assert self._location(row) == (None, "Alta", None)
+        assert row["location_automation_id"] == high
+
+    def test_delete_and_recompute_clears_it_unless_manual(self, db_conn, product):
+        rule = _automation(db_conn, [_desc("contains", "compra")], {"set_location": self.PLACE})
+        cleared = _txn(db_conn, product)
+        kept = _txn(db_conn, product)
+        db_conn.execute(
+            "UPDATE transactions SET location_is_manual = true WHERE id = %s", (kept["id"],)
+        )
+
+        scope = _scope(db_conn, rule)
+        db_conn.execute("DELETE FROM automations WHERE id = %s", (rule,))
+        _recompute(db_conn, scope)
+
+        assert self._location(_row(db_conn, cleared["id"])) == (None, None, None)
+        after = _row(db_conn, kept["id"])
+        assert self._location(after) == ("Tienda Ficticia", "Ciudad Ficticia", "XX")
+        assert after["location_automation_id"] is None
+
+    def test_a_manual_location_edit_drops_provenance(self, db_conn, product):
+        _automation(db_conn, [_desc("contains", "compra")], {"set_location": self.PLACE})
+        row = _txn(db_conn, product)
+
+        db_conn.execute(
+            "UPDATE transactions SET location_city = 'Mi Ciudad' WHERE id = %s", (row["id"],)
+        )
+
+        assert _row(db_conn, row["id"])["location_automation_id"] is None
+
+
+class TestLinkedTransfer:
+    def test_recompute_keeps_the_flag_of_a_linked_row(self, db_conn, product):
+        rule = _automation(db_conn, [_desc("contains", "compra")], {"mark_internal_transfer": True})
+        row = _txn(db_conn, product)
+        db_conn.execute(
+            """
+            INSERT INTO internal_transfers
+                (description, amount, from_product_id, transfer_date, to_transaction_id)
+            VALUES ('Traspaso sintetico', 1000000, %s, %s, %s)
+            """,
+            (product, DAY, row["id"]),
+        )
+
+        scope = _scope(db_conn, rule)
+        db_conn.execute("DELETE FROM automations WHERE id = %s", (rule,))
+        _recompute(db_conn, scope)
+        after = _row(db_conn, row["id"])
+
+        assert after["is_internal_transfer"] is True
+        assert after["internal_transfer_automation_id"] is None
+
+
+class TestBlockedActions:
+    def _outcomes(self, conn, txn_id, actions, *, conditions=None, priority=0, self_id=None):
+        conditions = conditions or [_desc("contains", "compra")]
+        row = conn.execute(
+            "SELECT automation_blocked_actions('all', %(c)s, %(a)s, %(p)s, t, %(s)s) AS b, "
+            "automation_pending_actions('all', %(c)s, %(a)s, %(p)s, t, %(s)s) AS p "
+            "FROM transactions t WHERE id = %(id)s",
+            {
+                "c": Jsonb(conditions),
+                "a": Jsonb(actions),
+                "p": priority,
+                "s": self_id,
+                "id": txn_id,
+            },
+        ).fetchone()
+        # Every action is either pending or blocked, never both.
+        keys = [b["action"] for b in row["b"]] + row["p"]
+        assert sorted(keys) == sorted(actions)
+        return {b["action"]: b for b in row["b"]}, row["p"]
+
+    def test_no_match(self, db_conn, product):
+        row = _txn(db_conn, product, "PAGO WEB")
+
+        blocked, pending = self._outcomes(db_conn, row["id"], {"set_note": "Nota"})
+
+        assert blocked == {"set_note": {"action": "set_note", "reason": "no_match"}}
+        assert pending == []
+
+    def test_outranked_names_the_winner(self, db_conn, product):
+        winner = _automation(
+            db_conn, [_desc("contains", "compra")], {"set_note": "Alta"}, priority=10, name="Gana"
+        )
+        row = _txn(db_conn, product)
+
+        blocked, pending = self._outcomes(
+            db_conn, row["id"], {"set_note": "Baja", "set_description": "Nueva"}
+        )
+
+        assert blocked["set_note"] == {
+            "action": "set_note",
+            "reason": "outranked",
+            "automation_id": str(winner),
+            "automation_name": "Gana",
+            "automation_priority": 10,
+        }
+        assert pending == ["set_description"]
+
+    def test_same_value(self, db_conn, product):
+        rule = _automation(db_conn, [_desc("contains", "compra")], {"set_note": "Igual"})
+        row = _txn(db_conn, product)
+
+        blocked, _ = self._outcomes(db_conn, row["id"], {"set_note": "Igual"}, self_id=rule)
+
+        assert blocked["set_note"]["reason"] == "same_value"
+
+    def test_overridden_by_custom_description(self, db_conn, product):
+        row = _txn(db_conn, product, custom_description="Mia")
+
+        blocked, pending = self._outcomes(db_conn, row["id"], {"set_description": "Nueva"})
+
+        assert blocked["set_description"]["reason"] == "overridden_by_custom_description"
+        assert pending == []
+
+    def test_manual(self, db_conn, product):
+        category = _category(db_conn, "Sintetica")
+        row = _txn(
+            db_conn,
+            product,
+            is_manually_categorized=True,
+            notes_is_manual=True,
+            internal_transfer_is_manual=True,
+            location_is_manual=True,
+        )
+        actions = {
+            "set_category": str(category),
+            "set_note": "Nota",
+            "mark_internal_transfer": True,
+            "set_location": {"city": "Ciudad Ficticia"},
+        }
+
+        blocked, pending = self._outcomes(db_conn, row["id"], actions)
+
+        assert {key: b["reason"] for key, b in blocked.items()} == dict.fromkeys(actions, "manual")
+        assert pending == []
+
+    def test_not_empty(self, db_conn, product):
+        legacy = _category(db_conn, "Legado")
+        wanted = _category(db_conn, "Sintetica")
+        row = _txn(
+            db_conn,
+            product,
+            category_id=legacy,
+            notes="Nota previa",
+            is_internal_transfer=True,
+            location_country="XX",
+        )
+        actions = {
+            "set_category": str(wanted),
+            "set_note": "Nota",
+            "mark_internal_transfer": True,
+            "set_location": {"city": "Ciudad Ficticia"},
+        }
+
+        blocked, _ = self._outcomes(db_conn, row["id"], actions)
+
+        assert {key: b["reason"] for key, b in blocked.items()} == dict.fromkeys(
+            actions, "not_empty"
+        )
+
+    def test_missing_category(self, db_conn, product):
+        row = _txn(db_conn, product)
+
+        blocked, _ = self._outcomes(db_conn, row["id"], {"set_category": str(uuid4())})
+
+        assert blocked["set_category"]["reason"] == "missing_category"
 
 
 class TestPendingActions:
