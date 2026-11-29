@@ -1,14 +1,6 @@
-// Database side of automations (V052). Matching and applying live in SQL
-// (automation_definition_matches, automation_pending_actions,
-// recompute_automations, automation_scope); this module only orchestrates
-// them so the trigger, the preview and the recomputes share one definition.
-//
-// Recompute rules: a create recomputes the new automation's scope; an edit
-// recomputes the union of its scope before and after the change (rows it
-// owned, rows it matched, rows it now matches); a delete takes the scope,
-// deletes, then recomputes it. Each runs in one database transaction. Never
-// set el_chanchito.applying_automations from here: recompute_automations
-// sets it itself, and a manual write must keep looking manual.
+// Database side of automations (V052): matching and applying live in SQL, so
+// the trigger, the preview and every recompute share one definition. Never set
+// el_chanchito.applying_automations here: a manual write must keep looking manual.
 
 import { and, asc, count, desc, eq, inArray, isNull, not, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";

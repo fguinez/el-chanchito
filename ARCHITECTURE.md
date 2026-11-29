@@ -440,7 +440,9 @@ again, so values set by hand survive; a `BEFORE UPDATE` trigger drops a
 field's provenance whenever it is changed by hand (and sets `notes_is_manual` /
 `internal_transfer_is_manual`, which automations then respect).
 `automation_scope(id)` names the rows an edit or delete of one automation can
-change. The display description is
+change. Editing a transaction field automations match on (the web PATCH of
+description, amount, date, product or location) and a scrape that re-keys,
+restores or locates a stored row recompute that row. The display description is
 `COALESCE(custom_description, auto_description, description)`. Description
 conditions match the raw scraped `description`: exact is trimmed,
 case-insensitive equality, contains a literal case-insensitive substring. The
@@ -448,7 +450,7 @@ scrapers' twin and vanished-row cleanups do not count notes or a transfer flag
 an automation set as user edits, but still keep rows linked to a transfer;
 recompute never clears the transfer flag of a linked row, and scrapers never
 fill a location an automation set. Previews explain each action through
-`automation_blocked_actions()` (no_match, outranked, same_value,
+`automation_action_outcomes()` (pending, no_match, outranked, same_value,
 overridden_by_custom_description, manual, not_empty, missing_category).
 
 Categories nest one level deep (V046): a subcategory's `parent_id` names a
@@ -527,7 +529,7 @@ suggested category, cascading with the category.
 | `V049__credential_key_ring.sql` | `credential_keys` becomes a key ring: `key_id` primary key, `status` `active`/`retired` (at most one active, partial unique index `credential_keys_one_active`), `created_at`, `retired_at`, `rotation_failed_at`, `rotation_error`; the V048 singleton becomes the active key (`created_at` from its `updated_at`); a trigger lets `institution_credentials` be written only under the active key, locking it FOR SHARE; idempotent |
 | `V050__credential_keys_xwing.sql` | `credential_keys` may hold X-Wing keys: V048's `octet_length(public_key) = 32` CHECK becomes `credential_keys_algorithm_public_key_check`, which allows only the two published algorithms and ties each to its length (32 bytes for v1 X25519, 1216 for v2 X-Wing); `institution_credentials.sealed` keeps its 48 to 4096-byte CHECK; idempotent; see "Sealed credentials" |
 | `V051__credentials_v2_checks.sql` | `institution_credentials.scheme` takes only the v1 and v2 scheme strings (`institution_credentials_scheme_check`); V048's flat `sealed` CHECK becomes `institution_credentials_scheme_sealed_check`, at most 4096 bytes and at least the scheme's floor (48 for v1, 1136 for v2: the 1120-byte X-Wing enc plus the 16-byte tag); the `credential_keys_activate_only_v2` trigger refuses a key that is not v2 becoming active (insert, re-activation, or rewriting the active row's `key_id`, `public_key` or `algorithm`) but lets an already active v1 key stay active as the same key, record rotation failures and be retired, so an older install still rotates to v2 (a CHECK would fail on that row, and even NOT VALID would refuse its updates); `sync_key` and `reset_active_key` refuse such a key first with a `CredentialKeyError` that says to delete the v1 key file and restart (the service reports `key_unavailable`); idempotent; see "Sealed credentials" |
-| `V052__automations.sql` | automations (conditions + actions JSONB, CHECK-validated) replace category_rules and description_aliases; transactions gain `auto_description`, four `*_automation_id` provenance columns, `notes_is_manual` and `internal_transfer_is_manual`; a BEFORE UPDATE trigger clears provenance on manual writes; `apply_automations()` + BEFORE INSERT trigger replace V021's, `recompute_automations()`, `automation_scope()`, `automation_pending_actions()`; migrates every rule and alias (ids and created_at kept, priorities renumbered by the old ranking) and backfills provenance and `auto_description` so no category or displayed description changes; drops the old tables, functions and trigger; idempotent |
+| `V052__automations.sql` | automations (conditions + actions JSONB, CHECK-validated) replace category_rules and description_aliases; transactions gain `auto_description`, five `*_automation_id` provenance columns (category, description, notes, internal transfer, location), `notes_is_manual` and `internal_transfer_is_manual`; a BEFORE UPDATE trigger clears provenance on manual writes; `apply_automations()` + BEFORE INSERT trigger replace V021's, `recompute_automations()`, `automation_scope()`, `automation_action_outcomes()` (plus its `automation_pending_actions()` / `automation_blocked_actions()` views); migrates every rule and alias (ids and created_at kept, priorities renumbered by the old ranking) and backfills provenance and `auto_description` so no category or displayed description changes; drops the old tables, functions and trigger; idempotent |
 
 ## Scraper Architecture
 
