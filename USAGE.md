@@ -1044,6 +1044,44 @@ own:
 
 Transactions whose category you cleared by hand get no suggestions.
 
+## Transaction locations
+
+A transaction's detail panel has an **Ubicación** row. Editing it shows a place
+search, a map and the Lugar / Ciudad / País fields:
+
+- Typing 3 or more characters lists matching places, biased towards the pin or
+  the map's centre; picking one fills Lugar, Ciudad, País and the coordinates.
+- Clicking the map or dragging the pin sets the coordinates and looks up Ciudad
+  and País for that point (Lugar is left as you wrote it). **Usar mi
+  ubicación** asks the browser for your position.
+- The text fields stay editable by hand, so saving never depends on the map
+  provider; **Quitar pin** keeps the text and drops the coordinates.
+
+The map provider is chosen at runtime by `GET /api/maps/config`:
+
+- **OpenStreetMap (default, no key):** tiles from `tile.openstreetmap.org`,
+  search and reverse lookups from [Photon](https://photon.komoot.io) (komoot's
+  public OpenStreetMap geocoder).
+- **Google Maps:** set `GOOGLE_MAPS_API_KEY` (and optionally
+  `GOOGLE_MAPS_MAP_ID`) in `.env`; `make up` passes both to the web container,
+  `make dev` reads them from `.env`, and `make dev-web` needs them exported.
+  Restart the dashboard after changing them; no rebuild is needed. In the
+  Google Cloud console:
+  1. Enable the **Maps JavaScript API**, **Places API (New)** and **Geocoding
+     API**.
+  2. Restrict the key to **HTTP referrers** (for example
+     `http://localhost:3000/*` and your dashboard's own URL) and, under API
+     restrictions, to those three APIs. The key is sent to the browser by
+     design, so these restrictions are what keep it from being reused
+     elsewhere.
+  3. Optionally create a **Map ID** (JavaScript, vector) for
+     `GOOGLE_MAPS_MAP_ID`; without one the picker uses Google's `DEMO_MAP_ID`.
+
+Either way, the picker's requests go straight from your browser to that
+provider: map tiles for the area you look at, the search text you type, and
+the coordinates of the pin you drop. The dashboard server sends nothing to
+them, and nothing is requested until you open the location editor.
+
 ## Internal transfers
 
 A transfer on `/transfers` records money moving between two of your own CLP
@@ -1189,6 +1227,7 @@ All API routes are under `/api/`:
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location` and `notes` (trimmed, max 2000 chars, blank or `null` clears); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId }`: categorizes the row (manual), creates or reuses an exact rule keyed on its original description, and categorizes the other non-manual rows with that same description; returns `{ rule, ruleCreated, updatedCount }` |
 | POST | `/api/import` | CSV import |
+| GET | `/api/maps/config` | Map provider for the location picker: `{ provider: "google", apiKey, mapId }` when `GOOGLE_MAPS_API_KEY` is set, else `{ provider: "osm" }` (never cached) |
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
 | GET/POST/PUT | `/api/categories` | Categories with their rules and transaction counts; create a category; apply the rules to uncategorized transactions (PUT) |
 | PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized, its rules are deleted) |
