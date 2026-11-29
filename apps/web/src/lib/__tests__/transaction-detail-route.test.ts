@@ -664,13 +664,13 @@ describe("PATCH /api/transactions/[id] field edits", () => {
     });
   });
 
-  it("clears the category with null without flipping the manual flag", async () => {
+  it("clears the category with null as a manual choice", async () => {
     queuedRows.push([{ id: TXN_ID }], [joinedRow()], []);
     const res = await patch(TXN_ID, { categoryId: null });
     expect(res.status).toBe(200);
     const values = setMock.mock.calls[0][0] as Record<string, unknown>;
     expect(values.categoryId).toBeNull();
-    expect(values).not.toHaveProperty("isManuallyCategorized");
+    expect(values.isManuallyCategorized).toBe(true);
   });
 
   it("moves the row to another product", async () => {

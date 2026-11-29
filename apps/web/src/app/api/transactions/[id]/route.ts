@@ -333,10 +333,9 @@ type TransactionUpdate = Partial<{
  * `location` keeps the contract the detail panel's location field relies on:
  * `{ name?, city?, country?, latitude?, longitude? } | null` replaces the
  * stored location as a whole (an omitted field is cleared, `null` clears it)
- * and marks it as the user's, so later scrapes leave it alone. A non-null
- * `categoryId` also sets `is_manually_categorized`, so the choice survives the
- * auto-categorization backfill (which only touches rows that are not manually
- * categorized); clearing the category (null) leaves that flag untouched.
+ * and marks it as the user's, so later scrapes leave it alone. `categoryId`
+ * also sets `is_manually_categorized`, clearing it (null) included, so
+ * automations never fill or override the user's choice.
  *
  * Response contract: a location-only body returns `{ location, locationIsManual }`
  * (what `TransactionLocationField` reads); any body with another field returns
@@ -409,11 +408,9 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     if ("notes" in body) update.notes = body.notes ?? null;
     if ("categoryId" in body) {
       update.categoryId = body.categoryId ?? null;
-      // A deliberate category choice is manual, so the backfill leaves it
-      // alone. Clearing it (null) does not flip the flag back: the user may be
-      // about to recategorize, and the backfill only fills rows with no
-      // category.
-      if (body.categoryId) update.isManuallyCategorized = true;
+      // Choosing a category, or "Sin categoría", is manual: automations never
+      // override it, even when this same edit triggers a recompute.
+      update.isManuallyCategorized = true;
     }
 
     const locationInBody = "location" in body;

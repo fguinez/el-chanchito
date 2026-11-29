@@ -985,6 +985,27 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     });
   });
 
+  it("clearing a category is manual, so a recompute in the same edit keeps it empty", async () => {
+    await create(categoryAutomation("ejemplo", food));
+    const id = await txn("COMERCIO EJEMPLO");
+    expect(await row(id)).toMatchObject({ category_id: food, is_manually_categorized: false });
+
+    const res = await transactionRoute.PATCH(
+      send("PATCH", `/api/transactions/${id}`, {
+        categoryId: null,
+        description: "OTRO COMERCIO EJEMPLO",
+      }),
+      { params: Promise.resolve({ id }) }
+    );
+
+    expect(res.status).toBe(200);
+    expect(await row(id)).toMatchObject({
+      category_id: null,
+      category_automation_id: null,
+      is_manually_categorized: true,
+    });
+  });
+
   it("the recompute helper leaves untouched rows alone", async () => {
     const a = await txn("COMERCIO EJEMPLO");
     expect(await dbModule.db.transaction((tx) => lib.recompute(tx, [a]))).toBe(0);
