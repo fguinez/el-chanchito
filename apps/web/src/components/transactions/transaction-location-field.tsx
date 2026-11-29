@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLink, MapPin, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LocationPicker } from "@/components/transactions/location-picker";
+import type { LocationPick } from "@/lib/location-search";
 import {
   LOCATION_TEXT_MAX_LENGTH,
   formatCoordinates,
@@ -17,16 +19,16 @@ const FIELD_LABELS: Record<string, string> = {
   "location.name": "Lugar",
   "location.city": "Ciudad",
   "location.country": "País",
-  "location.latitude": "Latitud",
-  "location.longitude": "Longitud",
+  "location.latitude": "Coordenadas",
+  "location.longitude": "Coordenadas",
 };
 
 interface Draft {
   name: string;
   city: string;
   country: string;
-  latitude: string;
-  longitude: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 function draftOf(location: TransactionLocation | null): Draft {
@@ -34,23 +36,33 @@ function draftOf(location: TransactionLocation | null): Draft {
     name: location?.name ?? "",
     city: location?.city ?? "",
     country: location?.country ?? "",
-    latitude: location?.latitude?.toString() ?? "",
-    longitude: location?.longitude?.toString() ?? "",
+    latitude: location?.latitude ?? null,
+    longitude: location?.longitude ?? null,
   };
 }
 
-/** A coordinate typed in the form: "" is none, anything else must parse. */
-function parseCoordinate(text: string): number | null | undefined {
-  const trimmed = text.trim().replace(",", ".");
-  if (trimmed === "") return null;
-  const value = Number(trimmed);
-  return Number.isFinite(value) ? value : undefined;
+/** Provider text clipped to what the PATCH accepts (maxLength only bounds typing). */
+function clipText(value: string | null): string {
+  return (value ?? "").slice(0, LOCATION_TEXT_MAX_LENGTH);
+}
+
+/** The draft with a pick merged in: only the keys the pick carries change. */
+function applyPick(draft: Draft, pick: LocationPick): Draft {
+  const next = { ...draft };
+  if (pick.name !== undefined) next.name = clipText(pick.name);
+  if (pick.city !== undefined) next.city = clipText(pick.city);
+  if (pick.country !== undefined) next.country = clipText(pick.country);
+  if (pick.latitude !== undefined && pick.longitude !== undefined) {
+    next.latitude = pick.latitude;
+    next.longitude = pick.longitude;
+  }
+  return next;
 }
 
 /**
  * The detail panel's "Ubicación": the stored location (hidden when there is
- * none) plus a small inline form to set, edit or clear it through
- * PATCH /api/transactions/[id]. `onSaved` receives the transaction id it saved
+ * none) plus an inline form (place search, map pin, text fields) to set, edit
+ * or clear it through PATCH /api/transactions/[id]. `onSaved` receives the transaction id it saved
  * and what the server stored, so a late response for another transaction can
  * be told apart.
  */
@@ -74,10 +86,33 @@ export function TransactionLocationField({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftOf(location));
   const [saving, setSaving] = useState(false);
+  const [lookupPending, setLookupPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Ciudad/País typed by hand since the last pin: a late reverse lookup for
+  // that pin must not overwrite them.
+  const editedRef = useRef({ city: false, country: false });
+
+  const onPick = useCallback((pick: LocationPick, source?: "reverse") => {
+    const next = { ...pick };
+    if (source === "reverse") {
+      if (editedRef.current.city) delete next.city;
+      if (editedRef.current.country) delete next.country;
+    } else if (pick.latitude !== undefined || pick.city !== undefined) {
+      editedRef.current = { city: false, country: false };
+    }
+    setDraft((current) => applyPick(current, next));
+  }, []);
+
+  const clearPin = useCallback(
+    () => setDraft((current) => ({ ...current, latitude: null, longitude: null })),
+    []
+  );
 
   const startEditing = () => {
     setDraft(draftOf(location));
+    editedRef.current = { city: false, country: false };
+    setLookupPending(false);
     setError(null);
     setEditing(true);
   };
@@ -115,45 +150,42 @@ export function TransactionLocationField({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const latitude = parseCoordinate(draft.latitude);
-    const longitude = parseCoordinate(draft.longitude);
-    if (latitude === undefined || longitude === undefined) {
-      setError("Latitud y longitud deben ser números.");
-      return;
-    }
-    if ((latitude === null) !== (longitude === null)) {
-      setError("Ingresa latitud y longitud juntas, o ninguna.");
-      return;
-    }
+    // Saving now would pair the new pin with the previous Ciudad/País.
+    if (lookupPending) return;
+    const hasPin = draft.latitude !== null && draft.longitude !== null;
     void save({
       name: draft.name,
       city: draft.city,
       country: draft.country,
-      latitude,
-      longitude,
+      latitude: hasPin ? draft.latitude : null,
+      longitude: hasPin ? draft.longitude : null,
     });
   };
 
   if (editing) {
-    const input = (key: keyof Draft, label: string, placeholder: string) => (
+    const input = (
+      key: "name" | "city" | "country",
+      label: string,
+      placeholder: string
+    ) => (
       <label className="block space-y-1">
         <span className="text-xs text-muted-foreground">{label}</span>
         <Input
           value={draft[key]}
-          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+          onChange={(e) => {
+            if (key !== "name") editedRef.current[key] = true;
+            setDraft({ ...draft, [key]: e.target.value });
+          }}
           placeholder={placeholder}
-          maxLength={
-            key === "latitude" || key === "longitude"
-              ? undefined
-              : LOCATION_TEXT_MAX_LENGTH
-          }
-          inputMode={
-            key === "latitude" || key === "longitude" ? "decimal" : undefined
-          }
+          maxLength={LOCATION_TEXT_MAX_LENGTH}
           disabled={saving}
         />
       </label>
     );
+    const pin =
+      draft.latitude !== null && draft.longitude !== null
+        ? { latitude: draft.latitude, longitude: draft.longitude }
+        : null;
     return (
       <form
         onSubmit={submit}
@@ -161,12 +193,17 @@ export function TransactionLocationField({
         aria-label="Editar ubicación"
       >
         <p className="text-sm font-medium">Ubicación</p>
+        <LocationPicker
+          value={pin}
+          onPick={onPick}
+          onClear={clearPin}
+          onPendingChange={setLookupPending}
+          disabled={saving}
+        />
         {input("name", "Lugar", "Ej: Tienda de ejemplo")}
         <div className="grid grid-cols-2 gap-2">
           {input("city", "Ciudad", "Ej: Ciudad Ficticia")}
           {input("country", "País", "Ej: Chile")}
-          {input("latitude", "Latitud", "-33.000000")}
-          {input("longitude", "Longitud", "-70.000000")}
         </div>
         {error && (
           <p role="alert" className="text-sm text-red-600">
@@ -174,8 +211,8 @@ export function TransactionLocationField({
           </p>
         )}
         <div className="flex flex-wrap gap-2 pt-1">
-          <Button type="submit" size="sm" disabled={saving}>
-            {saving ? "Guardando..." : "Guardar"}
+          <Button type="submit" size="sm" disabled={saving || lookupPending}>
+            {saving ? "Guardando..." : lookupPending ? "Buscando ciudad..." : "Guardar"}
           </Button>
           <Button
             type="button"
