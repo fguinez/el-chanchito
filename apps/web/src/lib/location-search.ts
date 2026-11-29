@@ -1,7 +1,4 @@
-// Pure helpers behind the transaction location picker: the map's starting
-// view, Photon (OpenStreetMap) request URLs and response mapping, and Google
-// address components to city/country. No React, no network, so the tests
-// cover them directly and both map providers share one definition.
+// Pure location picker helpers: default map view, Photon mapping, Google address parts.
 
 /** A point on the map, in the same names the stored location uses. */
 export interface LatLng {
@@ -171,11 +168,7 @@ function photonPoint(feature: PhotonFeature): LatLng | null {
   return isValidLatLng(point) ? roundLatLng(point) : null;
 }
 
-/** The feature's city: its own `city`, or itself when it is one, else the nearest wider area. */
-// `district` first: in Chile Photon puts the comuna there while `city` is
-// sometimes the whole metro area ("Santiago"), and it matches Google's
-// locality. `locality` is a neighbourhood, never a city. Search results and
-// reverse lookups both go through this one order.
+/** City: district (Chilean comuna), else itself when a city type, else city, else county. */
 function photonCity(props: PhotonProperties): string | null {
   const district = text(props.district);
   if (district) return district;

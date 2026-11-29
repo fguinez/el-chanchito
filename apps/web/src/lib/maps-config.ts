@@ -1,6 +1,4 @@
-// Which map provider the transaction location picker loads. Read from the env
-// at request time (GET /api/maps/config), never NEXT_PUBLIC_*, so a Docker
-// image needs no rebuild to switch provider.
+// Map provider for the location picker, read from the env per request (never NEXT_PUBLIC_*).
 
 /** Google Maps with a key, OpenStreetMap otherwise. */
 export type MapsConfig =
