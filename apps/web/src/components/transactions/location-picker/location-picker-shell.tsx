@@ -6,11 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatCoordinates } from "@/lib/transaction-location";
 import {
+  createLookupRunner,
   initialMapView,
   isValidLatLng,
   roundLatLng,
   type LatLng,
   type LocationPick,
+  type LookupRunner,
   type PlaceSuggestion,
 } from "@/lib/location-search";
 import { LocationSearchBox } from "./location-search-box";
@@ -116,6 +118,7 @@ export function LocationPickerShell({
   value,
   onPick,
   onClear,
+  onPendingChange,
   disabled,
   adapter,
   renderMap,
@@ -132,19 +135,24 @@ export function LocationPickerShell({
   const [message, setMessage] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const centerRef = useRef<LatLng>(initial.center);
-  const reverseRef = useRef<AbortController | null>(null);
+  const pendingChangeRef = useRef(onPendingChange);
+  useEffect(() => {
+    pendingChangeRef.current = onPendingChange;
+  }, [onPendingChange]);
+  const lookupsRef = useRef<LookupRunner | null>(null);
   const focusKeyRef = useRef(0);
   // Bumped by every pick (pin, suggestion, geolocation); an async result
   // applies only if no newer pick happened while it was in flight.
   const pickSeqRef = useRef(0);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const runner = createLookupRunner((pending) => pendingChangeRef.current?.(pending));
+    lookupsRef.current = runner;
+    return () => {
       pickSeqRef.current += 1;
-      reverseRef.current?.abort();
-    },
-    []
-  );
+      runner.cancel();
+    };
+  }, []);
 
   const startPick = () => {
     pickSeqRef.current += 1;
@@ -159,21 +167,19 @@ export function LocationPickerShell({
   // City/country follow the pin; Lugar is left as the user wrote it. A failed
   // lookup leaves the fields alone, and a newer pin cancels an older lookup.
   const reverseGeocode = (point: LatLng, seq: number) => {
-    reverseRef.current?.abort();
-    if (!adapter) return;
-    const controller = new AbortController();
-    reverseRef.current = controller;
-    adapter.reverse(point, controller.signal).then(
-      (place) => {
-        if (controller.signal.aborted || !place || pickSeqRef.current !== seq) return;
-        // Only what the lookup found: a missing city keeps the field's text.
-        const pick: LocationPick = {};
-        if (place.city) pick.city = place.city;
-        if (place.country) pick.country = place.country;
-        onPick(pick, "reverse");
-      },
-      () => {}
-    );
+    const lookups = lookupsRef.current;
+    if (!adapter || !lookups) {
+      lookups?.cancel();
+      return;
+    }
+    void lookups.run((signal) => adapter.reverse(point, signal)).then((place) => {
+      if (!place || pickSeqRef.current !== seq) return;
+      // Only what the lookup found: a missing city keeps the field's text.
+      const pick: LocationPick = {};
+      if (place.city) pick.city = place.city;
+      if (place.country) pick.country = place.country;
+      onPick(pick, "reverse");
+    });
   };
 
   const pinAt = (raw: LatLng) => {
@@ -187,12 +193,12 @@ export function LocationPickerShell({
   const selectSuggestion = async (suggestion: PlaceSuggestion) => {
     if (!adapter) return;
     const seq = startPick();
-    reverseRef.current?.abort();
+    lookupsRef.current?.cancel();
     setMessage(null);
     try {
       const place = suggestion.pick ?? (await adapter.resolve(suggestion));
       if (pickSeqRef.current !== seq) return;
-      reverseRef.current?.abort();
+      lookupsRef.current?.cancel();
       if (!place) {
         setMessage("Ese lugar no tiene coordenadas; ubícalo en el mapa.");
         return;
@@ -208,7 +214,7 @@ export function LocationPickerShell({
   // A pending place, fix or lookup must not bring the pin or its city back.
   const clearPin = () => {
     startPick();
-    reverseRef.current?.abort();
+    lookupsRef.current?.cancel();
     setLocating(false);
     setMessage(null);
     onClear();
@@ -260,7 +266,7 @@ export function LocationPickerShell({
             value={value}
             onSet={(point) => {
               startPick();
-              reverseRef.current?.abort();
+              lookupsRef.current?.cancel();
               setMessage(null);
               onPick(roundLatLng(point));
             }}

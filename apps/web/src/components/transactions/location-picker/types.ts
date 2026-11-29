@@ -13,6 +13,8 @@ export interface LocationPickerProps {
   onPick: (pick: LocationPick, source?: "reverse") => void;
   /** Drops the pin (coordinates only); the picker cancels its pending work first. */
   onClear: () => void;
+  /** True while a city/country lookup for the pin is in flight. */
+  onPendingChange?: (pending: boolean) => void;
   disabled?: boolean;
 }
 

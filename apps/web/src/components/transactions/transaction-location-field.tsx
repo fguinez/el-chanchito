@@ -86,6 +86,7 @@ export function TransactionLocationField({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftOf(location));
   const [saving, setSaving] = useState(false);
+  const [lookupPending, setLookupPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Ciudad/País typed by hand since the last pin: a late reverse lookup for
@@ -111,6 +112,7 @@ export function TransactionLocationField({
   const startEditing = () => {
     setDraft(draftOf(location));
     editedRef.current = { city: false, country: false };
+    setLookupPending(false);
     setError(null);
     setEditing(true);
   };
@@ -148,6 +150,8 @@ export function TransactionLocationField({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    // Saving now would pair the new pin with the previous Ciudad/País.
+    if (lookupPending) return;
     const hasPin = draft.latitude !== null && draft.longitude !== null;
     void save({
       name: draft.name,
@@ -193,6 +197,7 @@ export function TransactionLocationField({
           value={pin}
           onPick={onPick}
           onClear={clearPin}
+          onPendingChange={setLookupPending}
           disabled={saving}
         />
         {input("name", "Lugar", "Ej: Tienda de ejemplo")}
@@ -206,8 +211,8 @@ export function TransactionLocationField({
           </p>
         )}
         <div className="flex flex-wrap gap-2 pt-1">
-          <Button type="submit" size="sm" disabled={saving}>
-            {saving ? "Guardando..." : "Guardar"}
+          <Button type="submit" size="sm" disabled={saving || lookupPending}>
+            {saving ? "Guardando..." : lookupPending ? "Buscando ciudad..." : "Guardar"}
           </Button>
           <Button
             type="button"

@@ -307,3 +307,57 @@ export function cityCountryFromAddressParts(parts: readonly AddressPart[]): {
     country: partOfType(parts, "country"),
   };
 }
+
+/** A city/country lookup slower than this is dropped, so Guardar is never held for long. */
+export const REVERSE_LOOKUP_TIMEOUT_MS = 8000;
+
+/** One lookup at a time: `run` replaces the one in flight, `cancel` drops it. */
+export interface LookupRunner {
+  /** Resolves to the task's result, or null when it failed, timed out or was replaced. */
+  run: <T>(task: (signal: AbortSignal) => Promise<T>) => Promise<T | null>;
+  cancel: () => void;
+}
+
+/** Reports `true` while a lookup is in flight and `false` once none is. */
+export function createLookupRunner(
+  onPendingChange: (pending: boolean) => void,
+  timeoutMs: number = REVERSE_LOOKUP_TIMEOUT_MS
+): LookupRunner {
+  let current: { controller: AbortController; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  const stop = () => {
+    if (!current) return false;
+    clearTimeout(current.timer);
+    current.controller.abort();
+    current = null;
+    return true;
+  };
+
+  return {
+    run: async (task) => {
+      stop();
+      const controller = new AbortController();
+      const entry = { controller, timer: setTimeout(() => controller.abort(), timeoutMs) };
+      current = entry;
+      onPendingChange(true);
+      const aborted = new Promise<null>((resolve) =>
+        controller.signal.addEventListener("abort", () => resolve(null), { once: true })
+      );
+      try {
+        const result = await Promise.race([task(controller.signal), aborted]);
+        return controller.signal.aborted ? null : result;
+      } catch {
+        return null;
+      } finally {
+        if (current === entry) {
+          clearTimeout(entry.timer);
+          current = null;
+          onPendingChange(false);
+        }
+      }
+    },
+    cancel: () => {
+      if (stop()) onPendingChange(false);
+    },
+  };
+}
