@@ -429,7 +429,8 @@ without code of its own. An automation is a list of conditions (description,
 amount, direction, currency, product, institution, product kind, date range,
 day of month, weekday, location, category; matched `all` or `any`) and actions
 (`set_category`, `set_description` into `auto_description`, `set_note`,
-`mark_internal_transfer`). A `BEFORE INSERT` trigger runs `apply_automations()`
+`mark_internal_transfer`, `set_location` for a row with no location at all). A
+`BEFORE INSERT` trigger runs `apply_automations()`
 on each new row: every field that is still empty (and, for the category, not
 `is_manually_categorized`) goes to the highest-ranked matching enabled
 automation that sets it (priority desc, oldest, lowest id), and the row records
@@ -444,7 +445,11 @@ change. The display description is
 conditions match the raw scraped `description`: exact is trimmed,
 case-insensitive equality, contains a literal case-insensitive substring. The
 scrapers' twin and vanished-row cleanups do not count notes or a transfer flag
-an automation set as user edits, but still keep rows linked to a transfer.
+an automation set as user edits, but still keep rows linked to a transfer;
+recompute never clears the transfer flag of a linked row, and scrapers never
+fill a location an automation set. Previews explain each action through
+`automation_blocked_actions()` (no_match, outranked, same_value,
+overridden_by_custom_description, manual, not_empty, missing_category).
 
 Categories nest one level deep (V046): a subcategory's `parent_id` names a
 top-level category, and a transaction's single `category_id` may point at
