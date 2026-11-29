@@ -405,7 +405,7 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
 | **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`), manual entry form, CSV import |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
-| **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag) from conditions on the transaction; `/aliases` redirects here |
+| **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
 | **Transferencias** | `/transfers` | Internal money movements between two of your CLP products (pending/resolved); "Vincular" links each one to the scraped debit and credit that moved the money (each side's candidates have their own search), and "Sugeridas" proposes rows that look like transfers for one-click confirm or dismiss; the search box filters the suggestions and the pending and resolved transfers by description (a transfer's own, or the original or displayed one of a row it links or suggests) |
 | **Instituciones** | `/institutions` | Every institution and its products with balances; edit institutions, accounts and products from their detail pages |
@@ -1038,10 +1038,12 @@ transaction and one or more actions:
   ciudad or lugar) and Categoría actual (empty, or one of a list). "Todas las
   condiciones" needs every one to hold; "Cualquier condición" needs one.
 - **Actions**: Asignar categoría, Cambiar descripción (what the dashboard shows
-  instead of the scraped text), Agregar nota, Marcar como transferencia interna.
+  instead of the scraped text), Agregar nota, Marcar como transferencia interna,
+  Asignar ubicación (a place, a city, a country or any of them; only for
+  transactions with no location at all, and the scrapers never overwrite it).
 
 Automations only fill empty fields: they never replace a category, description,
-note or transfer flag you set by hand. When two automations want the same
+note, transfer flag or location you set by hand. When two automations want the same
 field, the one with the higher priority wins (on equal priority, the older
 one). They run on every new transaction as it is inserted, whatever its source
 (scrapers, CSV import, manual entry); this happens in the database (see
@@ -1056,11 +1058,20 @@ transfer) or **Personalizada** (anything). The badge in the list keeps the
 preset only while the automation still has that shape (an automation saved
 without a preset shows no badge). Leave the name empty to
 get one generated ("description → result" for a preset, the automation's
-summary otherwise).
+summary otherwise). A new automation's priority starts one above every
+existing automation, so it wins the fields it sets; lower it if an older one
+should keep winning.
 
 The editor previews the automation as you build it: how many transactions its
-conditions match, how many an action would change, and the most recent matches
-with the fields each would get (a search box narrows them). Saving a new
+conditions match and how many an action would change. One line per action
+says, over every match, how many it would change and why the others would not
+(edited by hand, already holding a value, already that value, a custom
+description shown instead, or kept by a higher-ranked automation, named with
+its priority). When another automation outranks it, **Subir prioridad a N**
+sets the priority one above the highest of them. The most recent matches list
+each action as a chip: the ones that would apply, and the others struck
+through with a short reason (hover for the automation that keeps the field). A
+search box narrows the matches. Saving a new
 automation applies it to the existing transactions unless you untick "Aplicar a
 transacciones existentes"; editing or deleting one recalculates the
 transactions it filled or now matches unless you untick "Recalcular
@@ -1225,9 +1236,9 @@ All API routes are under `/api/`:
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
 | GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |
 | PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized; automations stop referring to it: `set_category` on it is removed, it leaves `category in` conditions, and an automation left with no action or no condition is deleted; its rows are then recomputed) |
-| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist) |
+| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (actions: `set_category`, `set_description`, `set_note`, `mark_internal_transfer: true`, `set_location: { name?, city?, country? }`) (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist) |
 | PATCH/DELETE | `/api/automations/[id]` | Partial update with `recompute` (default true: rows it owned or matches before and after are recomputed); delete with `?recompute=true\|false` (default true). Both return the `changed` row count |
-| POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, sample }` over the non-deleted rows, each sample row with its `pendingActions`; nothing is written; 503 when it runs past its 5 s statement timeout |
+| POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, actionSummary, sample }` over the non-deleted rows; `actionSummary` has, per action of the definition and over every match, `{ pending, blocked: { <reason>: n }, outranking: [{ id, name, priority, count }] (top 3), outrankingMaxPriority }`; each sample row has `pendingActions` and `outcomes: [{ action, pending, reason?, automationId?, automationName?, automationPriority? }]`, reasons `same_value`, `overridden_by_custom_description`, `outranked`, `manual`, `not_empty`, `missing_category` (`no_match` never shows, every row matches); nothing is written; 503 when it runs past its 5 s statement timeout |
 | POST | `/api/automations/reapply` | `{ automationId? }`: recompute that automation's rows, or every row; returns `{ changed }` |
 | GET | `/api/automations/options` | What the condition builder offers: products (with institution, kind and currency), institutions, currencies and location countries and cities |
 | GET | `/api/categories/suggestions` | `{ suggestions }`: uncategorized rows grouped by description with their suggested category, count, latest date and a sample transaction id; dismissed ones left out |
