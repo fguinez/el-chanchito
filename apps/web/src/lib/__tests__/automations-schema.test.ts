@@ -88,6 +88,12 @@ describe("conditionSchema", () => {
 });
 
 describe("actionsSchema", () => {
+  it("keeps a location's given parts, trimmed", () => {
+    expect(actionsSchema.parse({ set_location: { city: " Santiago ", country: "Chile" } })).toEqual(
+      { set_location: { city: "Santiago", country: "Chile" } }
+    );
+  });
+
   it("keeps the set actions", () => {
     expect(
       actionsSchema.parse({
@@ -109,6 +115,10 @@ describe("actionsSchema", () => {
     ["an unknown action", { set_colour: "red" }],
     ["mark_internal_transfer false", { mark_internal_transfer: false }],
     ["a blank note", { set_note: "  " }],
+    ["an empty location", { set_location: {} }],
+    ["a blank location part", { set_location: { city: " " } }],
+    ["an unknown location part", { set_location: { street: "x" } }],
+    ["a too long location part", { set_location: { name: "x".repeat(501) } }],
   ])("rejects %s", (_name, value) => {
     expect(actionsSchema.safeParse(value).success).toBe(false);
   });

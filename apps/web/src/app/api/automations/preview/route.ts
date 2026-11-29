@@ -11,7 +11,9 @@ export const PREVIEW_TIMEOUT_MESSAGE =
 /**
  * POST /api/automations/preview: `{ definition: { matchMode?, conditions,
  * actions, priority? }, selfId?, search?, limit? }` -> `{ matchCount,
- * wouldChangeCount, sample }`, evaluated over the non-deleted rows by the same
+ * wouldChangeCount, actionSummary, sample }` (per action: rows it would
+ * change and why the others would not; per sample row: each action's
+ * outcome), evaluated over the non-deleted rows by the same
  * SQL functions the trigger and recompute use (see previewAutomation). A POST
  * because the definition is a JSON document; nothing is written. A preview
  * that runs past its statement timeout answers 503 with a Spanish `error`.

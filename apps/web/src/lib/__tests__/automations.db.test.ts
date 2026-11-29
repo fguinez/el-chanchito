@@ -369,6 +369,74 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     expect((await row(a)).category_id).toBe(other);
   });
 
+  it("explains per action why rows would not change, over every match", async () => {
+    const free = await txn("COMERCIO EJEMPLO", { date: "2026-01-20" });
+    await txn("COMERCIO EJEMPLO", { categoryId: other, manual: true, date: "2026-01-10" });
+    await txn("COMERCIO EJEMPLO", { categoryId: other, manual: true, date: "2026-01-09" });
+    await txn("TIENDA EJEMPLO", { date: "2026-01-05" });
+    const strong = await create({
+      ...categoryAutomation("tienda", other, { priority: 7 }),
+      name: "Tienda (prueba)",
+    });
+    const definition = {
+      conditions: [{ field: "description", op: "contains", value: "ejemplo" }],
+      actions: { set_category: food, set_location: { city: "Santiago", country: "Chile" } },
+    };
+    const result = await runPreview({ definition, limit: 1 });
+    expect(result.matchCount).toBe(4);
+    expect(result.actionSummary).toEqual({
+      set_category: {
+        pending: 1,
+        blocked: { manual: 2, outranked: 1 },
+        outranking: [
+          { id: strong.automation.id, name: "Tienda (prueba)", priority: 7, count: 1 },
+        ],
+        outrankingMaxPriority: 7,
+      },
+      set_location: { pending: 4, blocked: {}, outranking: [], outrankingMaxPriority: null },
+    });
+    // The counts cover every match, the sample only the newest.
+    expect(result.sample).toHaveLength(1);
+    expect(result.sample[0]).toMatchObject({
+      id: free,
+      pendingActions: ["set_category", "set_location"],
+      outcomes: [
+        { action: "set_category", pending: true },
+        { action: "set_location", pending: true },
+      ],
+    });
+    const outranked = await runPreview({ definition, search: "tienda" });
+    expect(outranked.sample[0].outcomes[0]).toEqual({
+      action: "set_category",
+      pending: false,
+      reason: "outranked",
+      automationId: strong.automation.id,
+      automationName: "Tienda (prueba)",
+      automationPriority: 7,
+    });
+  });
+
+  it("sets a location only on rows without one", async () => {
+    const bare = await txn("CAFE EJEMPLO");
+    const located = await txn("CAFE EJEMPLO", { country: "Peru" });
+    await create({
+      name: "Ubicación de prueba",
+      conditions: [{ field: "description", op: "contains", value: "cafe" }],
+      actions: { set_location: { name: "Cafe de prueba", city: "Santiago", country: "Chile" } },
+    });
+    const [a] = await sql`SELECT location_name, location_city, location_country,
+      location_automation_id FROM transactions WHERE id = ${bare}`;
+    expect(a).toMatchObject({
+      location_name: "Cafe de prueba",
+      location_city: "Santiago",
+      location_country: "Chile",
+    });
+    expect(a.location_automation_id).not.toBeNull();
+    const [b] = await sql`SELECT location_name, location_country FROM transactions
+      WHERE id = ${located}`;
+    expect(b).toEqual({ location_name: null, location_country: "Peru" });
+  });
+
   describe("the three example automations", () => {
     it("1: description, country and date range -> category and note", async () => {
       const hit = await txn("CAFE EJEMPLO", { country: "Chile", date: "2026-02-10" });
@@ -471,7 +539,17 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       set_description: "z".repeat(500),
       set_note: " nota\t",
       mark_internal_transfer: true,
+      set_location: { name: " Lugar\t", city: "c".repeat(500), country: "Chile" },
     });
+    for (const location of [{ name: "x" }, { city: "y" }, { country: "z" }]) {
+      const only = actionsSchema.parse({ set_location: location });
+      await expect(
+        sql`INSERT INTO automations (name, conditions, actions)
+          VALUES ('Paridad ubicación', ${sql.json([{ field: "direction", value: "expense" }])},
+            ${sql.json(only)})`
+      ).resolves.toBeDefined();
+    }
+    await sql`DELETE FROM automations WHERE name = 'Paridad ubicación'`;
     for (const raw of conditions) {
       const cond = conditionSchema.parse(raw);
       await expect(

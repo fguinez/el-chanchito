@@ -367,3 +367,41 @@ describe("issueMessage", () => {
     );
   });
 });
+
+describe("set_location", () => {
+  it("round-trips its parts and leaves blank ones out", () => {
+    const form = presetForm("custom", { description: "CAFE" });
+    form.actions.set_location = { on: true, name: " ", city: "Santiago", country: "Chile" };
+    const built = buildAutomationBody(form);
+    expect(built.ok && built.body).toMatchObject({
+      actions: { set_location: { city: "Santiago", country: "Chile" } },
+      name: 'Descripción contiene "CAFE" → Ubicación "Santiago, Chile"',
+    });
+    const back = formFromAutomation(
+      automation({ actions: { set_location: { name: "Cafe de prueba" } } })
+    );
+    expect(back.actions.set_location).toEqual({
+      on: true,
+      name: "Cafe de prueba",
+      city: "",
+      country: "",
+    });
+  });
+
+  it("asks for at least one part, in Spanish", () => {
+    const form = presetForm("custom", { description: "CAFE" });
+    form.actions.set_location = { on: true, name: "", city: "", country: "" };
+    const built = buildAutomationBody(form);
+    expect(built.ok ? [] : issuesAt(built.issues, "actions.set_location")).toEqual([
+      { path: "actions.set_location", message: "Indica un lugar, una ciudad o un país" },
+    ]);
+  });
+
+  it("prefills a deep link's priority", () => {
+    expect(
+      formFromDeepLink(new URLSearchParams({ new: "alias", description: "X" }), { priority: 18 })
+        ?.priority
+    ).toBe("18");
+    expect(presetForm("custom").priority).toBe("0");
+  });
+});

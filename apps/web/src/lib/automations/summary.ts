@@ -144,6 +144,11 @@ export function describeActions(
   if (actions.mark_internal_transfer) {
     parts.push("Transferencia interna");
   }
+  if (actions.set_location !== undefined) {
+    const { name, city, country } = actions.set_location;
+    const where = [name, city, country].filter((p): p is string => !!p).join(", ");
+    parts.push(`Ubicación ${quote(where)}`);
+  }
   return parts.join(", ");
 }
 

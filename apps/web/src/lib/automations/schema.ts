@@ -67,8 +67,21 @@ export const ACTION_KEYS = [
   "set_description",
   "set_note",
   "mark_internal_transfer",
+  "set_location",
 ] as const;
 export type ActionKey = (typeof ACTION_KEYS)[number];
+
+/** Why an action would not change a row (V052's automation_action_outcomes). */
+export const BLOCK_REASONS = [
+  "no_match",
+  "same_value",
+  "overridden_by_custom_description",
+  "outranked",
+  "manual",
+  "not_empty",
+  "missing_category",
+] as const;
+export type BlockReason = (typeof BLOCK_REASONS)[number];
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -308,6 +321,18 @@ export const conditionsSchema = z
 // Actions
 // ---------------------------------------------------------------------------
 
+/** set_location: a place, a city, a country or any of them (V052's
+ *  automation_location_is_valid); only rows with no location get it. */
+export const locationActionSchema = z
+  .strictObject({
+    name: text.optional(),
+    city: text.optional(),
+    country: text.optional(),
+  })
+  .refine((loc) => loc.name !== undefined || loc.city !== undefined || loc.country !== undefined, {
+    error: "Set a place, a city or a country",
+  });
+
 /** Unknown keys are refused (not stripped): a misspelt action would otherwise
  *  save an automation that silently does less than asked. */
 export const actionsSchema = z
@@ -316,6 +341,7 @@ export const actionsSchema = z
     set_description: text.optional(),
     set_note: text.optional(),
     mark_internal_transfer: z.literal(true).optional(),
+    set_location: locationActionSchema.optional(),
   })
   .refine((actions) => ACTION_KEYS.some((key) => actions[key] !== undefined), {
     error: "Set at least one action",
@@ -435,6 +461,43 @@ export interface AutomationPreviewRow {
   productName: string;
   /** The action keys this definition would change on the row. */
   pendingActions: ActionKey[];
+  /** Every action of the definition: pending, or why not. */
+  outcomes: ActionOutcome[];
+}
+
+/** What one action would do on one row. */
+export type ActionOutcome =
+  | { action: ActionKey; pending: true }
+  | {
+      action: ActionKey;
+      pending: false;
+      reason: BlockReason;
+      /** For `outranked`: the automation that keeps the field. */
+      automationId?: string;
+      automationName?: string;
+      automationPriority?: number;
+    };
+
+/** An automation that keeps an action's field on some matched rows. */
+export interface OutrankingAutomation {
+  id: string;
+  name: string;
+  priority: number;
+  /** Matched rows where it wins the field. */
+  count: number;
+}
+
+/** One action over every matched row (not only the sample). */
+export interface ActionSummary {
+  /** Rows the action would change. */
+  pending: number;
+  /** Rows it would not change, by reason. */
+  blocked: Partial<Record<BlockReason, number>>;
+  /** The automations that outrank it, most rows first (a few at most). */
+  outranking: OutrankingAutomation[];
+  /** The highest priority among every outranking automation (null: none),
+   *  so one above it wins every outranked row. */
+  outrankingMaxPriority: number | null;
 }
 
 export interface AutomationPreviewResult {
@@ -442,6 +505,8 @@ export interface AutomationPreviewResult {
   matchCount: number;
   /** Of those, the rows at least one action would change. */
   wouldChangeCount: number;
+  /** Per action of the definition, over every match. */
+  actionSummary: Partial<Record<ActionKey, ActionSummary>>;
   /** Up to `limit` matches, newest first. */
   sample: AutomationPreviewRow[];
 }

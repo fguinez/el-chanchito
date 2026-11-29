@@ -55,6 +55,7 @@ export interface ActionsDraft {
   set_description: { on: boolean; value: string };
   set_note: { on: boolean; value: string };
   mark_internal_transfer: { on: boolean };
+  set_location: { on: boolean; name: string; city: string; country: string };
 }
 
 export interface AutomationForm {
@@ -90,6 +91,7 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
   set_description: "Cambiar descripción",
   set_note: "Agregar nota",
   mark_internal_transfer: "Marcar como transferencia interna",
+  set_location: "Asignar ubicación",
 };
 
 /** Short labels for the preview's pending-action chips. */
@@ -98,6 +100,7 @@ export const ACTION_CHIP_LABELS: Record<ActionKey, string> = {
   set_description: "Descripción",
   set_note: "Nota",
   mark_internal_transfer: "Transferencia interna",
+  set_location: "Ubicación",
 };
 
 export const DESCRIPTION_OP_LABELS: Record<DescriptionOp, string> = {
@@ -294,6 +297,12 @@ function actionsDraft(actions: AutomationActions = {}): ActionsDraft {
     },
     set_note: { on: actions.set_note !== undefined, value: actions.set_note ?? "" },
     mark_internal_transfer: { on: actions.mark_internal_transfer === true },
+    set_location: {
+      on: actions.set_location !== undefined,
+      name: actions.set_location?.name ?? "",
+      city: actions.set_location?.city ?? "",
+      country: actions.set_location?.country ?? "",
+    },
   };
 }
 
@@ -304,6 +313,15 @@ export function actionsToInput(actions: ActionsDraft): Record<string, unknown> {
   if (actions.set_description.on) out.set_description = actions.set_description.value;
   if (actions.set_note.on) out.set_note = actions.set_note.value;
   if (actions.mark_internal_transfer.on) out.mark_internal_transfer = true;
+  if (actions.set_location.on) {
+    // Blank parts are left out; all blank fails as "set at least one".
+    const { name, city, country } = actions.set_location;
+    const location: Record<string, string> = {};
+    if (name.trim()) location.name = name;
+    if (city.trim()) location.city = city;
+    if (country.trim()) location.country = country;
+    out.set_location = location;
+  }
   return out;
 }
 
@@ -315,7 +333,7 @@ export function actionsToInput(actions: ActionsDraft): Record<string, unknown> {
  *  preset's action switched on (none for a custom one). */
 export function presetForm(
   preset: AutomationPreset,
-  init: { description?: string; categoryId?: string; op?: DescriptionOp } = {}
+  init: { description?: string; categoryId?: string; op?: DescriptionOp; priority?: number } = {}
 ): AutomationForm {
   const op: DescriptionOp = init.op ?? (preset === "alias" ? "exact" : "contains");
   const actions = actionsDraft();
@@ -326,7 +344,7 @@ export function presetForm(
   if (preset === "internal_transfer") actions.mark_internal_transfer.on = true;
   return {
     name: "",
-    priority: "0",
+    priority: String(init.priority ?? 0),
     matchMode: "all",
     preset,
     conditions: [
@@ -418,6 +436,7 @@ const MESSAGES: Record<string, string> = {
   "Must be greater than or equal to from": "Debe ser mayor o igual al primer día",
   "Add at least one condition": "Agrega al menos una condición",
   "Set at least one action": "Activa al menos una acción",
+  "Set a place, a city or a country": "Indica un lugar, una ciudad o un país",
   "Expected a YYYY-MM-DD date": "Fecha inválida",
   "Must be on or after 1000-01-01": "La fecha debe ser desde el año 1000",
   "Expected a uuid": "Elige un valor válido",

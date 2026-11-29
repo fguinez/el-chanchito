@@ -22,9 +22,9 @@ import {
 } from "@/lib/db/schema";
 import { descriptionMatches, displayDescription, notDeleted } from "@/lib/db/transactions";
 import { categoryPreset } from "./presets";
+import { summarizeOutcomes, toActionOutcomes, type OutcomeGroup } from "./preview";
 import {
   AUTOMATION_TEXT_MAX_LENGTH,
-  type ActionKey,
   type AutomationActions,
   type AutomationCondition,
   type AutomationDefinition,
@@ -219,13 +219,15 @@ export function reapplyAutomations(
 
 /**
  * What a definition would do, evaluated by the same SQL functions the trigger
- * and recompute use: the non-deleted rows it matches (narrowed by `search`),
- * how many of them at least one action would change (only empty, non-manual
- * fields fill, and a higher-ranked automation keeps a field it wins), and the
- * newest `limit` matches with the actions pending on each. `selfId` previews
- * an edit: that automation's stored version is replaced by this one. Each
- * query runs under PREVIEW_STATEMENT_TIMEOUT; a cancelled one rejects with
- * SQLSTATE 57014 (see isQueryCanceled).
+ * and recompute use (automation_action_outcomes): the non-deleted rows it
+ * matches (narrowed by `search`), how many of them at least one action would
+ * change (only empty, non-manual fields fill, and a higher-ranked automation
+ * keeps a field it wins), per action how many rows it would change and why
+ * the others would not (with the automations that outrank it), and the
+ * newest `limit` matches with each action's outcome. `selfId` previews an
+ * edit: that automation's stored version is replaced by this one. Each query
+ * runs under PREVIEW_STATEMENT_TIMEOUT; a cancelled one rejects with SQLSTATE
+ * 57014 (see isQueryCanceled).
  */
 export async function previewAutomation(input: {
   definition: AutomationDefinition;
@@ -242,21 +244,37 @@ export async function previewAutomation(input: {
     sql`automation_definition_matches(${matchMode}, ${conds}::jsonb, ${transactions})`,
     descriptionMatches(input.search)
   );
-  const pending = sql<ActionKey[]>`automation_pending_actions(
+  const outcomes = sql<unknown>`automation_action_outcomes(
     ${matchMode}, ${conds}::jsonb, ${acts}::jsonb, ${priority}::integer,
     ${transactions}, ${input.selfId ?? null}::uuid)`;
 
   return db.transaction(async (tx) => {
     await tx.execute(sql.raw(`SET LOCAL statement_timeout = '${PREVIEW_STATEMENT_TIMEOUT}'`));
-    const [counts] = await tx
-      .select({
-        matchCount: count(),
-        wouldChangeCount: sql<number>`count(*) FILTER (WHERE cardinality(${pending}) > 0)`.mapWith(
-          Number
-        ),
-      })
-      .from(transactions)
-      .where(matches);
+    // One pass over every match: the outcomes are computed once per row,
+    // then counted per action and outcome (and outranking automation).
+    const [totals] = await tx.execute<{
+      match_count: number;
+      would_change: number;
+      groups: OutcomeGroup[] | null;
+    }>(sql`
+      WITH m AS MATERIALIZED (
+        SELECT ${outcomes} AS outcomes FROM ${transactions} WHERE ${matches}
+      ),
+      o AS (
+        SELECT e.value AS o FROM m, jsonb_array_elements(m.outcomes) AS e
+      )
+      SELECT
+        (SELECT count(*)::int FROM m) AS match_count,
+        (SELECT count(*)::int FROM m WHERE m.outcomes @> '[{"pending": true}]') AS would_change,
+        (SELECT jsonb_agg(g) FROM (
+          SELECT o->>'action' AS "action",
+                 CASE WHEN (o->>'pending')::boolean THEN 'pending' ELSE o->>'reason' END AS "reason",
+                 o->>'automation_id' AS "automationId",
+                 o->>'automation_name' AS "automationName",
+                 (o->>'automation_priority')::int AS "automationPriority",
+                 count(*)::int AS "n"
+          FROM o GROUP BY 1, 2, 3, 4, 5
+        ) g) AS groups`);
     const rows = await tx
       .select({
         id: transactions.id,
@@ -266,7 +284,7 @@ export async function previewAutomation(input: {
         amount: transactions.amount,
         currency: products.currency,
         productName: products.name,
-        pendingActions: pending,
+        outcomes,
       })
       .from(transactions)
       .innerJoin(products, eq(transactions.productId, products.id))
@@ -279,13 +297,18 @@ export async function previewAutomation(input: {
       .limit(input.limit);
 
     return {
-      matchCount: counts?.matchCount ?? 0,
-      wouldChangeCount: counts?.wouldChangeCount ?? 0,
-      sample: rows.map((row) => ({
-        ...row,
-        amount: Number(row.amount),
-        pendingActions: row.pendingActions ?? [],
-      })),
+      matchCount: totals?.match_count ?? 0,
+      wouldChangeCount: totals?.would_change ?? 0,
+      actionSummary: summarizeOutcomes(actions, totals?.groups ?? []),
+      sample: rows.map(({ outcomes: raw, ...row }) => {
+        const parsed = toActionOutcomes(raw);
+        return {
+          ...row,
+          amount: Number(row.amount),
+          pendingActions: parsed.filter((o) => o.pending).map((o) => o.action),
+          outcomes: parsed,
+        };
+      }),
     };
   });
 }

@@ -30,7 +30,10 @@ function isDescriptionOp(value: string | null): value is DescriptionOp {
  *  description is kept exactly as given (aliases key on the raw text); one
  *  past the condition's length limit is cut to it and matched with "empieza
  *  con", which still catches the same rows. */
-export function formFromDeepLink(params: URLSearchParams): AutomationForm | null {
+export function formFromDeepLink(
+  params: URLSearchParams,
+  { priority }: { priority?: number } = {}
+): AutomationForm | null {
   const preset = params.get("new");
   if (!isPreset(preset)) return null;
   const rawOp = params.get("op");
@@ -45,6 +48,7 @@ export function formFromDeepLink(params: URLSearchParams): AutomationForm | null
     description,
     categoryId: categoryId && UUID_RE.test(categoryId) ? categoryId.toLowerCase() : undefined,
     op,
+    priority,
   });
 }
 
