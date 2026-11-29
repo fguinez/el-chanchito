@@ -381,16 +381,42 @@ const MESSAGES: Record<string, string> = {
   "Add at least one condition": "Agrega al menos una condición",
   "Set at least one action": "Activa al menos una acción",
   "Expected a YYYY-MM-DD date": "Fecha inválida",
+  "Must be on or after 1000-01-01": "La fecha debe ser desde el año 1000",
+  "Expected a uuid": "Elige un valor válido",
 };
+
+/** zod's generic range messages in Spanish: "Too small: expected number to
+ *  be >=1" -> "Debe ser al menos 1", and the string length ones. */
+function rangeMessage(message: string): string | null {
+  const m = /^Too (small|big): expected (\w+) to (?:be|have) ([<>]=?)\s*([-\d.e+]+)( characters| items)?/.exec(
+    message
+  );
+  if (!m) return null;
+  const [, , kind, op, raw, unit] = m;
+  const n = Number(raw).toLocaleString("es-CL");
+  const strict = op.length === 1;
+  if (unit === " characters" || kind === "string") {
+    return op.startsWith(">") ? `Debe tener al menos ${n} caracteres` : `Máximo ${n} caracteres`;
+  }
+  if (unit === " items" || kind === "array") {
+    return op.startsWith(">") ? `Agrega al menos ${n}` : `Máximo ${n} elementos`;
+  }
+  if (op.startsWith(">")) return strict ? `Debe ser mayor que ${n}` : `Debe ser al menos ${n}`;
+  return strict ? `Debe ser menor que ${n}` : `Debe ser como máximo ${n}`;
+}
 
 /** A Spanish message for a schema failure, by path where the English one
  *  would read oddly (a blank picker fails as "Expected a uuid"). */
 export function issueMessage(path: string, message: string): string {
-  if (path === "actions.set_category") return "Elige una categoría";
+  if (path === "actions.set_category" && message === "Expected a uuid") {
+    return "Elige una categoría";
+  }
   if (/^conditions\[\d+\]\.values\[\d+\]$/.test(path) && message === "Expected a uuid") {
     return "Elige una categoría válida";
   }
   if (MESSAGES[message]) return MESSAGES[message];
+  const range = rangeMessage(message);
+  if (range) return range;
   if (/expected (number|int)/i.test(message)) return "Debe ser un número";
   if (/^Too (small|big)/.test(message)) return "Valor fuera de rango";
   return message;

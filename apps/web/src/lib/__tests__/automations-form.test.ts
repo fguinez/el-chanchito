@@ -9,6 +9,7 @@ import {
   emptyConditionDraft,
   formFromAutomation,
   inferPreset,
+  issueMessage,
   issuesAt,
   parseFormDefinition,
   presetForm,
@@ -268,5 +269,19 @@ describe("deep links", () => {
     expect(
       aliasesRedirectPath({ matchDescription: ["A&B", "C"], matchType: "contains" })
     ).toBe("/automations?new=alias&description=A%26B&op=contains");
+  });
+});
+
+describe("issueMessage", () => {
+  it.each([
+    ["conditions[0].to", "Too big: expected number to be <=31", "Debe ser como máximo 31"],
+    ["conditions[0].from", "Too small: expected number to be >=1", "Debe ser al menos 1"],
+    ["name", "Too big: expected string to have <=200 characters", "Máximo 200 caracteres"],
+    ["conditions[0].from", "Must be on or after 1000-01-01", "La fecha debe ser desde el año 1000"],
+    ["actions.set_category", "Expected a uuid", "Elige una categoría"],
+    // A server-side refusal keeps its own Spanish message.
+    ["actions.set_category", "La categoría no existe", "La categoría no existe"],
+  ])("reads %s %j in Spanish", (path, message, expected) => {
+    expect(issueMessage(path, message)).toBe(expected);
   });
 });
