@@ -1187,17 +1187,19 @@ All API routes are under `/api/`:
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
 | GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location` and `notes` (trimmed, max 2000 chars, blank or `null` clears); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
-| POST | `/api/transactions/[id]/category-rule` | `{ categoryId }`: categorizes the row (manual), creates or reuses an exact rule keyed on its original description, and categorizes the other non-manual rows with that same description; returns `{ rule, ruleCreated, updatedCount }` |
+| POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description, and recomputes the rows it matches; returns `{ automation, created, updatedCount, transactionUpdated }` |
 | POST | `/api/import` | CSV import |
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
-| GET/POST/PUT | `/api/categories` | Categories with their rules and transaction counts; create a category; apply the rules to uncategorized transactions (PUT) |
-| PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized, its rules are deleted) |
-| POST | `/api/categories/rules` | Create a keyword rule (`matchType`: `contains`, the default, or `exact`) |
-| PATCH/DELETE | `/api/categories/rules/[id]` | Update or delete a rule |
+| GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |
+| PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized; automations that only set it are deleted, the others lose that action; its rows are then recomputed) |
+| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (default applies it to the existing rows; returns `{ automation, changed }`) |
+| PATCH/DELETE | `/api/automations/[id]` | Partial update with `recompute` (default true: rows it owned or matches before and after are recomputed); delete with `?recompute=true\|false` (default true). Both return the `changed` row count |
+| POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, sample }` over the non-deleted rows, each sample row with its `pendingActions`; nothing is written |
+| POST | `/api/automations/reapply` | `{ automationId? }`: recompute that automation's rows, or every row; returns `{ changed }` |
+| GET | `/api/automations/options` | What the condition builder offers: products (with institution, kind and currency), institutions, currencies and location countries and cities |
 | GET | `/api/categories/suggestions` | `{ suggestions }`: uncategorized rows grouped by description with their suggested category, count, latest date and a sample transaction id; dismissed ones left out |
 | POST | `/api/categories/suggestions/apply` | `{ description, categoryId }`: categorizes (manual) the uncategorized rows with that description once; returns `{ updatedCount }` |
 | POST | `/api/categories/suggestions/dismiss` | `{ description, categoryId }`: stops suggesting that category for that normalised description |
-| GET | `/api/categories/rules/preview` | Transactions a keyword would match (`?keyword=`, optional `&matchType=exact`; `&q=` narrows the matches and their counts to every word in the original or the displayed description) |
 | GET/POST/PUT/DELETE | `/api/fixed-expenses` | Budget items CRUD (Presupuesto); `kind` is `fixed` (default), `estimated` or `savings` |
 | GET/PUT | `/api/budget-settings` | `{ monthlyIncome }`: the monthly income the budget splits (0 until saved); PUT takes a whole, non-negative CLP amount |
 | GET/POST/PUT/DELETE | `/api/transfers` | Internal transfers (POST needs distinct CLP `fromProductId` + `toProductId`); GET includes the linked `fromTransaction` / `toTransaction` (original `description` and shown `displayDescription`) |
