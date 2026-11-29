@@ -1106,7 +1106,9 @@ def _carries_user_edits(
     """True for a row the user touched: categorised, annotated, paired or located.
 
     A flag a scraper set on insert (`ScrapedTransaction.internal_transfer`)
-    can't be told apart from the user's, so it counts too.
+    can't be told apart from the user's, so it counts too. Callers pass notes
+    and the transfer flag without what an automation set (V052), which it
+    would set again, and count a flag the user cleared (internal_transfer_is_manual).
     """
     return bool(
         is_manually_categorized
@@ -1210,7 +1212,15 @@ def delete_superseded_transactions(
             rows = conn.execute(
                 """
                 SELECT id, external_id, is_manually_categorized,
-                       is_internal_transfer, notes, location_is_manual
+                       (is_internal_transfer AND internal_transfer_automation_id IS NULL)
+                         OR internal_transfer_is_manual,
+                       CASE WHEN notes_automation_id IS NULL THEN notes END,
+                       location_is_manual,
+                       EXISTS (
+                           SELECT 1 FROM internal_transfers it
+                           WHERE it.from_transaction_id = transactions.id
+                              OR it.to_transaction_id = transactions.id
+                       )
                 FROM transactions
                 WHERE product_id = ANY(%s) AND source = %s
                   AND transaction_date = %s AND amount = %s
@@ -1240,13 +1250,13 @@ def delete_superseded_transactions(
             )
             if row is None:
                 continue
-            row_id, _, *edits = row
+            row_id, _, *edits, linked = row
             claimed.add(row_id)
-            if _carries_user_edits(*edits):
+            if _carries_user_edits(*edits) or linked:
                 kept.append(row_id)
                 logger.warning(
                     "Superseded transaction %s left in place: it carries user "
-                    "edits (category, notes, transfer pairing or location)",
+                    "edits (category, notes, transfer pairing, links or location)",
                     row_id,
                 )
                 continue
@@ -1326,7 +1336,10 @@ def soft_delete_vanished_transactions(
                 rows = conn.execute(
                     """
                     SELECT t.id, t.external_id, t.is_manually_categorized,
-                           t.is_internal_transfer, t.notes, t.location_is_manual,
+                           (t.is_internal_transfer AND t.internal_transfer_automation_id IS NULL)
+                             OR t.internal_transfer_is_manual,
+                           CASE WHEN t.notes_automation_id IS NULL THEN t.notes END,
+                           t.location_is_manual,
                            t.custom_description,
                            EXISTS (
                                SELECT 1 FROM internal_transfers it
