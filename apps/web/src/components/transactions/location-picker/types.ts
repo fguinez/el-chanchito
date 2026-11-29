@@ -16,6 +16,8 @@ export interface LocationPickerProps {
   /** True while a city/country lookup for the pin is in flight. */
   onPendingChange?: (pending: boolean) => void;
   disabled?: boolean;
+  /** Draws a circle of this many metres around the pin (e.g. a "near" radius). */
+  radiusM?: number | null;
 }
 
 /** One provider's search and geocoding, behind the shared picker shell. */
@@ -38,11 +40,15 @@ export interface SearchAdapter {
 export interface MapFocus {
   point: LatLng;
   key: number;
+  /** The zoom to use; without it the map zooms in to at least street level. */
+  zoom?: number;
 }
 
 /** What the shell hands each provider's map. */
 export interface MapViewProps {
   pin: LatLng | null;
+  /** A circle around the pin, in metres; null draws none. */
+  radiusM: number | null;
   /** Camera at mount; later moves come through `focus`. */
   initial: { center: LatLng; zoom: number };
   focus: MapFocus | null;

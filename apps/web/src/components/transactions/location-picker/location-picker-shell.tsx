@@ -9,6 +9,7 @@ import {
   createLookupRunner,
   initialMapView,
   isValidLatLng,
+  pinZoom,
   roundLatLng,
   type LatLng,
   type LocationPick,
@@ -120,6 +121,7 @@ export function LocationPickerShell({
   onClear,
   onPendingChange,
   disabled,
+  radiusM,
   adapter,
   renderMap,
   notice,
@@ -130,7 +132,7 @@ export function LocationPickerShell({
   /** Replaces the map, e.g. when the provider failed to load. */
   notice?: ReactNode;
 }) {
-  const [initial] = useState(() => initialMapView(value));
+  const [initial] = useState(() => initialMapView(value, radiusM));
   const [focus, setFocus] = useState<MapFocus | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -161,7 +163,11 @@ export function LocationPickerShell({
 
   const moveCamera = (point: LatLng) => {
     focusKeyRef.current += 1;
-    setFocus({ point, key: focusKeyRef.current });
+    setFocus({
+      point,
+      key: focusKeyRef.current,
+      ...(radiusM ? { zoom: pinZoom(point.latitude, radiusM) } : {}),
+    });
   };
 
   // City/country follow the pin; Lugar is left as the user wrote it. A failed
@@ -278,6 +284,7 @@ export function LocationPickerShell({
           <MapSlot
             render={renderMap}
             pin={value}
+            radiusM={radiusM ?? null}
             initial={initial}
             focus={focus}
             onMapPick={pinAt}

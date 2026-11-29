@@ -5,6 +5,7 @@ import {
   APILoadingStatus,
   APIProvider,
   AdvancedMarker,
+  Circle,
   ColorScheme,
   Map as GoogleMap,
   useApiLoadingStatus,
@@ -56,7 +57,7 @@ function FocusController({ focus }: { focus: MapFocus | null }) {
   useEffect(() => {
     if (!map || !focus) return;
     map.panTo(toLiteral(focus.point));
-    map.setZoom(Math.max(map.getZoom() ?? 0, PIN_ZOOM));
+    map.setZoom(focus.zoom ?? Math.max(map.getZoom() ?? 0, PIN_ZOOM));
   }, [map, focus]);
   return null;
 }
@@ -64,6 +65,7 @@ function FocusController({ focus }: { focus: MapFocus | null }) {
 function GoogleMapView({
   mapId,
   pin,
+  radiusM,
   initial,
   focus,
   onMapPick,
@@ -95,6 +97,18 @@ function GoogleMapView({
       }
     >
       <FocusController focus={focus} />
+      {pin && radiusM != null && radiusM > 0 && (
+        <Circle
+          center={toLiteral(pin)}
+          radius={radiusM}
+          // Not clickable, so a click inside it still moves the pin.
+          clickable={false}
+          strokeColor="#dc2626"
+          strokeWeight={1.5}
+          fillColor="#dc2626"
+          fillOpacity={0.12}
+        />
+      )}
       {pin && (
         <AdvancedMarker
           position={toLiteral(pin)}

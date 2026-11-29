@@ -6,7 +6,7 @@ import "leaflet/dist/leaflet.css";
 
 import { useEffect } from "react";
 import L from "leaflet";
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { Circle, MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
 import { PIN_ZOOM } from "@/lib/location-search";
 import type { MapFocus, MapViewProps } from "./types";
 
@@ -18,6 +18,14 @@ const PIN_ICON = L.divIcon({
   iconSize: [32, 32],
   iconAnchor: [16, 31],
 });
+
+// Not interactive, so a click inside it still moves the pin.
+const RADIUS_STYLE: L.PathOptions = {
+  color: "#dc2626",
+  weight: 1.5,
+  fillOpacity: 0.12,
+  interactive: false,
+};
 
 const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const ATTRIBUTION =
@@ -46,13 +54,23 @@ function FocusController({ focus }: { focus: MapFocus | null }) {
   const map = useMap();
   useEffect(() => {
     if (!focus) return;
-    map.setView([focus.point.latitude, focus.point.longitude], Math.max(map.getZoom(), PIN_ZOOM));
+    map.setView(
+      [focus.point.latitude, focus.point.longitude],
+      focus.zoom ?? Math.max(map.getZoom(), PIN_ZOOM)
+    );
   }, [map, focus]);
   return null;
 }
 
 /** OpenStreetMap tiles through Leaflet, with a draggable pin. */
-export default function OsmMap({ pin, initial, focus, onMapPick, onCenterChange }: MapViewProps) {
+export default function OsmMap({
+  pin,
+  radiusM,
+  initial,
+  focus,
+  onMapPick,
+  onCenterChange,
+}: MapViewProps) {
   return (
     <MapContainer
       center={[initial.center.latitude, initial.center.longitude]}
@@ -65,6 +83,13 @@ export default function OsmMap({ pin, initial, focus, onMapPick, onCenterChange 
       <TileLayer url={TILE_URL} attribution={ATTRIBUTION} maxZoom={19} />
       <MapEvents onMapPick={onMapPick} onCenterChange={onCenterChange} />
       <FocusController focus={focus} />
+      {pin && radiusM != null && radiusM > 0 && (
+        <Circle
+          center={[pin.latitude, pin.longitude]}
+          radius={radiusM}
+          pathOptions={RADIUS_STYLE}
+        />
+      )}
       {pin && (
         <Marker
           position={[pin.latitude, pin.longitude]}

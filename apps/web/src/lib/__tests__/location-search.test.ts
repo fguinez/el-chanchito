@@ -13,6 +13,7 @@ import {
   photonFeatureToSuggestion,
   photonReverseUrl,
   photonSearchUrl,
+  pinZoom,
   roundLatLng,
 } from "@/lib/location-search";
 
@@ -42,6 +43,17 @@ describe("initialMapView", () => {
 
   it("ignores an out-of-range pin", () => {
     expect(initialMapView({ latitude: 95, longitude: 0 }).zoom).toBe(DEFAULT_ZOOM);
+  });
+
+  it("zooms out so a radius circle fits", () => {
+    const pin = { latitude: -33, longitude: -70 };
+    expect(initialMapView(pin, 5000).zoom).toBe(pinZoom(-33, 5000));
+    expect(pinZoom(-33, null)).toBe(PIN_ZOOM);
+    expect(pinZoom(-33, 50)).toBe(PIN_ZOOM);
+    // At 33° S zoom 11 is ~64 m per pixel: a 10 km circle spans ~156 px.
+    expect(pinZoom(-33, 5000)).toBe(11);
+    expect(pinZoom(-33, 500)).toBe(14);
+    expect(pinZoom(-33, 50000)).toBeLessThan(pinZoom(-33, 5000));
   });
 });
 

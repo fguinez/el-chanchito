@@ -81,15 +81,33 @@ export function isValidLatLng(point: Partial<LatLng> | null | undefined): point 
   );
 }
 
+/** Diameter, in map pixels, a radius circle is zoomed to fit (the map frame is ~210 px tall). */
+const RADIUS_FIT_PX = 180;
+
 /**
- * Where the map opens: on the stored pin at street level, else on the default
- * centre at city level.
+ * The zoom to show a pin at: street level, or with `radiusM` the closest zoom
+ * at which a circle of that radius still fits the map frame (Web Mercator,
+ * 256 px tiles, as both providers use).
  */
-export function initialMapView(value: LatLng | null): {
+export function pinZoom(latitude: number, radiusM?: number | null): number {
+  if (!radiusM || radiusM <= 0) return PIN_ZOOM;
+  const metersPerPixelAtZero = 156543.03392 * Math.cos((latitude * Math.PI) / 180);
+  const fit = Math.floor(Math.log2((metersPerPixelAtZero * RADIUS_FIT_PX) / (2 * radiusM)));
+  return Math.max(1, Math.min(PIN_ZOOM, fit));
+}
+
+/**
+ * Where the map opens: on the stored pin at street level (zoomed out to fit
+ * `radiusM` when given), else on the default centre at city level.
+ */
+export function initialMapView(
+  value: LatLng | null,
+  radiusM?: number | null
+): {
   center: LatLng;
   zoom: number;
 } {
-  if (isValidLatLng(value)) return { center: value, zoom: PIN_ZOOM };
+  if (isValidLatLng(value)) return { center: value, zoom: pinZoom(value.latitude, radiusM) };
   return { center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM };
 }
 
