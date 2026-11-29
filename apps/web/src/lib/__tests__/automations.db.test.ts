@@ -29,6 +29,7 @@ type PreviewRoute = typeof import("@/app/api/automations/preview/route");
 type ReapplyRoute = typeof import("@/app/api/automations/reapply/route");
 type OptionsRoute = typeof import("@/app/api/automations/options/route");
 type CategoryRuleRoute = typeof import("@/app/api/transactions/[id]/category-rule/route");
+type TransactionRoute = typeof import("@/app/api/transactions/[id]/route");
 type CategoriesRoute = typeof import("@/app/api/categories/route");
 type CategoryRoute = typeof import("@/app/api/categories/[id]/route");
 
@@ -55,6 +56,7 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
   let reapply: ReapplyRoute;
   let options: OptionsRoute;
   let categoryRule: CategoryRuleRoute;
+  let transactionRoute: TransactionRoute;
   let categoriesRoute: CategoriesRoute;
   let categoryRoute: CategoryRoute;
   let checking: string;
@@ -148,6 +150,7 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     reapply = await import("@/app/api/automations/reapply/route");
     options = await import("@/app/api/automations/options/route");
     categoryRule = await import("@/app/api/transactions/[id]/category-rule/route");
+    transactionRoute = await import("@/app/api/transactions/[id]/route");
     categoriesRoute = await import("@/app/api/categories/route");
     categoryRoute = await import("@/app/api/categories/[id]/route");
   });
@@ -946,6 +949,39 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       institutions: [{ slug: "banco-de-prueba", name: "Banco de Prueba" }],
       currencies: ["CLP"],
       locations: { countries: ["Argentina", "Chile"], cities: [] },
+    });
+  });
+
+  it("a transaction edit to a matched field re-applies automations to it", async () => {
+    const { automation } = await create({
+      ...categoryAutomation("ejemplo", food),
+      actions: { set_category: food, set_description: "Comercio" },
+    });
+    const id = await txn("OTRO COMERCIO");
+    expect(await row(id)).toMatchObject({ category_id: null, auto_description: null });
+
+    const editTxn = async (body: unknown) => {
+      const res = await transactionRoute.PATCH(
+        send("PATCH", `/api/transactions/${id}`, body),
+        { params: Promise.resolve({ id }) }
+      );
+      expect(res.status).toBe(200);
+    };
+    // Manual row (no external id): the edit lands on description, which now matches.
+    await editTxn({ description: "COMERCIO EJEMPLO" });
+    expect(await row(id)).toMatchObject({
+      category_id: food,
+      category_automation_id: automation.id,
+      auto_description: "Comercio",
+      description_automation_id: automation.id,
+    });
+    // Editing it away from the keyword drops what the automation had set.
+    await editTxn({ description: "OTRO COMERCIO" });
+    expect(await row(id)).toMatchObject({
+      category_id: null,
+      category_automation_id: null,
+      auto_description: null,
+      description_automation_id: null,
     });
   });
 
