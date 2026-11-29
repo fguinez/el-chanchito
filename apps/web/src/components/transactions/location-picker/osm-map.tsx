@@ -1,0 +1,79 @@
+"use client";
+
+// Leaflet touches `window` on import, so this module only loads client-side
+// (next/dynamic with ssr: false, from osm-location-picker.tsx).
+import "leaflet/dist/leaflet.css";
+
+import { useEffect } from "react";
+import L from "leaflet";
+import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { PIN_ZOOM } from "@/lib/location-search";
+import type { MapFocus, MapViewProps } from "./types";
+
+// Bundlers break Leaflet's default marker image URLs, so the pin is inline SVG
+// (lucide's map-pin shape) instead.
+const PIN_ICON = L.divIcon({
+  className: "",
+  html: `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="#dc2626" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4))"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3" fill="#ffffff"/></svg>`,
+  iconSize: [32, 32],
+  iconAnchor: [16, 31],
+});
+
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>';
+
+function MapEvents({
+  onMapPick,
+  onCenterChange,
+}: Pick<MapViewProps, "onMapPick" | "onCenterChange">) {
+  const map = useMapEvents({
+    click: (event) => onMapPick({ latitude: event.latlng.lat, longitude: event.latlng.lng }),
+    moveend: () => {
+      const center = map.getCenter();
+      onCenterChange({ latitude: center.lat, longitude: center.lng });
+    },
+  });
+  return null;
+}
+
+function FocusController({ focus }: { focus: MapFocus | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!focus) return;
+    map.setView([focus.point.latitude, focus.point.longitude], Math.max(map.getZoom(), PIN_ZOOM));
+  }, [map, focus]);
+  return null;
+}
+
+/** OpenStreetMap tiles through Leaflet, with a draggable pin. */
+export default function OsmMap({ pin, initial, focus, onMapPick, onCenterChange }: MapViewProps) {
+  return (
+    <MapContainer
+      center={[initial.center.latitude, initial.center.longitude]}
+      zoom={initial.zoom}
+      // The map sits in a scrolling sheet: the wheel scrolls the sheet, the
+      // +/- buttons and double click zoom.
+      scrollWheelZoom={false}
+      className="size-full"
+    >
+      <TileLayer url={TILE_URL} attribution={ATTRIBUTION} maxZoom={19} />
+      <MapEvents onMapPick={onMapPick} onCenterChange={onCenterChange} />
+      <FocusController focus={focus} />
+      {pin && (
+        <Marker
+          position={[pin.latitude, pin.longitude]}
+          icon={PIN_ICON}
+          draggable
+          keyboard={false}
+          eventHandlers={{
+            dragend: (event) => {
+              const point = (event.target as L.Marker).getLatLng();
+              onMapPick({ latitude: point.lat, longitude: point.lng });
+            },
+          }}
+        />
+      )}
+    </MapContainer>
+  );
+}
