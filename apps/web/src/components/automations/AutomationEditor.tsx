@@ -1,0 +1,368 @@
+"use client";
+
+// The automation editor dialog: name, priority, how the conditions combine,
+// the condition rows, the actions and a live preview. Saves with POST (new)
+// or PATCH (edit); the schema checks the form first, and a server 400 lands
+// on the same fields through its `issues` paths.
+
+import { useMemo, useState } from "react";
+import { Plus } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import {
+  ACTION_KEYS,
+  AUTOMATION_CONDITIONS_MAX,
+  AUTOMATION_NAME_MAX_LENGTH,
+  AUTOMATION_PRIORITY_MAX,
+  AUTOMATION_PRIORITY_MIN,
+  AUTOMATION_TEXT_MAX_LENGTH,
+  PRESET_LABELS,
+  type ActionKey,
+  type ApiAutomation,
+  type AutomationMatchMode,
+} from "@/lib/automations";
+import {
+  ACTION_LABELS,
+  buildAutomationBody,
+  conditionRow,
+  emptyConditionDraft,
+  issuesAt,
+  parseFormDefinition,
+  type AutomationForm,
+  type FormIssue,
+} from "@/lib/automations/form";
+import type { TreeCategory } from "@/lib/category-tree";
+import { cn } from "@/lib/utils";
+import { AutomationPreview } from "./AutomationPreview";
+import { ConditionEditor } from "./ConditionEditor";
+import { plural, responseIssues, summaryLookups, type AutomationOptions } from "./shared";
+
+export type EditorTarget =
+  | { mode: "create"; form: AutomationForm }
+  | { mode: "edit"; automation: ApiAutomation; form: AutomationForm };
+
+const MATCH_MODE_LABELS: Record<AutomationMatchMode, string> = {
+  all: "Todas las condiciones",
+  any: "Cualquier condición",
+};
+
+/** Paths the form shows next to a field; anything else lists at the end. */
+const PLACED = /^(name|priority|matchMode|conditions\[\d+\]|actions)([.[]|$)/;
+
+function changedMessage(verb: string, changed: number): string {
+  return changed === 0
+    ? `${verb}; ninguna transacción cambió.`
+    : `${verb}; ${plural(changed, "transacción actualizada", "transacciones actualizadas")}.`;
+}
+
+export function AutomationEditor({
+  target,
+  categories,
+  options,
+  onClose,
+  onSaved,
+}: {
+  target: EditorTarget;
+  categories: readonly TreeCategory[];
+  options: AutomationOptions;
+  onClose: () => void;
+  /** After a save, with a line saying what changed. */
+  onSaved: (message: string) => void;
+}) {
+  const editing = target.mode === "edit" ? target.automation : null;
+  const [form, setForm] = useState<AutomationForm>(target.form);
+  const [apply, setApply] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [serverIssues, setServerIssues] = useState<FormIssue[] | null>(null);
+
+  const lookups = useMemo(() => summaryLookups(categories, options), [categories, options]);
+  const parsed = useMemo(() => parseFormDefinition(form), [form]);
+  const built = useMemo(() => buildAutomationBody(form, lookups), [form, lookups]);
+  const issues: FormIssue[] =
+    serverIssues ?? (attempted && !built.ok ? built.issues : []);
+
+  function update(next: Partial<AutomationForm>) {
+    setForm((f) => ({ ...f, ...next }));
+    setServerIssues(null);
+  }
+
+  function setAction<K extends ActionKey>(key: K, value: Partial<AutomationForm["actions"][K]>) {
+    setForm((f) => ({
+      ...f,
+      actions: { ...f.actions, [key]: { ...f.actions[key], ...value } },
+    }));
+    setServerIssues(null);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAttempted(true);
+    setServerIssues(null);
+    if (!built.ok) return;
+    setSaving(true);
+    try {
+      const res = editing
+        ? await fetch(`/api/automations/${editing.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...built.body, recompute: apply }),
+          })
+        : await fetch("/api/automations", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...built.body, enabled: true, applyToExisting: apply }),
+          });
+      if (!res.ok) {
+        setServerIssues(await responseIssues(res, "No se pudo guardar la automatización"));
+        return;
+      }
+      const { changed } = (await res.json()) as { changed: number };
+      onSaved(
+        changedMessage(
+          editing ? "Automatización guardada" : "Automatización creada",
+          apply ? changed : 0
+        )
+      );
+    } catch {
+      setServerIssues([{ path: "", message: "No se pudo guardar la automatización" }]);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fieldError = (path: string) =>
+    issuesAt(issues, path)
+      .map((i) => i.message)
+      .join(". ");
+  const otherIssues = issues.filter((i) => !PLACED.test(i.path));
+  const actionsRootError = issues.filter((i) => i.path === "actions");
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-4xl">
+        <DialogHeader>
+          <DialogTitle>
+            {editing ? "Editar automatización" : "Nueva automatización"}
+          </DialogTitle>
+          <DialogDescription>
+            {PRESET_LABELS[form.preset]}. Se aplica a las transacciones nuevas al importarse
+            y, si lo eliges al guardar, a las existentes.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="min-w-64 flex-1">
+              <label htmlFor="automation-name" className="mb-1 block text-sm font-medium">
+                Nombre
+              </label>
+              <Input
+                id="automation-name"
+                value={form.name}
+                maxLength={AUTOMATION_NAME_MAX_LENGTH}
+                aria-invalid={fieldError("name") ? true : undefined}
+                placeholder={built.ok ? built.body.name : "Opcional"}
+                onChange={(e) => update({ name: e.target.value })}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Si lo dejas vacío, se usa el que se muestra de ejemplo.
+              </p>
+              {fieldError("name") && (
+                <p className="text-sm text-destructive">{fieldError("name")}</p>
+              )}
+            </div>
+            <div className="w-32">
+              <label htmlFor="automation-priority" className="mb-1 block text-sm font-medium">
+                Prioridad
+              </label>
+              <Input
+                id="automation-priority"
+                type="number"
+                step={1}
+                min={AUTOMATION_PRIORITY_MIN}
+                max={AUTOMATION_PRIORITY_MAX}
+                value={form.priority}
+                aria-invalid={fieldError("priority") ? true : undefined}
+                onChange={(e) => update({ priority: e.target.value })}
+              />
+              {fieldError("priority") && (
+                <p className="text-sm text-destructive">{fieldError("priority")}</p>
+              )}
+            </div>
+          </div>
+          <p className="-mt-4 text-xs text-muted-foreground">
+            Si dos automatizaciones quieren cambiar el mismo campo, gana la de mayor
+            prioridad (en empate, la más antigua).
+          </p>
+
+          <fieldset className="space-y-3" aria-label="Condiciones">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-medium">Condiciones</span>
+              <div
+                role="radiogroup"
+                aria-label="Cómo se combinan las condiciones"
+                className="inline-flex rounded-md border p-0.5"
+              >
+                {(["all", "any"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.matchMode === mode}
+                    onClick={() => update({ matchMode: mode })}
+                    className={cn(
+                      "rounded-sm px-3 py-1 text-sm transition-colors",
+                      form.matchMode === mode
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {MATCH_MODE_LABELS[mode]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-2">
+              {form.conditions.map((row, index) => {
+                const prefix = `conditions[${index}]`;
+                return (
+                  <ConditionEditor
+                    key={row.key}
+                    draft={row.draft}
+                    prefix={prefix}
+                    issues={issuesAt(issues, prefix)}
+                    options={options}
+                    categories={categories}
+                    canRemove={form.conditions.length > 1}
+                    onRemove={() =>
+                      update({ conditions: form.conditions.filter((r) => r.key !== row.key) })
+                    }
+                    onChange={(draft) =>
+                      update({
+                        conditions: form.conditions.map((r) =>
+                          r.key === row.key ? { ...r, draft } : r
+                        ),
+                      })
+                    }
+                  />
+                );
+              })}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={form.conditions.length >= AUTOMATION_CONDITIONS_MAX}
+              onClick={() =>
+                update({
+                  conditions: [
+                    ...form.conditions,
+                    conditionRow(emptyConditionDraft("description")),
+                  ],
+                })
+              }
+            >
+              <Plus className="h-4 w-4" />
+              Agregar condición
+            </Button>
+          </fieldset>
+
+          <fieldset className="space-y-3">
+            <legend className="text-sm font-medium">Acciones</legend>
+            <div className="space-y-2">
+              {ACTION_KEYS.map((key) => {
+                const action = form.actions[key];
+                const error = fieldError(`actions.${key}`);
+                return (
+                  <div key={key} className="flex flex-wrap items-center gap-3 rounded-md border p-3">
+                    <label className="flex w-64 items-center gap-2 text-sm">
+                      <Switch
+                        checked={action.on}
+                        onCheckedChange={(on) => setAction(key, { on })}
+                        aria-label={ACTION_LABELS[key]}
+                      />
+                      {ACTION_LABELS[key]}
+                    </label>
+                    {action.on && key === "set_category" && (
+                      <CategoryPicker
+                        className="min-w-56 flex-1"
+                        categories={categories}
+                        value={form.actions.set_category.value}
+                        aria-label="Categoría a asignar"
+                        onChange={(value) => setAction("set_category", { value })}
+                      />
+                    )}
+                    {action.on && (key === "set_description" || key === "set_note") && (
+                      <Input
+                        className="min-w-56 flex-1"
+                        value={form.actions[key].value}
+                        maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+                        aria-label={key === "set_description" ? "Nueva descripción" : "Nota"}
+                        aria-invalid={error ? true : undefined}
+                        placeholder={
+                          key === "set_description" ? "Ej: Supermercado del barrio" : "Ej: Reembolsable"
+                        }
+                        onChange={(e) => setAction(key, { value: e.target.value })}
+                      />
+                    )}
+                    {error && <p className="w-full text-sm text-destructive">{error}</p>}
+                  </div>
+                );
+              })}
+            </div>
+            {actionsRootError.length > 0 && (
+              <p className="text-sm text-destructive">{actionsRootError[0].message}</p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Solo completa campos vacíos; nunca reemplaza lo que editaste a mano.
+            </p>
+          </fieldset>
+
+          <AutomationPreview
+            definition={parsed.ok ? parsed.definition : null}
+            selfId={editing?.id}
+          />
+
+          {otherIssues.length > 0 && (
+            <ul className="space-y-0.5 text-sm text-destructive" role="alert">
+              {otherIssues.map((issue) => (
+                <li key={`${issue.path}:${issue.message}`}>{issue.message}</li>
+              ))}
+            </ul>
+          )}
+
+          <DialogFooter className="items-center sm:justify-between">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={apply}
+                onChange={(e) => setApply(e.target.checked)}
+                className="size-4"
+              />
+              {editing ? "Recalcular transacciones afectadas" : "Aplicar a transacciones existentes"}
+            </label>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Guardando..." : editing ? "Guardar" : "Crear"}
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
