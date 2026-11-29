@@ -15,6 +15,8 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from db import writer
+from product_model import ScrapedTransaction, TransactionLocation
 from tests.conftest import apply_migrations
 
 SEEDED_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -605,6 +607,27 @@ class TestRecompute:
 
         assert _recompute(db_conn, [inside["id"]]) == 1
         assert _row(db_conn, outside["id"])["auto_description"] is None
+
+    def test_a_scrape_that_fills_a_stored_row_reapplies_automations(self, db_conn, product):
+        condition = {"field": "location", "subfield": "country", "op": "exact", "value": "peru"}
+        _automation(db_conn, [condition], _label("Viaje"))
+        stored = _txn(db_conn, product)
+        assert stored["auto_description"] is None
+
+        scraped = ScrapedTransaction(
+            institution="banchile",
+            product_kind="checking",
+            description=stored["description"],
+            amount=stored["amount"],
+            transaction_date=DAY,
+            external_id="SINTETICO-0001",
+            location=TransactionLocation(country="Peru"),
+        )
+        writer._fill_stored_row(db_conn, stored["id"], scraped)
+
+        row = _row(db_conn, stored["id"])
+        assert row["location_country"] == "Peru"
+        assert row["auto_description"] == "Viaje"
 
 
 class TestManualEditTracking:

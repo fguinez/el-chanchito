@@ -661,7 +661,7 @@ def _location_values(location: TransactionLocation | None) -> tuple:
     )
 
 
-def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
+def _fill_location(conn, row_id, location: TransactionLocation | None) -> bool:
     """Fill the stored row's NULL location columns from a scraped location.
 
     A non-NULL column is never overwritten, whoever wrote it, and a row whose
@@ -671,10 +671,11 @@ def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
     source reported a location, gain one on the next scrape. The coordinates
     move as a pair: both are filled only while the stored latitude is NULL
     (the schema keeps the two NULL together). A row with nothing to fill is
-    not written, so `updated_at` only moves when something changed.
+    not written, so `updated_at` only moves when something changed. Returns
+    whether the row was written.
     """
     if location is None:
-        return
+        return False
     name, city, country, latitude, longitude = _location_values(location)
     sets: list[str] = []
     gaps: list[str] = []
@@ -702,8 +703,8 @@ def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
         gaps.append("location_latitude IS NULL")
         params.extend((latitude, longitude))
     if not sets:
-        return
-    conn.execute(
+        return False
+    cur = conn.execute(
         "UPDATE transactions SET "
         + ", ".join(sets)
         + ", updated_at = now() WHERE id = %s AND NOT location_is_manual"
@@ -712,6 +713,7 @@ def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
         + ")",
         (*params, row_id),
     )
+    return cur.rowcount > 0
 
 
 def _billing_fill(
@@ -773,25 +775,32 @@ def _stored_row_id(conn, product_id: str, external_id: str):
     return row[0] if row else None
 
 
-def _restore_scraper_deleted(conn, row_id) -> None:
+def _restore_scraper_deleted(conn, row_id) -> bool:
     """Undelete a row a scraper cleanup removed, now that a scrape lists it again.
 
     Only `deleted_by = 'scraper'` rows (V045): the cleanup guessed the source
     had dropped the movement, and the source says otherwise. A row the user
-    deleted is never restored.
+    deleted is never restored. Returns whether the row was restored.
     """
-    conn.execute(
+    cur = conn.execute(
         "UPDATE transactions SET deleted_at = NULL, deleted_by = NULL, "
         "updated_at = now() WHERE id = %s AND deleted_by = 'scraper'",
         (row_id,),
     )
+    return cur.rowcount > 0
 
 
-def _fill_stored_row(conn, row_id, txn: ScrapedTransaction) -> None:
-    """Give a stored row what a later scrape may still add to it."""
-    _restore_scraper_deleted(conn, row_id)
-    _fill_location(conn, row_id, txn.location)
+def _fill_stored_row(conn, row_id, txn: ScrapedTransaction, *, rekeyed: bool = False) -> None:
+    """Give a stored row what a later scrape may still add to it.
+
+    Automations (V052) only run on insert, so a row whose date (`rekeyed`),
+    location or deletion changed here has them re-applied.
+    """
+    restored = _restore_scraper_deleted(conn, row_id)
+    located = _fill_location(conn, row_id, txn.location)
     _fill_billing(conn, row_id, txn)
+    if rekeyed or restored or located:
+        conn.execute("SELECT recompute_automations(ARRAY[%s]::uuid[])", (str(row_id),))
 
 
 def _write_transaction(
@@ -851,7 +860,7 @@ def _write_transaction(
                     row_id,
                 ),
             )
-            _fill_stored_row(conn, row_id, txn)
+            _fill_stored_row(conn, row_id, txn, rekeyed=True)
             logger.info(
                 "Adopted stored transaction %s onto %s",
                 row_id,
