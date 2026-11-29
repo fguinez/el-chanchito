@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { rowId, transactionCategoryRuleSchema } from "@/lib/api/schemas";
 import { failureBody, parseJsonBody } from "@/lib/api/validation";
 import { applyCategoryAutomationFromTransaction } from "@/lib/automations/db";
+import { isDeadlock } from "@/lib/management";
 
 // Next 16: dynamic segment params arrive as a Promise on the context arg.
 type Context = { params: Promise<{ id: string }> };
@@ -36,11 +37,19 @@ export async function POST(request: NextRequest, { params }: Context) {
   if (!parsed.ok) return parsed.response;
 
   try {
-    const outcome = await db.transaction((tx) =>
-      applyCategoryAutomationFromTransaction(tx, id, parsed.data.categoryId.toLowerCase(), {
-        onlyIfUncategorized: parsed.data.onlyIfUncategorized,
-      })
-    );
+    const run = () =>
+      db.transaction((tx) =>
+        applyCategoryAutomationFromTransaction(tx, id, parsed.data.categoryId.toLowerCase(), {
+          onlyIfUncategorized: parsed.data.onlyIfUncategorized,
+        })
+      );
+    // A concurrent full reapply locks rows in id order while this locks its
+    // own row first; Postgres breaks such a deadlock by aborting one side,
+    // and the whole transaction is safe to run again once.
+    const outcome = await run().catch((error: unknown) => {
+      if (isDeadlock(error)) return run();
+      throw error;
+    });
     if (!outcome.ok) {
       if (outcome.status === 404) {
         return NextResponse.json({ error: "Transaction not found" }, { status: 404 });

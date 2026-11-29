@@ -602,6 +602,18 @@ export function isCheckViolation(error: unknown, constraint?: string): boolean {
 /** True for a Postgres error with SQLSTATE `code`, optionally on one named
  *  constraint. Drizzle wraps driver errors, so the cause chain is walked
  *  too. */
+/** True for a deadlock the server broke by aborting this transaction
+ *  (SQLSTATE 40P01); retrying it is safe. */
+export function isDeadlock(error: unknown): boolean {
+  return isPgError(error, "40P01");
+}
+
+/** True for a statement Postgres cancelled, statement_timeout included
+ *  (SQLSTATE 57014). */
+export function isQueryCanceled(error: unknown): boolean {
+  return isPgError(error, "57014");
+}
+
 function isPgError(error: unknown, code: string, constraint?: string): boolean {
   let current: unknown = error;
   for (let depth = 0; current != null && depth < 5; depth += 1) {

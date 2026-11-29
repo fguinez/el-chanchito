@@ -120,10 +120,11 @@ export async function PATCH(request: NextRequest, { params }: Context) {
 /**
  * DELETE /api/categories/[id]: delete a category even when in use, in one
  * transaction. Its subcategories become top-level (keeping their own rows,
- * which stop counting toward it). Automations stop setting it: those whose
- * only action was set_category are deleted, the others lose that action (a
- * 409 would make every delete a two-step chore, and an automation pointing at
- * a missing category would silently do nothing). Its transactions become
+ * which stop counting toward it). Automations stop referring to it (a 409
+ * would make every delete a two-step chore, and an automation pointing at a
+ * missing category would silently do nothing): set_category on it is
+ * removed, it leaves `category in` conditions, and an automation left with no
+ * action or no condition is deleted (detachCategoryFromAutomations). Its transactions become
  * uncategorized and lose the manual flag (the user's choice no longer
  * exists), then the remaining automations are recomputed on them, so another
  * one may categorize them. Returns `{ id, uncategorized, automationsDeleted,

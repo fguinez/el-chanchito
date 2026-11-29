@@ -20,7 +20,8 @@ function invalidId() {
  * PATCH /api/automations/[id]: any of `{ name, enabled, priority, matchMode,
  * conditions, actions, preset }` plus `recompute` (default true), which
  * recomputes the rows the automation owned or matched before the change and
- * those it matches after. 200 `{ automation, changed }`; 404 when unknown.
+ * those it matches after. 200 `{ automation, changed }`; 404 when unknown;
+ * 400 for a category or product id that does not exist.
  */
 export async function PATCH(request: NextRequest, { params }: Context) {
   const { id: rawId } = await params;
@@ -30,7 +31,9 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   try {
     const outcome = await updateAutomation(rawId.toLowerCase(), parsed.data);
     if (!outcome) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    return NextResponse.json(outcome);
+    if (!outcome.ok) return NextResponse.json(failureBody(outcome), { status: 400 });
+    const { automation, changed } = outcome;
+    return NextResponse.json({ automation, changed });
   } catch (error) {
     console.error("PATCH /api/automations/[id] failed:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });

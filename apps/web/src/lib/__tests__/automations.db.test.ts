@@ -4,6 +4,7 @@ import path from "node:path";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import { actionsSchema, conditionSchema } from "@/lib/automations/schema";
 
 // The automations API and helpers (V052) against a real PostgreSQL: create and
 // apply, edit and delete with and without recompute, the preview counts, the
@@ -435,6 +436,92 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     });
   });
 
+  it("stores every condition kind and action the schemas accept (CHECK parity)", async () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    const conditions: unknown[] = [
+      { field: "description", op: "exact", value: " COMERCIO\t" },
+      { field: "description", op: "contains", value: "x" },
+      { field: "description", op: "starts_with", value: "\u00a0prueba" },
+      { field: "description", op: "not_contains", value: "y".repeat(500) },
+      { field: "amount", min: -1e13, max: 1e13, currency: "CLP" },
+      { field: "amount", min: 1234.567, currency: "usd", abs: true },
+      { field: "amount", max: 0, currency: "ABCDEFGHIJKL", abs: false },
+      { field: "amount", min: 999999, max: 999999, currency: "CLP", abs: null },
+      { field: "direction", value: "expense" },
+      { field: "direction", value: "income" },
+      { field: "currency", values: ["clp", "USD"] },
+      { field: "product", values: [id.toUpperCase()] },
+      { field: "institution", values: ["banco-de-prueba"] },
+      { field: "product_kind", values: ["credit_card", "checking"] },
+      { field: "date_range", from: "1000-01-01", to: "9999-12-31" },
+      { field: "date_range", from: "2024-02-29" },
+      { field: "date_range", to: "2026-12-31", from: null },
+      { field: "day_of_month", from: 1, to: 31 },
+      { field: "day_of_month", from: 31 },
+      { field: "day_of_month", to: 1 },
+      { field: "weekday", values: [1, 7, 7] },
+      { field: "location", subfield: "country", op: "exact", value: "Chile" },
+      { field: "location", subfield: "city", op: "contains", value: "x" },
+      { field: "location", subfield: "name", op: "exact", value: "Tienda" },
+      { field: "category", op: "is_empty" },
+      { field: "category", op: "in", values: [id] },
+    ];
+    const actions = actionsSchema.parse({
+      set_category: id,
+      set_description: "z".repeat(500),
+      set_note: " nota\t",
+      mark_internal_transfer: true,
+    });
+    for (const raw of conditions) {
+      const cond = conditionSchema.parse(raw);
+      await expect(
+        sql`INSERT INTO automations (name, conditions, actions)
+          VALUES ('Paridad', ${sql.json([cond])}, ${sql.json(actions)})`
+      ).resolves.toBeDefined();
+    }
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM automations`;
+    expect(n).toBe(conditions.length);
+  });
+
+  it("refuses a missing category or product on create and on edit (400)", async () => {
+    const missing = randomUUID();
+    const res = await collection.POST(
+      send("POST", "/api/automations", categoryAutomation("ejemplo", missing))
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: "La categoría no existe",
+      field: "actions.set_category",
+    });
+
+    const byCategory = await collection.POST(
+      send("POST", "/api/automations", {
+        name: "Prueba",
+        conditions: [
+          { field: "description", op: "contains", value: "x" },
+          { field: "category", op: "in", values: [food, missing] },
+        ],
+        actions: { set_note: "nota" },
+      })
+    );
+    expect((await byCategory.json()).field).toBe("conditions[1].values[1]");
+
+    const { automation } = await create(categoryAutomation("ejemplo", food));
+    const edited = await item.PATCH(
+      send("PATCH", `/api/automations/${automation.id}`, {
+        conditions: [{ field: "product", values: [missing] }],
+      }),
+      { params: Promise.resolve({ id: automation.id }) }
+    );
+    expect(edited.status).toBe(400);
+    expect(await edited.json()).toMatchObject({
+      error: "El producto no existe",
+      field: "conditions[0].values[0]",
+    });
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM automations`;
+    expect(n).toBe(1);
+  });
+
   describe("POST /api/transactions/[id]/category-rule", () => {
     function apply(id: string, categoryId: string, extra = {}) {
       return categoryRule.POST(
@@ -497,6 +584,58 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       });
       const [{ n }] = await sql`SELECT count(*)::int AS n FROM automations`;
       expect(n).toBe(1);
+    });
+
+    it("raises a reused automation above the other category automations", async () => {
+      const target = await txn("COMERCIO EJEMPLO SPA");
+      const first = await (await apply(target, other)).json();
+      expect(first.automation.priority).toBe(0);
+      // A broader automation now outranks it, and owns another row.
+      const broad = await create(categoryAutomation("comercio", other, { priority: 20 }));
+      const sibling = await txn("COMERCIO EJEMPLO SPA");
+      expect((await row(sibling)).category_automation_id).toBe(broad.automation.id);
+
+      const second = await (await apply(target, food)).json();
+      expect(second).toMatchObject({
+        created: false,
+        updatedCount: 1,
+        automation: { id: first.automation.id, priority: 21 },
+      });
+      expect(await row(sibling)).toMatchObject({
+        category_id: food,
+        category_automation_id: first.automation.id,
+      });
+      // Already on top: the priority is left as it is.
+      const third = await (await apply(target, food)).json();
+      expect(third.automation.priority).toBe(21);
+    });
+
+    it("takes over rows categorized without provenance, not manual ones", async () => {
+      const target = await txn("COMERCIO EJEMPLO SPA");
+      // Categorized before V052 (or by a rule since deleted): no provenance.
+      const legacy = await txn("comercio ejemplo spa", { categoryId: other });
+      const manual = await txn("COMERCIO EJEMPLO SPA", { categoryId: other, manual: true });
+      const longer = await txn("COMERCIO EJEMPLO SPA SUCURSAL", { categoryId: other });
+
+      const body = await (await apply(target, food)).json();
+      expect(body).toMatchObject({ created: true, updatedCount: 1 });
+      expect(await row(legacy)).toMatchObject({
+        category_id: food,
+        category_automation_id: body.automation.id,
+        is_manually_categorized: false,
+      });
+      expect((await row(manual)).category_id).toBe(other);
+      expect((await row(longer)).category_id).toBe(other);
+    });
+
+    it("onlyIfUncategorized fills empty rows only, leaving legacy categories", async () => {
+      const target = await txn("COMERCIO EJEMPLO SPA");
+      const legacy = await txn("COMERCIO EJEMPLO SPA", { categoryId: other });
+      const empty = await txn("COMERCIO EJEMPLO SPA");
+      const body = await (await apply(target, food, { onlyIfUncategorized: true })).json();
+      expect(body).toMatchObject({ updatedCount: 1, transactionUpdated: true });
+      expect((await row(legacy)).category_id).toBe(other);
+      expect((await row(empty)).category_id).toBe(food);
     });
 
     it("serializes concurrent saves of the same description into one automation", async () => {
@@ -588,6 +727,46 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       });
       expect(await row(manual)).toMatchObject({ category_id: null, is_manually_categorized: false });
     });
+  });
+
+  it("DELETE strips the category from `category in` conditions", async () => {
+    const both = await create({
+      name: "Ambas",
+      conditions: [
+        { field: "description", op: "contains", value: "x" },
+        { field: "category", op: "in", values: [food, other] },
+      ],
+      actions: { set_note: "nota" },
+    });
+    const emptied = await create({
+      name: "Solo comida",
+      conditions: [
+        { field: "description", op: "contains", value: "x" },
+        { field: "category", op: "in", values: [food] },
+      ],
+      actions: { set_note: "nota" },
+    });
+    const onlyCondition = await create({
+      name: "Sin otra condición",
+      conditions: [{ field: "category", op: "in", values: [food] }],
+      actions: { set_note: "nota" },
+    });
+    const res = await categoryRoute.DELETE(send("DELETE", `/api/categories/${food}`), {
+      params: Promise.resolve({ id: food }),
+    });
+    expect(await res.json()).toMatchObject({ automationsDeleted: 1, automationsUpdated: 2 });
+    const left = await sql`SELECT id, conditions FROM automations ORDER BY name`;
+    expect(left.map((r) => [r.id, r.conditions])).toEqual([
+      [
+        both.automation.id,
+        [
+          { field: "description", op: "contains", value: "x" },
+          { field: "category", op: "in", values: [other] },
+        ],
+      ],
+      [emptied.automation.id, [{ field: "description", op: "contains", value: "x" }]],
+    ]);
+    expect(left.some((r) => r.id === onlyCondition.automation.id)).toBe(false);
   });
 
   it("GET /api/automations/options lists products, institutions and locations", async () => {

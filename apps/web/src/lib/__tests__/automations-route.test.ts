@@ -45,7 +45,7 @@ beforeEach(() => {
 
 describe("POST /api/automations", () => {
   it("creates with defaults and answers 201 { automation, changed }", async () => {
-    helpers.createAutomation.mockResolvedValue({ automation: { id: ID }, changed: 3 });
+    helpers.createAutomation.mockResolvedValue({ ok: true, automation: { id: ID }, changed: 3 });
     const res = await collection.POST(
       request("POST", "/api/automations", { name: "Prueba", ...DEFINITION })
     );
@@ -82,9 +82,31 @@ describe("POST /api/automations", () => {
   });
 });
 
+describe("missing references", () => {
+  const missing = { ok: false, error: "La categoría no existe", field: "actions.set_category" };
+  const issues = [{ path: "actions.set_category", message: "La categoría no existe" }];
+
+  it("answers 400 on create and on edit", async () => {
+    helpers.createAutomation.mockResolvedValue(missing);
+    const created = await collection.POST(
+      request("POST", "/api/automations", { name: "Prueba", ...DEFINITION })
+    );
+    expect(created.status).toBe(400);
+    expect(await created.json()).toEqual({ error: missing.error, field: missing.field, issues });
+
+    helpers.updateAutomation.mockResolvedValue(missing);
+    const edited = await item.PATCH(
+      request("PATCH", `/api/automations/${ID}`, { actions: DEFINITION.actions }),
+      ctx(ID)
+    );
+    expect(edited.status).toBe(400);
+    expect((await edited.json()).field).toBe("actions.set_category");
+  });
+});
+
 describe("PATCH /api/automations/[id]", () => {
   it("passes the patch with recompute on by default", async () => {
-    helpers.updateAutomation.mockResolvedValue({ automation: { id: ID }, changed: 0 });
+    helpers.updateAutomation.mockResolvedValue({ ok: true, automation: { id: ID }, changed: 0 });
     const res = await item.PATCH(
       request("PATCH", `/api/automations/${ID}`, { enabled: false }),
       ctx(ID.toUpperCase())
@@ -146,6 +168,17 @@ describe("POST /api/automations/preview", () => {
       search: undefined,
       limit: 20,
     });
+  });
+
+  it("answers 503 with a Spanish reason when the preview times out", async () => {
+    helpers.previewAutomation.mockRejectedValue(
+      Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" })
+    );
+    const res = await preview.POST(
+      request("POST", "/api/automations/preview", { definition: DEFINITION })
+    );
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/tardó demasiado/);
   });
 
   it.each<[string, unknown, string]>([

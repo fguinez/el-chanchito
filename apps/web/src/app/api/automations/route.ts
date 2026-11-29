@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { withJsonBody } from "@/lib/api/validation";
+import { failureBody, withJsonBody } from "@/lib/api/validation";
 import { createAutomationSchema } from "@/lib/automations/schema";
 import { createAutomation, listAutomations } from "@/lib/automations/db";
 
@@ -18,11 +18,14 @@ export async function GET() {
  * POST /api/automations: create `{ name, conditions, actions, matchMode?,
  * priority?, enabled?, preset?, applyToExisting? }`. With `applyToExisting`
  * (default true) the rows it matches take its actions now (empty fields
- * only). 201 `{ automation, changed }`; 400 `{ error, field, issues }`.
+ * only). 201 `{ automation, changed }`; 400 `{ error, field, issues }`,
+ * also for a category or product id that does not exist.
  */
 export const POST = withJsonBody(createAutomationSchema, async (body) => {
   try {
-    const { automation, changed } = await createAutomation(body);
+    const outcome = await createAutomation(body);
+    if (!outcome.ok) return NextResponse.json(failureBody(outcome), { status: 400 });
+    const { automation, changed } = outcome;
     return NextResponse.json({ automation, changed }, { status: 201 });
   } catch (error) {
     console.error("POST /api/automations failed:", error);

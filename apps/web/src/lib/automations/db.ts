@@ -10,7 +10,7 @@
 // set el_chanchito.applying_automations from here: recompute_automations
 // sets it itself, and a manual write must keep looking manual.
 
-import { and, asc, count, desc, eq, isNull, not, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, not, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   accounts,
@@ -25,6 +25,8 @@ import { categoryPreset } from "./presets";
 import {
   AUTOMATION_TEXT_MAX_LENGTH,
   type ActionKey,
+  type AutomationActions,
+  type AutomationCondition,
   type AutomationDefinition,
   type AutomationPreviewResult,
   type CreateAutomationInput,
@@ -71,25 +73,90 @@ export function listAutomations(): Promise<AutomationRow[]> {
   return db.select().from(automations).orderBy(...automationRank);
 }
 
+/** A reference to a row that does not exist, as a 400 names it. */
+export interface ReferenceFailure {
+  ok: false;
+  error: string;
+  field: string;
+}
+
+/**
+ * The first category or product id the definition names that does not exist
+ * (set_category, `category in` and `product` values), with its path, or null.
+ * The matching would tolerate them (a missing category is skipped, a missing
+ * product never matches), but an automation that silently does nothing is a
+ * typo the API should answer, as the old rules route did.
+ */
+export async function checkReferences(
+  tx: Executor,
+  definition: { conditions?: AutomationCondition[]; actions?: AutomationActions }
+): Promise<ReferenceFailure | null> {
+  const categoryRefs: { id: string; field: string }[] = [];
+  const productRefs: { id: string; field: string }[] = [];
+  if (definition.actions?.set_category !== undefined) {
+    categoryRefs.push({ id: definition.actions.set_category, field: "actions.set_category" });
+  }
+  definition.conditions?.forEach((cond, i) => {
+    if (cond.field === "category" && cond.op === "in") {
+      cond.values.forEach((id, j) =>
+        categoryRefs.push({ id, field: `conditions[${i}].values[${j}]` })
+      );
+    } else if (cond.field === "product") {
+      cond.values.forEach((id, j) =>
+        productRefs.push({ id, field: `conditions[${i}].values[${j}]` })
+      );
+    }
+  });
+  const known = async (ids: string[], table: typeof categories | typeof products) => {
+    if (ids.length === 0) return new Set<string>();
+    const rows = await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(inArray(table.id, [...new Set(ids)]));
+    return new Set(rows.map((r) => r.id));
+  };
+  const [cats, prods] = await Promise.all([
+    known(categoryRefs.map((r) => r.id), categories),
+    known(productRefs.map((r) => r.id), products),
+  ]);
+  const missingCategory = categoryRefs.find((r) => !cats.has(r.id));
+  if (missingCategory) {
+    return { ok: false, error: "La categoría no existe", field: missingCategory.field };
+  }
+  const missingProduct = productRefs.find((r) => !prods.has(r.id));
+  if (missingProduct) {
+    return { ok: false, error: "El producto no existe", field: missingProduct.field };
+  }
+  return null;
+}
+
 /** Insert an automation; with `applyToExisting`, recompute the rows it
- *  matches so they take its actions now (only empty fields fill). */
+ *  matches so they take its actions now (only empty fields fill). A
+ *  reference to a missing category or product is refused. */
 export function createAutomation(
   input: CreateAutomationInput
-): Promise<{ automation: AutomationRow; changed: number }> {
+): Promise<{ ok: true; automation: AutomationRow; changed: number } | ReferenceFailure> {
   const { applyToExisting, ...values } = input;
   return db.transaction(async (tx) => {
+    const missing = await checkReferences(tx, values);
+    if (missing) return missing;
     const [automation] = await tx.insert(automations).values(values).returning();
     const changed = applyToExisting ? await recompute(tx, await scopeOf(tx, automation.id)) : 0;
-    return { automation, changed };
+    return { ok: true as const, automation, changed };
   });
 }
+
+/** How long one preview query may run before Postgres cancels it (SQLSTATE
+ *  57014): a broad definition over a large history must not tie up a
+ *  connection while the user keeps typing. */
+export const PREVIEW_STATEMENT_TIMEOUT = "5s";
 
 /** Patch an automation (null when it does not exist). With `recompute`, the
  *  rows of its scope before and after the change are recomputed. */
 export function updateAutomation(
   id: string,
   input: UpdateAutomationInput
-): Promise<{ automation: AutomationRow; changed: number } | null> {
+): Promise<{ ok: true; automation: AutomationRow; changed: number } | ReferenceFailure | null> {
   const { recompute: withRecompute, ...patch } = input;
   return db.transaction(async (tx) => {
     const [locked] = await tx
@@ -98,6 +165,8 @@ export function updateAutomation(
       .where(eq(automations.id, id))
       .for("update");
     if (!locked) return null;
+    const missing = await checkReferences(tx, patch);
+    if (missing) return missing;
     const before = withRecompute ? await scopeOf(tx, id) : [];
     const [automation] = await tx
       .update(automations)
@@ -109,7 +178,7 @@ export function updateAutomation(
       const after = await scopeOf(tx, id);
       changed = await recompute(tx, [...new Set([...before, ...after])]);
     }
-    return { automation, changed };
+    return { ok: true as const, automation, changed };
   });
 }
 
@@ -154,7 +223,9 @@ export function reapplyAutomations(
  * how many of them at least one action would change (only empty, non-manual
  * fields fill, and a higher-ranked automation keeps a field it wins), and the
  * newest `limit` matches with the actions pending on each. `selfId` previews
- * an edit: that automation's stored version is replaced by this one.
+ * an edit: that automation's stored version is replaced by this one. Each
+ * query runs under PREVIEW_STATEMENT_TIMEOUT; a cancelled one rejects with
+ * SQLSTATE 57014 (see isQueryCanceled).
  */
 export async function previewAutomation(input: {
   definition: AutomationDefinition;
@@ -175,8 +246,9 @@ export async function previewAutomation(input: {
     ${matchMode}, ${conds}::jsonb, ${acts}::jsonb, ${priority}::integer,
     ${transactions}, ${input.selfId ?? null}::uuid)`;
 
-  const [[counts], rows] = await Promise.all([
-    db
+  return db.transaction(async (tx) => {
+    await tx.execute(sql.raw(`SET LOCAL statement_timeout = '${PREVIEW_STATEMENT_TIMEOUT}'`));
+    const [counts] = await tx
       .select({
         matchCount: count(),
         wouldChangeCount: sql<number>`count(*) FILTER (WHERE cardinality(${pending}) > 0)`.mapWith(
@@ -184,8 +256,8 @@ export async function previewAutomation(input: {
         ),
       })
       .from(transactions)
-      .where(matches),
-    db
+      .where(matches);
+    const rows = await tx
       .select({
         id: transactions.id,
         date: transactions.transactionDate,
@@ -204,18 +276,18 @@ export async function previewAutomation(input: {
         desc(transactions.createdAt),
         desc(transactions.id)
       )
-      .limit(input.limit),
-  ]);
+      .limit(input.limit);
 
-  return {
-    matchCount: counts?.matchCount ?? 0,
-    wouldChangeCount: counts?.wouldChangeCount ?? 0,
-    sample: rows.map((row) => ({
-      ...row,
-      amount: Number(row.amount),
-      pendingActions: row.pendingActions ?? [],
-    })),
-  };
+    return {
+      matchCount: counts?.matchCount ?? 0,
+      wouldChangeCount: counts?.wouldChangeCount ?? 0,
+      sample: rows.map((row) => ({
+        ...row,
+        amount: Number(row.amount),
+        pendingActions: row.pendingActions ?? [],
+      })),
+    };
+  });
 }
 
 /** How many automations set each category (set_category), by category id. */
@@ -230,30 +302,54 @@ export async function automationCountsByCategory(): Promise<Map<string, number>>
 }
 
 /**
- * Drop a category from the automations that set it, before the category is
- * deleted: one whose only action is set_category is deleted, the others lose
- * that action and keep the rest. Returns how many were deleted and updated.
- * (The apply step already skips a missing category, so this is about not
- * leaving automations that silently do nothing.)
+ * Drop a category from the automations before the category is deleted, so
+ * none is left silently doing nothing (the apply step already skips a missing
+ * category, and a `category in` on it would never match):
+ *  - set_category on it: an automation whose only action that was is
+ *    deleted, the others lose the action and keep the rest;
+ *  - `category in` conditions: the id leaves the list, a condition whose list
+ *    empties is dropped, and an automation left with no condition is deleted
+ *    (it would otherwise be invalid, and matching everything is not what it
+ *    meant).
+ * Returns how many automations were deleted and updated.
  */
 export async function detachCategoryFromAutomations(
   tx: Tx,
   categoryId: string
 ): Promise<{ deleted: number; updated: number }> {
-  const setsIt = sql`${automations.actions}->>'set_category' = ${categoryId}`;
-  const deleted = await tx
-    .delete(automations)
-    .where(and(setsIt, sql`${automations.actions} - 'set_category' = '{}'::jsonb`))
-    .returning({ id: automations.id });
-  const updated = await tx
-    .update(automations)
-    .set({
-      actions: sql`${automations.actions} - 'set_category'`,
-      updatedAt: new Date(),
-    })
-    .where(setsIt)
-    .returning({ id: automations.id });
-  return { deleted: deleted.length, updated: updated.length };
+  const id = categoryId.toLowerCase();
+  const rows = await tx
+    .select()
+    .from(automations)
+    .where(
+      sql`${automations.actions}->>'set_category' = ${id}
+        OR ${automations.conditions} @> ${JSON.stringify([
+          { field: "category", op: "in", values: [id] },
+        ])}::jsonb`
+    )
+    .for("update");
+  let deleted = 0;
+  let updated = 0;
+  for (const row of rows) {
+    const actions = { ...(row.actions as AutomationActions) };
+    if (actions.set_category === id) delete actions.set_category;
+    const conditions = (row.conditions as AutomationCondition[]).flatMap((cond): AutomationCondition[] => {
+      if (cond.field !== "category" || cond.op !== "in") return [cond];
+      const values = cond.values.filter((v) => v !== id);
+      return values.length > 0 ? [{ ...cond, values }] : [];
+    });
+    if (Object.keys(actions).length === 0 || conditions.length === 0) {
+      await tx.delete(automations).where(eq(automations.id, row.id));
+      deleted += 1;
+    } else {
+      await tx
+        .update(automations)
+        .set({ actions, conditions, updatedAt: new Date() })
+        .where(eq(automations.id, row.id));
+      updated += 1;
+    }
+  }
+  return { deleted, updated };
 }
 
 export type CategoryAutomationOutcome =
@@ -277,13 +373,20 @@ export type CategoryAutomationOutcome =
  * (marked manual, as PATCH does) and keep a preset 'category' automation with
  * one exact condition on its raw description. An existing one (same trimmed
  * description ignoring case, the oldest if several) is reused: pointed at the
- * category and enabled. A new one ranks above every automation that sets a
- * category, as exact rules beat keyword rules before V052. Then its scope is
- * recomputed, so the other matching rows without a manual category take it.
+ * category, enabled, and raised above the other automations that set a
+ * category if it ranked below one. A new one ranks above every automation
+ * that sets a category, as exact rules beat keyword rules before V052.
+ *
+ * Then every other row with that description takes the category unless it
+ * was categorized by hand: rows whose category has no provenance (set before
+ * V052 or by a rule since deleted) are cleared first, since recompute only
+ * resets fields an automation owns; then its scope is recomputed.
  * Run it inside `db.transaction`.
  *
  * `onlyIfUncategorized` (the suggestions, whose row id may be stale) updates
- * this row only while it has no category and is not marked manual.
+ * this row only while it has no category and is not marked manual, and
+ * leaves the other rows' existing categories alone too: the suggestion was
+ * about uncategorized rows, so it only fills empty ones.
  */
 export async function applyCategoryAutomationFromTransaction(
   tx: Tx,
@@ -338,6 +441,18 @@ export async function applyCategoryAutomationFromTransaction(
     .orderBy(asc(automations.createdAt), asc(automations.id))
     .limit(1);
 
+  // The rank that beats every other automation setting a category.
+  const [top] = await tx
+    .select({ priority: sql<number | null>`max(${automations.priority})` })
+    .from(automations)
+    .where(
+      and(
+        sql`${automations.actions} ? 'set_category'`,
+        existing ? sql`${automations.id} <> ${existing.id}` : undefined
+      )
+    );
+  const topPriority = top?.priority == null ? null : Number(top.priority);
+
   let automation: AutomationRow;
   if (existing) {
     [automation] = await tx
@@ -345,21 +460,21 @@ export async function applyCategoryAutomationFromTransaction(
       .set({
         actions: sql`${automations.actions} || jsonb_build_object('set_category', ${categoryId}::text)`,
         enabled: true,
+        priority:
+          topPriority === null
+            ? sql`${automations.priority}`
+            : sql`greatest(${automations.priority}, ${topPriority + 1}::integer)`,
         updatedAt: new Date(),
       })
       .where(eq(automations.id, existing.id))
       .returning();
   } else {
-    const [top] = await tx
-      .select({ priority: sql<number | null>`max(${automations.priority})` })
-      .from(automations)
-      .where(sql`${automations.actions} ? 'set_category'`);
     const draft = categoryPreset({
       description: txn.keyword,
       categoryId,
       categoryName: category.name,
       op: "exact",
-      priority: top?.priority == null ? 0 : Number(top.priority) + 1,
+      priority: topPriority === null ? 0 : topPriority + 1,
     });
     [automation] = await tx.insert(automations).values(draft).returning();
   }
@@ -400,6 +515,23 @@ export async function applyCategoryAutomationFromTransaction(
           sql`${transactions.categoryId} IS DISTINCT FROM ${categoryId}::uuid`
         )
       );
+    if (!options.onlyIfUncategorized) {
+      // Categories without provenance are not automation-owned, so recompute
+      // would keep them. A plain UPDATE: the manual-edit trigger only drops
+      // provenance (already NULL) and never sets is_manually_categorized.
+      await tx
+        .update(transactions)
+        .set({ categoryId: null, updatedAt: now })
+        .where(
+          and(
+            sql`${transactions.id} = ANY(${uuidArray(scope)})`,
+            isNull(transactions.categoryAutomationId),
+            not(transactions.isManuallyCategorized),
+            sql`${transactions.categoryId} <> ${categoryId}::uuid`,
+            sql`lower(btrim(${transactions.description})) = lower(${txn.keyword})`
+          )
+        );
+    }
     await recompute(tx, scope);
     if (before.length > 0) {
       const [moved] = await tx

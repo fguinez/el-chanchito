@@ -63,13 +63,18 @@ export function AutomationPreview({
       signal: controller.signal,
     })
       .then(async (res) => {
-        if (!res.ok) throw new Error("failed");
+        if (!res.ok) {
+          // A 503 carries a Spanish reason (the preview took too long).
+          const body = await res.json().catch(() => null);
+          throw new Error(res.status === 503 && body?.error ? body.error : "failed");
+        }
         const result: AutomationPreviewResult = await res.json();
         setState({ status: "done", result, q, key: debouncedKey });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setState({ status: "error", error: "No se pudo calcular la vista previa" });
+          const reason = error instanceof Error && error.message !== "failed" ? error.message : null;
+          setState({ status: "error", error: reason ?? "No se pudo calcular la vista previa" });
         }
       });
     return () => controller.abort();
