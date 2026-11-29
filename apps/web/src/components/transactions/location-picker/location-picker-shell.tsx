@@ -138,7 +138,13 @@ export function LocationPickerShell({
   // applies only if no newer pick happened while it was in flight.
   const pickSeqRef = useRef(0);
 
-  useEffect(() => () => reverseRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      pickSeqRef.current += 1;
+      reverseRef.current?.abort();
+    },
+    []
+  );
 
   const startPick = () => {
     pickSeqRef.current += 1;
