@@ -22,7 +22,6 @@ import type {
   ProductMetrics,
 } from "@chanchito/product-model";
 import type { MonitorDisplay, MonitorThreshold } from "@/lib/monitors/types";
-import type { RuleMatchType } from "@/lib/categories";
 
 // Kind vocabulary, roles, and labels are generated from the shared registry
 // (packages/product-model); re-exported here so callers keep one import path.
@@ -269,67 +268,39 @@ export const categories = pgTable("categories", {
     .defaultNow(),
 });
 
-// Category auto-assignment rules. `matchType` (V041): see RULE_MATCH_TYPES.
-export const categoryRules = pgTable(
-  "category_rules",
+// How an automation combines its conditions (V052): all = AND, any = OR.
+export const AUTOMATION_MATCH_MODES = ["all", "any"] as const;
+export type AutomationMatchMode = (typeof AUTOMATION_MATCH_MODES)[number];
+
+// Which builder made an automation (V052). A UI hint only; matching ignores it.
+export const AUTOMATION_PRESETS = [
+  "alias",
+  "category",
+  "internal_transfer",
+  "custom",
+] as const;
+export type AutomationPreset = (typeof AUTOMATION_PRESETS)[number];
+
+// Automations (V052): conditions on a transaction and actions that fill its
+// EMPTY fields, materialized on insert (trigger) and on recompute
+// (recompute_automations). Replaces category_rules and description_aliases.
+// Each field goes to the highest-ranked matching enabled automation that sets
+// it: priority desc, createdAt asc, id asc. The JSON shapes are validated in
+// SQL (automation_definition_is_valid); see V052 for every condition kind.
+export const automations = pgTable(
+  "automations",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    keyword: text("keyword").notNull(),
-    matchType: text("match_type")
-      .$type<RuleMatchType>()
-      .notNull()
-      .default("contains"),
-    categoryId: uuid("category_id")
-      .notNull()
-      .references(() => categories.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
     priority: integer("priority").notNull().default(0),
-    createdAt: timestamp("created_at", { withTimezone: true })
+    matchMode: text("match_mode")
+      .$type<AutomationMatchMode>()
       .notNull()
-      .defaultNow(),
-  },
-  (table) => [index("idx_category_rules_priority").on(table.priority)]
-);
-
-// How an alias matches a scraped description (V035). No CHECK beyond the
-// migration's, so the API validates against this list.
-export const MATCH_TYPES = ["exact", "substring"] as const;
-export type MatchType = (typeof MATCH_TYPES)[number];
-
-// Reusable description aliases (V035). Unlike category rules, which materialize
-// their decision onto the row, an alias is resolved at READ time by
-// `alias_for_transaction`, so editing or deleting one updates every list right
-// away with no backfill. The scraped `description` is never overwritten; the
-// alias only changes what is shown. Matching is case-insensitive: exact =
-// trimmed whole-string equality, substring = literal strpos. An optional amount
-// condition (V036) narrows the match: the signed amount must fall in the
-// inclusive [amountMin, amountMax] range, scoped to `currency`. Ordering:
-// amount- or currency-bound ("conditional") aliases first, then priority desc,
-// oldest, id.
-export const descriptionAliases = pgTable(
-  "description_aliases",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    matchDescription: text("match_description").notNull(),
-    matchType: text("match_type").$type<MatchType>().notNull().default("exact"),
-    alias: text("alias").notNull(),
-    priority: integer("priority").notNull().default(0),
-    // Optional amount condition (V036). Inclusive, signed bounds on the
-    // transaction amount; either may be NULL for an open end, and an exact value
-    // Y is amountMin = amountMax = Y. mode "number" for the same reason as
-    // transactions.amount: postgres.js returns NUMERIC as a string otherwise.
-    amountMin: numeric("amount_min", {
-      precision: 18,
-      scale: 2,
-      mode: "number",
-    }),
-    amountMax: numeric("amount_max", {
-      precision: 18,
-      scale: 2,
-      mode: "number",
-    }),
-    // Currency that scopes the amount bounds (products.currency); required
-    // whenever a bound is set, so a CLP bound never matches a USD row.
-    currency: text("currency"),
+      .default("all"),
+    conditions: jsonb("conditions").$type<unknown[]>().notNull(),
+    actions: jsonb("actions").$type<Record<string, unknown>>().notNull(),
+    preset: text("preset").$type<AutomationPreset>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -337,7 +308,13 @@ export const descriptionAliases = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("idx_description_aliases_priority").on(table.priority)]
+  (table) => [
+    index("idx_automations_rank").on(
+      table.priority.desc(),
+      table.createdAt,
+      table.id
+    ),
+  ]
 );
 
 // A card movement's billing state (V044, CHECK chk_transactions_billing_status):
@@ -355,10 +332,13 @@ export const transactions = pgTable(
       .references(() => products.id),
     description: text("description").notNull(),
     // One-time per-row override the user set (V034). For a scraped row (with an
-    // external_id) `description` stays the immutable scraped text and the
-    // display is COALESCE(custom_description, description); a manual row edits
-    // description directly. Display only: matching keys on raw `description`.
+    // external_id) `description` stays the immutable scraped text; a manual row
+    // edits description directly. Display only: matching keys on raw
+    // `description`.
     customDescription: text("custom_description"),
+    // Description an automation set (V052, set_description). Display is
+    // COALESCE(customDescription, autoDescription, description).
+    autoDescription: text("auto_description"),
     // Signed, in the product's currency (products.currency). NUMERIC(18, 2)
     // since V023 so foreign-currency movements keep their cents. postgres.js
     // hands NUMERIC over as a string; mode "number" converts it on every
@@ -416,6 +396,22 @@ export const transactions = pgTable(
     // "scraper" when a scraper cleanup set deleted_at (V045; a later scrape may
     // restore it), NULL when visible or deleted by the user. Scraper logic only.
     deletedBy: text("deleted_by"),
+    // Provenance (V052): the automation that wrote each field; NULL when the
+    // field is unset or was set by hand (or, for the transfer flag, by a
+    // scraper). Recompute resets only fields with provenance; a BEFORE UPDATE
+    // trigger clears a field's column on any write that does not set it, so
+    // routes need not. No FK: deleting an automation recomputes the rows it
+    // owns first (automation_scope).
+    categoryAutomationId: uuid("category_automation_id"),
+    descriptionAutomationId: uuid("description_automation_id"),
+    notesAutomationId: uuid("notes_automation_id"),
+    internalTransferAutomationId: uuid("internal_transfer_automation_id"),
+    // Set by trg_transactions_track_manual_edits when notes / the transfer flag
+    // change by hand; automations then never fill them (V052).
+    notesIsManual: boolean("notes_is_manual").notNull().default(false),
+    internalTransferIsManual: boolean("internal_transfer_is_manual")
+      .notNull()
+      .default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -467,7 +467,7 @@ describe("POST /api/transfers/suggestions/dismiss", () => {
 });
 
 describe("loadPairCandidates", () => {
-  it("resolves each leg's display description against its own product", async () => {
+  it("resolves each leg's display description from its own leg", async () => {
     await loadPairCandidates("2026-09-01");
 
     const [select] = fake.queries.filter((q) => q.op === "select");
@@ -478,9 +478,9 @@ describe("loadPairCandidates", () => {
     const render = (query: SQL) => new PgDialect().sqlToQuery(query).sql;
     const shown = (leg: "source" | "target") => render(legs[leg].displayDescription);
     expect(shown("source")).toContain('"src"."custom_description"');
-    expect(shown("source")).toContain('"src_product"."currency"');
+    expect(shown("source")).toContain('"src"."auto_description"');
     expect(shown("target")).toContain('"dst"."custom_description"');
-    expect(shown("target")).toContain('"dst_product"."currency"');
+    expect(shown("target")).toContain('"dst"."auto_description"');
     // Scoring keeps reading the raw scraped text.
     expect(render(sql`${legs.source.description}`)).toBe('"src"."description"');
   });

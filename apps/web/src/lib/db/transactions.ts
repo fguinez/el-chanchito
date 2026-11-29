@@ -1,7 +1,7 @@
 import { and, desc, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { searchTokens } from "@/lib/transaction-search";
-import { categories, products, transactions } from "./schema";
+import { categories, transactions } from "./schema";
 
 /** A visible (not soft-deleted, V033) transaction. Centralizes the
  *  deleted_at IS NULL filter that every dashboard read applies. */
@@ -29,27 +29,22 @@ export const newestTransactionsFirst = [
   desc(transactions.id),
 ];
 
-/** displayDescription over a given transactions table and the products table
- *  joined to it, either of them possibly an `alias()` (a query that joins
- *  transactions twice, like a transfer's two legs, needs one per leg). */
-export function displayDescriptionOf(
-  txn: {
-    customDescription: AnyPgColumn;
-    description: AnyPgColumn;
-    amount: AnyPgColumn;
-  },
-  product: { currency: AnyPgColumn }
-): SQL<string> {
-  return sql<string>`COALESCE(${txn.customDescription}, alias_for_transaction(${txn.description}, ${txn.amount}, ${product.currency}), ${txn.description})`;
+/** displayDescription over a given transactions table, possibly an `alias()`
+ *  (a query that joins transactions twice, like a transfer's two legs, needs
+ *  one per leg). */
+export function displayDescriptionOf(txn: {
+  customDescription: AnyPgColumn;
+  autoDescription: AnyPgColumn;
+  description: AnyPgColumn;
+}): SQL<string> {
+  return sql<string>`COALESCE(${txn.customDescription}, ${txn.autoDescription}, ${txn.description})`;
 }
 
 /** The description to SHOW for a transaction: the one-time custom override
- *  (V034), else a matching reusable alias resolved live (V035,
- *  `alias_for_transaction`), else the scraped/manual description. Use this only
- *  for DISPLAY, never for matching (category rules and alias matching key on the
- *  raw scraped `description`). The alias layer reads `products.currency`, so
- *  EVERY query selecting this must join `products`. */
-export const displayDescription = displayDescriptionOf(transactions, products);
+ *  (V034), else the description an automation set (V052, materialized on the
+ *  row), else the scraped/manual description. Use this only for DISPLAY, never
+ *  for matching (automations key on the raw scraped `description`). */
+export const displayDescription = displayDescriptionOf(transactions);
 
 /** `text` folded the way normalizeSearchText (lib/transaction-search) folds a
  *  query: NFD, combining accents (U+0300 to U+036F) stripped, lowercased.
@@ -65,10 +60,8 @@ export function foldForSearch(text: SQL | AnyPgColumn): SQL<string> {
  *  of `query` must appear in one of `fields`, folded, as a literal substring
  *  (`strpos`, so `%` and `_` are plain characters). Undefined for a blank
  *  query, so `and()` drops it. `fields` default to the raw and the display
- *  description of `transactions` (the query must join `products`); pass
- *  `[txn.description, displayDescriptionOf(txn, product)]` for an alias. Raw
- *  goes first so a word it already holds skips the `alias_for_transaction`
- *  lookup. */
+ *  description of `transactions`; pass
+ *  `[txn.description, displayDescriptionOf(txn)]` for an alias. */
 export function descriptionMatches(
   query: string | null | undefined,
   fields: readonly (SQL | AnyPgColumn)[] = [

@@ -249,9 +249,9 @@ describe("PUT /api/transfers/[id]/links", () => {
         (listing[leg] as { displayDescription: SQL }).displayDescription
       ).sql;
     expect(shown("fromTxn")).toContain('"from_txn"."custom_description"');
-    expect(shown("fromTxn")).toContain('"from_product"."currency"');
+    expect(shown("fromTxn")).toContain('"from_txn"."auto_description"');
     expect(shown("toTxn")).toContain('"to_txn"."custom_description"');
-    expect(shown("toTxn")).toContain('"to_product"."currency"');
+    expect(shown("toTxn")).toContain('"to_txn"."auto_description"');
   });
 
   it("locks the rows it validates until the links are written", async () => {
@@ -445,7 +445,7 @@ describe("DELETE /api/transfers", () => {
 });
 
 describe("GET /api/transfers/[id]/candidates", () => {
-  it("resolves each side's candidates against their product", async () => {
+  it("shows each side's candidates by their display description", async () => {
     const response = await candidates.GET(
       new Request(
         `https://dashboard.example/api/transfers/${TRANSFER_ID}/candidates`
@@ -470,7 +470,7 @@ describe("GET /api/transfers/[id]/candidates", () => {
         selectionOf(listing).displayDescription as SQL
       ).sql;
       expect(shown).toContain('"transactions"."custom_description"');
-      expect(shown).toContain('"products"."currency"');
+      expect(shown).toContain('"transactions"."auto_description"');
     }
   });
 });
