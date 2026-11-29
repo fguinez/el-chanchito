@@ -36,8 +36,8 @@
 -- A changed location column likewise drops location_automation_id (the web
 -- sets location_is_manual itself). Recompute never clears a transfer flag on
 -- a row an internal_transfers link points at; it only drops the provenance.
--- Previews: automation_pending_actions lists what a definition would change,
--- automation_blocked_actions says why each other action would not.
+-- Previews: automation_action_outcomes says, per action, whether a definition
+-- would change the row and, if not, why.
 -- There is deliberately NO foreign key to
 -- automations: deleting an automation must first recompute the rows it owns
 -- (automation_scope -> DELETE -> recompute_automations), and ON DELETE SET
@@ -1026,48 +1026,6 @@ BEGIN
   END LOOP;
   RETURN outcomes;
 END;
-$$;
-
--- The action keys a recompute would change on the row if this definition were
--- saved (see automation_action_outcomes).
-CREATE OR REPLACE FUNCTION automation_pending_actions(
-  match_mode text,
-  conditions jsonb,
-  actions jsonb,
-  priority integer,
-  t transactions,
-  self_id uuid DEFAULT NULL
-)
-RETURNS text[]
-LANGUAGE sql
-STABLE
-AS $$
-  SELECT COALESCE(array_agg(o->>'action' ORDER BY n), '{}')
-  FROM jsonb_array_elements(
-    automation_action_outcomes(match_mode, conditions, actions, priority, t, self_id)
-  ) WITH ORDINALITY AS e(o, n)
-  WHERE (o->>'pending')::boolean
-$$;
-
--- The actions a definition would NOT change on the row, each with its reason
--- (see automation_action_outcomes); the `pending` key is left out.
-CREATE OR REPLACE FUNCTION automation_blocked_actions(
-  match_mode text,
-  conditions jsonb,
-  actions jsonb,
-  priority integer,
-  t transactions,
-  self_id uuid DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE sql
-STABLE
-AS $$
-  SELECT COALESCE(jsonb_agg(o - 'pending' ORDER BY n), '[]'::jsonb)
-  FROM jsonb_array_elements(
-    automation_action_outcomes(match_mode, conditions, actions, priority, t, self_id)
-  ) WITH ORDINALITY AS e(o, n)
-  WHERE NOT (o->>'pending')::boolean
 $$;
 
 -- ---------------------------------------------------------------------------

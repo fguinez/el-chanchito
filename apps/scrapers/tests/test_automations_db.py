@@ -815,25 +815,26 @@ class TestLinkedTransfer:
         assert after["internal_transfer_automation_id"] is None
 
 
+def _outcomes(conn, txn_id, conditions, actions, priority, self_id):
+    """automation_action_outcomes for one row, as a list of dicts."""
+    return conn.execute(
+        "SELECT automation_action_outcomes('all', %s, %s, %s, t, %s) AS o "
+        "FROM transactions t WHERE id = %s",
+        (Jsonb(conditions), Jsonb(actions), priority, self_id, txn_id),
+    ).fetchone()["o"]
+
+
 class TestBlockedActions:
     def _outcomes(self, conn, txn_id, actions, *, conditions=None, priority=0, self_id=None):
         conditions = conditions or [_desc("contains", "compra")]
-        row = conn.execute(
-            "SELECT automation_blocked_actions('all', %(c)s, %(a)s, %(p)s, t, %(s)s) AS b, "
-            "automation_pending_actions('all', %(c)s, %(a)s, %(p)s, t, %(s)s) AS p "
-            "FROM transactions t WHERE id = %(id)s",
-            {
-                "c": Jsonb(conditions),
-                "a": Jsonb(actions),
-                "p": priority,
-                "s": self_id,
-                "id": txn_id,
-            },
-        ).fetchone()
-        # Every action is either pending or blocked, never both.
-        keys = [b["action"] for b in row["b"]] + row["p"]
-        assert sorted(keys) == sorted(actions)
-        return {b["action"]: b for b in row["b"]}, row["p"]
+        outcomes = _outcomes(conn, txn_id, conditions, actions, priority, self_id)
+        assert sorted(o["action"] for o in outcomes) == sorted(actions)
+        blocked = {
+            o["action"]: {k: v for k, v in o.items() if k != "pending"}
+            for o in outcomes
+            if not o["pending"]
+        }
+        return blocked, [o["action"] for o in outcomes if o["pending"]]
 
     def test_no_match(self, db_conn, product):
         row = _txn(db_conn, product, "PAGO WEB")
@@ -941,11 +942,10 @@ class TestPendingActions:
     }
 
     def _pending(self, conn, txn_id, actions, *, priority=0, self_id=None):
-        return conn.execute(
-            "SELECT automation_pending_actions('all', %s, %s, %s, t, %s) AS a "
-            "FROM transactions t WHERE id = %s",
-            (Jsonb([_desc("contains", "compra")]), Jsonb(actions), priority, self_id, txn_id),
-        ).fetchone()["a"]
+        outcomes = _outcomes(
+            conn, txn_id, [_desc("contains", "compra")], actions, priority, self_id
+        )
+        return [o["action"] for o in outcomes if o["pending"]]
 
     def test_an_edit_replaces_its_saved_self(self, db_conn, product):
         category = _category(db_conn, "Sintetica")
