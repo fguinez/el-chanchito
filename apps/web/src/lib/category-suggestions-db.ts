@@ -1,8 +1,8 @@
 // Database side of the category suggestions: load the categorized history and
 // the uncategorized rows, apply a suggestion once to every row with one
 // description, and remember a dismissed suggestion (V042). Scoring and
-// wording live in lib/category-suggestions. "Apply always" is the exact rule
-// of lib/category-rules-db.
+// wording live in lib/category-suggestions. "Apply always" is the exact category
+// automation of lib/automations/db.
 //
 // A target is a visible row with no category that the user did not clear by
 // hand (is_manually_categorized stays set when the category is cleared).
@@ -31,8 +31,8 @@ export const HISTORY_GROUP_LIMIT = 5000;
  *  first. */
 export const TARGET_GROUP_LIMIT = 500;
 
-/** Spaces-only `btrim`, the key the exact-rule trigger (V041) and the rule
- *  route's backfill match on, so every path groups the same rows. */
+/** Spaces-only `btrim`, the key exact description conditions (V052) match
+ *  on, so every path groups the same rows. */
 const descriptionKey = sql<string>`lower(btrim(${transactions.description}))`;
 
 const isTarget = and(

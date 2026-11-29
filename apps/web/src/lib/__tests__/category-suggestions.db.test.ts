@@ -64,7 +64,7 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
 
   beforeEach(async () => {
     await sql`
-      TRUNCATE dismissed_category_suggestions, category_rules, transactions,
+      TRUNCATE dismissed_category_suggestions, automations, transactions,
         products, accounts, institutions, users CASCADE`;
     const [user] = await sql`INSERT INTO users (name) VALUES ('Usuario de prueba') RETURNING id`;
     const [inst] = await sql`
@@ -162,8 +162,8 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
     expect(await categoryOf(deleted)).toEqual({ categoryId: null, manual: false });
     expect(await categoryOf(longer)).toEqual({ categoryId: null, manual: false });
     expect(await categoryOf(tabbed)).toEqual({ categoryId: null, manual: false });
-    // No rule was created.
-    const [{ n }] = await sql`SELECT count(*)::int AS n FROM category_rules`;
+    // No automation was created.
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM automations`;
     expect(n).toBe(0);
   });
 

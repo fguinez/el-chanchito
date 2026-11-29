@@ -45,7 +45,7 @@ import {
   type ApiCategory,
 } from "./shared";
 
-type CategorySortKey = "nombre" | "transacciones" | "reglas" | TrendSortKey;
+type CategorySortKey = "nombre" | "transacciones" | "automatizaciones" | TrendSortKey;
 
 /** localStorage key of the parents whose subcategories are collapsed. */
 const COLLAPSED_KEY = "categorias:colapsadas";
@@ -243,8 +243,8 @@ export function CategoriesCard({
           return category.name;
         case "transacciones":
           return category.transactionCount;
-        case "reglas":
-          return category.rules.length;
+        case "automatizaciones":
+          return category.automationCount;
         default:
           return trendSortValue(
             isChild(category) ? splitTrends : trends,
@@ -367,10 +367,10 @@ export function CategoriesCard({
                 {...sortProps("transacciones")}
               />
               <SortableTableHead
-                label="Reglas"
+                label="Automatizaciones"
                 align="right"
-                className="w-28"
-                {...sortProps("reglas")}
+                className="w-40"
+                {...sortProps("automatizaciones")}
               />
               <TableHead className="w-56"></TableHead>
             </TableRow>

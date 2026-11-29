@@ -2,22 +2,8 @@
 // response shapes plus the category label and small form helpers.
 
 import { cn } from "@/lib/utils";
-import {
-  RULE_PRIORITY_MAX,
-  RULE_PRIORITY_MIN,
-  type RuleMatchType,
-} from "@/lib/categories";
 import { CATEGORY_PATH_SEPARATOR } from "@/lib/category-tree";
 import { CategoryIcon } from "./CategoryIcon";
-
-export interface ApiCategoryRule {
-  id: string;
-  keyword: string;
-  categoryId: string;
-  priority: number;
-  matchType: RuleMatchType;
-  createdAt: string;
-}
 
 export interface ApiCategory {
   id: string;
@@ -26,33 +12,13 @@ export interface ApiCategory {
   color: string | null;
   icon: string | null;
   createdAt: string;
-  rules: ApiCategoryRule[];
+  /** Automations that set this category (set_category, V052). */
+  automationCount: number;
   /** Rows assigned to the category, its subcategories included for a
    *  top-level category (V046). */
   transactionCount: number;
   /** Rows assigned to the category itself. */
   directTransactionCount: number;
-}
-
-export interface RulePreviewTransaction {
-  id: string;
-  /** The raw scraped text the rule matches. */
-  description: string;
-  /** What the row shows today (custom description or alias, else `description`). */
-  displayDescription: string;
-  amount: number;
-  currency: string;
-  transactionDate: string;
-  categoryId: string | null;
-  isManuallyCategorized: boolean;
-}
-
-export interface RulePreviewResult {
-  keyword: string;
-  matchType: RuleMatchType;
-  total: number;
-  uncategorized: number;
-  transactions: RulePreviewTransaction[];
 }
 
 // Native <select> styled to match the Input primitive (as in MonitorForm).
@@ -63,12 +29,6 @@ export const COLOR_INPUT_CLASS =
   "h-9 w-12 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 shadow-xs disabled:cursor-not-allowed disabled:opacity-50";
 
 export { DEFAULT_CATEGORY_COLOR } from "@/lib/categories";
-
-/** Spanish labels of the rule match types (V041). */
-export const MATCH_TYPE_LABELS: Record<RuleMatchType, string> = {
-  contains: "Contiene",
-  exact: "Exacta",
-};
 
 export const NAME_CLASH_MESSAGE = "Ya existe una categoría con ese nombre";
 
@@ -91,21 +51,7 @@ export async function readApiError(
   return fallback;
 }
 
-export const PRIORITY_ERROR = `La prioridad debe ser un número entero entre ${RULE_PRIORITY_MIN} y ${RULE_PRIORITY_MAX}`;
-
-/** The priority typed in a rule form, or null when it is not an integer in
- *  the allowed range. */
-export function parsePriority(raw: string): number | null {
-  const value = Number(raw);
-  return raw.trim() !== "" &&
-    Number.isInteger(value) &&
-    value >= RULE_PRIORITY_MIN &&
-    value <= RULE_PRIORITY_MAX
-    ? value
-    : null;
-}
-
-/** "1 regla" / "3 reglas", with an es-CL formatted count. */
+/** "1 transacción" / "3 transacciones", with an es-CL formatted count. */
 export function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString("es-CL")} ${n === 1 ? one : many}`;
 }

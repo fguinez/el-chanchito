@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, count, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { categories, categoryRules, transactions } from "@/lib/db/schema";
+import { categories, transactions } from "@/lib/db/schema";
 import { notDeleted } from "@/lib/db/transactions";
 import {
   CATEGORY_ONE_LEVEL_CLASH,
@@ -14,26 +14,19 @@ import {
 } from "@/lib/categories";
 import { isCheckViolation, isForeignKeyViolation } from "@/lib/management";
 import { readJsonBody } from "@/lib/api/validation";
+import { automationCountsByCategory, recompute } from "@/lib/automations/db";
 
 /**
- * GET /api/categories: every category ordered by name, each with its `rules`
- * (priority desc, oldest first on ties, the order they apply in), its
- * `parentId` (V046), its `directTransactionCount` (rows assigned to it) and
+ * GET /api/categories: every category ordered by name, each with its
+ * `automationCount` (automations that set it, V052), its `parentId` (V046), its `directTransactionCount` (rows assigned to it) and
  * its `transactionCount`: the direct count plus, for a top-level category,
  * its subcategories' rows, since those count toward it too.
  */
 export async function GET() {
   try {
-    const [cats, rules, counts] = await Promise.all([
+    const [cats, automationCounts, counts] = await Promise.all([
       db.select().from(categories).orderBy(asc(categories.name)),
-      db
-        .select()
-        .from(categoryRules)
-        .orderBy(
-          desc(categoryRules.priority),
-          asc(categoryRules.createdAt),
-          asc(categoryRules.id)
-        ),
+      automationCountsByCategory(),
       db
         .select({ categoryId: transactions.categoryId, n: count() })
         .from(transactions)
@@ -52,7 +45,7 @@ export async function GET() {
     }
     const result = cats.map((cat) => ({
       ...cat,
-      rules: rules.filter((r) => r.categoryId === cat.id),
+      automationCount: automationCounts.get(cat.id) ?? 0,
       directTransactionCount: countByCategory.get(cat.id) ?? 0,
       transactionCount: rolledUp.get(cat.id) ?? 0,
     }));
@@ -129,35 +122,16 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * PUT /api/categories: the "Categorizar ahora" backfill. Applies the rules to
- * every uncategorized, not manually categorized transaction in one UPDATE,
- * through the same `category_for_description` function the insert trigger
- * uses (V021). Returns `{ assigned }`.
+ * PUT /api/categories: the "Categorizar ahora" button, now a full reapply of
+ * the automations (recompute_automations over every non-deleted row):
+ * automation-owned fields are reset and re-applied, manual ones never change.
+ * Returns `{ assigned }`, the rows that changed. Kept for the Categorías page
+ * until POST /api/automations/reapply replaces it there.
  */
 export async function PUT() {
   try {
-    // MATERIALIZED keeps Postgres from inlining the CTE, so the function runs
-    // once per row; the outer conditions are re-checked on rows another
-    // writer changed in the meantime.
-    const updated = await db.execute(sql`
-      WITH m AS MATERIALIZED (
-        SELECT id, category_for_description(description) AS category_id
-        FROM transactions
-        WHERE category_id IS NULL
-          AND NOT is_manually_categorized
-          AND deleted_at IS NULL
-      )
-      UPDATE transactions t
-      SET category_id = m.category_id, updated_at = now()
-      FROM m
-      WHERE t.id = m.id
-        AND m.category_id IS NOT NULL
-        AND t.category_id IS NULL
-        AND NOT t.is_manually_categorized
-      RETURNING t.id
-    `);
-
-    return NextResponse.json({ assigned: updated.length });
+    const assigned = await db.transaction((tx) => recompute(tx, null));
+    return NextResponse.json({ assigned });
   } catch (error) {
     console.error("PUT /api/categories failed:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });

@@ -1,11 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CategoriesCard } from "@/components/categories/CategoriesCard";
 import { CategoryDetailSheet } from "@/components/categories/CategoryDetailSheet";
-import { RulesCard } from "@/components/categories/RulesCard";
 import { SuggestionsCard } from "@/components/categories/SuggestionsCard";
 import { plural, type ApiCategory } from "@/components/categories/shared";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
@@ -26,7 +26,7 @@ function CategoriesView() {
   const { selectedTxnId, selectTransaction } = useSelectedTransaction();
   const [categories, setCategories] = useState<ApiCategory[] | null>(null);
   const [loadError, setLoadError] = useState(false);
-  // Bumped on every reload so open rule previews refetch.
+  // Bumped on every reload so the cards below refetch.
   const [version, setVersion] = useState(0);
   const [categorizing, setCategorizing] = useState(false);
   const [categorizeResult, setCategorizeResult] = useState<string | null>(null);
@@ -65,11 +65,11 @@ function CategoriesView() {
       const { assigned } = (await res.json()) as { assigned: number };
       setCategorizeResult(
         assigned === 0
-          ? "No había transacciones por categorizar"
+          ? "No había transacciones por actualizar"
           : plural(
               assigned,
-              "transacción categorizada",
-              "transacciones categorizadas"
+              "transacción actualizada",
+              "transacciones actualizadas"
             )
       );
       await load();
@@ -87,8 +87,12 @@ function CategoriesView() {
           <h2 className="text-2xl font-bold">Categorías</h2>
           <p className="text-sm text-muted-foreground">
             Las transacciones nuevas se categorizan automáticamente al
-            importarse, según tus reglas. &quot;Categorizar ahora&quot; aplica
-            las reglas nuevas o modificadas a las que siguen sin categoría.
+            importarse, según tus{" "}
+            <Link href="/automations" className="underline underline-offset-4">
+              automatizaciones
+            </Link>
+            . &quot;Categorizar ahora&quot; vuelve a aplicarlas a las
+            transacciones existentes, sin cambiar lo que editaste a mano.
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">
@@ -135,7 +139,6 @@ function CategoriesView() {
             version={version}
             onChange={load}
           />
-          <RulesCard categories={categories} version={version} onChange={load} />
           <CategoryDetailSheet
             categories={categories}
             refreshKey={version}
