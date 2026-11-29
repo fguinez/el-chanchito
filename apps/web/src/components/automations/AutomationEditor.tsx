@@ -47,6 +47,16 @@ import { AutomationPreview } from "./AutomationPreview";
 import { ConditionEditor } from "./ConditionEditor";
 import { plural, responseIssues, summaryLookups, type AutomationOptions } from "./shared";
 
+/** The PATCH fields: the preset only when it changed, so a stored null (or
+ *  a preset kept as is) is never rewritten. */
+function patchBody<T extends { preset: ApiAutomation["preset"] }>(
+  body: T,
+  editing: ApiAutomation
+): Omit<T, "preset"> & { preset?: ApiAutomation["preset"] } {
+  const { preset, ...rest } = body;
+  return preset === editing.preset ? rest : { ...rest, preset };
+}
+
 export type EditorTarget =
   | { mode: "create"; form: AutomationForm }
   | { mode: "edit"; automation: ApiAutomation; form: AutomationForm };
@@ -116,7 +126,7 @@ export function AutomationEditor({
         ? await fetch(`/api/automations/${editing.id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...built.body, recompute: apply }),
+            body: JSON.stringify({ ...patchBody(built.body, editing), recompute: apply }),
           })
         : await fetch("/api/automations", {
             method: "POST",
@@ -149,14 +159,16 @@ export function AutomationEditor({
   const actionsRootError = issues.filter((i) => i.path === "actions");
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    // While saving, the dialog stays open (Escape, outside click, the close
+    // button and Cancelar do nothing), so its result lands where it started.
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>
             {editing ? "Editar automatización" : "Nueva automatización"}
           </DialogTitle>
           <DialogDescription>
-            {PRESET_LABELS[form.preset]}. Se aplica a las transacciones nuevas al importarse
+            {form.preset ? `${PRESET_LABELS[form.preset]}. ` : ""}Se aplica a las transacciones nuevas al importarse
             y, si lo eliges al guardar, a las existentes.
           </DialogDescription>
         </DialogHeader>
@@ -172,14 +184,19 @@ export function AutomationEditor({
                 value={form.name}
                 maxLength={AUTOMATION_NAME_MAX_LENGTH}
                 aria-invalid={fieldError("name") ? true : undefined}
+                aria-describedby={
+                  fieldError("name") ? "automation-name-help automation-name-error" : "automation-name-help"
+                }
                 placeholder={built.ok ? built.body.name : "Opcional"}
                 onChange={(e) => update({ name: e.target.value })}
               />
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p id="automation-name-help" className="mt-1 text-xs text-muted-foreground">
                 Si lo dejas vacío, se usa el que se muestra de ejemplo.
               </p>
               {fieldError("name") && (
-                <p className="text-sm text-destructive">{fieldError("name")}</p>
+                <p id="automation-name-error" className="text-sm text-destructive">
+                  {fieldError("name")}
+                </p>
               )}
             </div>
             <div className="w-32">
@@ -188,22 +205,30 @@ export function AutomationEditor({
               </label>
               <Input
                 id="automation-priority"
-                type="number"
-                step={1}
-                min={AUTOMATION_PRIORITY_MIN}
-                max={AUTOMATION_PRIORITY_MAX}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
                 value={form.priority}
                 aria-invalid={fieldError("priority") ? true : undefined}
+                aria-describedby={
+                  fieldError("priority")
+                    ? "automation-priority-help automation-priority-error"
+                    : "automation-priority-help"
+                }
                 onChange={(e) => update({ priority: e.target.value })}
               />
               {fieldError("priority") && (
-                <p className="text-sm text-destructive">{fieldError("priority")}</p>
+                <p id="automation-priority-error" className="text-sm text-destructive">
+                  {fieldError("priority")}
+                </p>
               )}
             </div>
           </div>
-          <p className="-mt-4 text-xs text-muted-foreground">
+          <p id="automation-priority-help" className="-mt-4 text-xs text-muted-foreground">
             Si dos automatizaciones quieren cambiar el mismo campo, gana la de mayor
-            prioridad (en empate, la más antigua).
+            prioridad (en empate, la más antigua). Es un número entero entre{" "}
+            {AUTOMATION_PRIORITY_MIN.toLocaleString("es-CL")} y{" "}
+            {AUTOMATION_PRIORITY_MAX.toLocaleString("es-CL")}.
           </p>
 
           <fieldset className="space-y-3" aria-label="Condiciones">
@@ -310,13 +335,18 @@ export function AutomationEditor({
                         maxLength={AUTOMATION_TEXT_MAX_LENGTH}
                         aria-label={key === "set_description" ? "Nueva descripción" : "Nota"}
                         aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? `automation-${key}-error` : undefined}
                         placeholder={
                           key === "set_description" ? "Ej: Supermercado del barrio" : "Ej: Reembolsable"
                         }
                         onChange={(e) => setAction(key, { value: e.target.value })}
                       />
                     )}
-                    {error && <p className="w-full text-sm text-destructive">{error}</p>}
+                    {error && (
+                      <p id={`automation-${key}-error`} className="w-full text-sm text-destructive">
+                        {error}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -353,7 +383,7 @@ export function AutomationEditor({
               {editing ? "Recalcular transacciones afectadas" : "Aplicar a transacciones existentes"}
             </label>
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
                 Cancelar
               </Button>
               <Button type="submit" disabled={saving}>

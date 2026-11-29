@@ -42,11 +42,27 @@ const KIND_OPTIONS: MultiOption[] = PRODUCT_KINDS.map((kind) => ({
   label: KIND_INFO[kind].labelEs,
 }));
 
-function Label({ htmlFor, children }: { htmlFor?: string; children: React.ReactNode }) {
-  return (
-    <label htmlFor={htmlFor} className="mb-1 block text-xs text-muted-foreground">
+const LABEL_CLASS = "mb-1 block text-xs text-muted-foreground";
+
+/** A field's caption: a <label> for an input, else a span the control
+ *  names itself by (aria-labelledby). */
+function Label({
+  htmlFor,
+  id,
+  children,
+}: {
+  htmlFor?: string;
+  id?: string;
+  children: React.ReactNode;
+}) {
+  return htmlFor ? (
+    <label htmlFor={htmlFor} className={LABEL_CLASS}>
       {children}
     </label>
+  ) : (
+    <span id={id} className={LABEL_CLASS}>
+      {children}
+    </span>
   );
 }
 
@@ -76,8 +92,19 @@ export function ConditionEditor({
     issues.some((i) => i.path === `${prefix}.${sub}` || i.path.startsWith(`${prefix}.${sub}[`)) ||
     undefined;
 
+  const helpId = `${id}-help`;
+  const errorsId = `${id}-errors`;
+  const describedBy =
+    [draft.field === "amount" ? helpId : null, issues.length > 0 ? errorsId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
   return (
-    <div className="rounded-md border p-3">
+    <div
+      role="group"
+      aria-label={`Condición: ${CONDITION_FIELD_LABELS[draft.field]}`}
+      aria-describedby={describedBy}
+      className="rounded-md border p-3"
+    >
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-48">
           <Label htmlFor={`${id}-field`}>Campo</Label>
@@ -120,15 +147,16 @@ export function ConditionEditor({
         </Button>
       </div>
       {draft.field === "amount" && (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p id={helpId} className="mt-2 text-xs text-muted-foreground">
           Los gastos son negativos y los ingresos positivos (ej.: un gasto de $ 999.999 es
-          -999999). Con &quot;valor absoluto&quot; ambos se comparan como positivos. Para un
-          monto exacto usa el mismo valor en mínimo y máximo. Solo aplica a transacciones en
-          la moneda elegida.
+          -999.999). Puedes escribir 1.000.000 o 1000000, y decimales con coma. Con
+          &quot;valor absoluto&quot; ambos se comparan como positivos. Para un monto exacto
+          usa el mismo valor en mínimo y máximo. Solo aplica a transacciones en la moneda
+          elegida.
         </p>
       )}
       {issues.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-sm text-destructive">
+        <ul id={errorsId} className="mt-2 space-y-0.5 text-sm text-destructive">
           {issues.map((issue) => (
             <li key={`${issue.path}:${issue.message}`}>{issue.message}</li>
           ))}
@@ -195,26 +223,26 @@ function FieldInputs({
             <Label htmlFor={`${id}-min`}>Mínimo</Label>
             <Input
               id={`${id}-min`}
-              type="number"
-              step="any"
+              type="text"
               inputMode="decimal"
+              autoComplete="off"
               value={draft.min}
               aria-invalid={invalid("min")}
               onChange={(e) => onChange({ ...draft, min: e.target.value })}
-              placeholder="Ej: -2500000"
+              placeholder="Ej: -2.500.000"
             />
           </div>
           <div className="w-36">
             <Label htmlFor={`${id}-max`}>Máximo</Label>
             <Input
               id={`${id}-max`}
-              type="number"
-              step="any"
+              type="text"
               inputMode="decimal"
+              autoComplete="off"
               value={draft.max}
               aria-invalid={invalid("max")}
               onChange={(e) => onChange({ ...draft, max: e.target.value })}
-              placeholder="Ej: -1000000"
+              placeholder="Ej: -1.000.000"
             />
           </div>
           <div className="w-28">
@@ -351,10 +379,9 @@ function FieldInputs({
             <Label htmlFor={`${id}-from`}>Desde el día</Label>
             <Input
               id={`${id}-from`}
-              type="number"
-              min={1}
-              max={31}
-              step={1}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
               value={draft.from}
               aria-invalid={invalid("from")}
               onChange={(e) => onChange({ ...draft, from: e.target.value })}
@@ -364,10 +391,9 @@ function FieldInputs({
             <Label htmlFor={`${id}-to`}>Hasta el día</Label>
             <Input
               id={`${id}-to`}
-              type="number"
-              min={1}
-              max={31}
-              step={1}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
               value={draft.to}
               aria-invalid={invalid("to")}
               onChange={(e) => onChange({ ...draft, to: e.target.value })}
@@ -378,10 +404,10 @@ function FieldInputs({
     case "weekday":
       return (
         <div>
-          <Label>Días</Label>
+          <Label id={`${id}-days`}>Días</Label>
           <div
             role="group"
-            aria-label="Días de la semana"
+            aria-labelledby={`${id}-days`}
             className={cn(
               "flex flex-wrap gap-1",
               invalid("values") && "rounded-md ring-1 ring-destructive"
@@ -491,7 +517,9 @@ function FieldInputs({
 function ListField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-56 flex-1">
-      <Label>{label}</Label>
+      <span aria-hidden className={LABEL_CLASS}>
+        {label}
+      </span>
       {children}
     </div>
   );
@@ -529,7 +557,9 @@ function CategoryCondition({
       </div>
       {draft.op === "in" && (
         <div className="min-w-56 flex-1 space-y-2">
-          <Label>Categorías</Label>
+          <span aria-hidden className={LABEL_CLASS}>
+            Categorías
+          </span>
           {draft.values.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {draft.values.map((categoryId) => {

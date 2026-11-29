@@ -14,6 +14,7 @@ import {
 import { AutomationsCard } from "@/components/automations/AutomationsCard";
 import {
   EMPTY_OPTIONS,
+  plural,
   responseIssues,
   summaryLookups,
   type AutomationOptions,
@@ -40,13 +41,23 @@ function AutomationsView() {
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [options, setOptions] = useState<AutomationOptions>(EMPTY_OPTIONS);
   const [loadError, setLoadError] = useState(false);
-  // A deep link (?new=alias&description=...) opens the editor on arrival.
-  const [editor, setEditor] = useState<EditorTarget | null>(() => {
-    const form = formFromDeepLink(new URLSearchParams(searchParams.toString()));
-    return form ? { mode: "create", form } : null;
-  });
-  // Bumped per open so a reopened editor starts from its target again.
+  const [editor, setEditor] = useState<EditorTarget | null>(null);
+  // Bumped per open so a reopened editor starts from its target again, and
+  // so a save reply only closes the editor it came from.
   const [editorSeq, setEditorSeq] = useState(0);
+  // A deep link (?new=alias&description=...) opens the editor when the query
+  // changes, on arrival or on a client-side navigation to this page; read
+  // during render (React's "adjust state on prop change"), not in an effect.
+  const query = searchParams.toString();
+  const [seenQuery, setSeenQuery] = useState<string | null>(null);
+  if (query !== seenQuery) {
+    setSeenQuery(query);
+    const form = formFromDeepLink(new URLSearchParams(query));
+    if (form) {
+      setEditor({ mode: "create", form });
+      setEditorSeq((n) => n + 1);
+    }
+  }
   const [deleting, setDeleting] = useState<ApiAutomation | null>(null);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
@@ -120,9 +131,7 @@ function AutomationsView() {
         text: `${enabled ? "Activada" : "Desactivada"} "${saved.name}"; ${
           changed === 0
             ? "ninguna transacción cambió"
-            : `${changed.toLocaleString("es-CL")} ${
-                changed === 1 ? "transacción actualizada" : "transacciones actualizadas"
-              }`
+            : plural(changed, "transacción actualizada", "transacciones actualizadas")
         }.`,
       });
     } catch {
@@ -137,8 +146,6 @@ function AutomationsView() {
   }
 
   function afterChange(message: string) {
-    setEditor(null);
-    setDeleting(null);
     setNotice({ text: message });
     load();
   }
@@ -210,14 +217,23 @@ function AutomationsView() {
           categories={categories}
           options={options}
           onClose={() => setEditor(null)}
-          onSaved={afterChange}
+          onSaved={(message) => {
+            // Each open is a new target object: a reply for an editor since
+            // replaced must not close the new one.
+            const saved = editor;
+            setEditor((current) => (current === saved ? null : current));
+            afterChange(message);
+          }}
         />
       )}
       {deleting && (
         <DeleteAutomationDialog
           automation={deleting}
           onClose={() => setDeleting(null)}
-          onDeleted={afterChange}
+          onDeleted={(message) => {
+            setDeleting((current) => (current?.id === deleting.id ? null : current));
+            afterChange(message);
+          }}
         />
       )}
     </div>

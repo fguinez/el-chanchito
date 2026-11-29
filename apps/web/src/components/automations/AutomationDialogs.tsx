@@ -119,7 +119,8 @@ export function DeleteAutomationDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    // While deleting, the dialog stays open so its result lands where it started.
+    <Dialog open onOpenChange={(open) => !open && !deleting && onClose()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Eliminar automatización</DialogTitle>
@@ -144,7 +145,7 @@ export function DeleteAutomationDialog({
         </label>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={deleting}>
             Cancelar
           </Button>
           <Button variant="destructive" onClick={handleDelete} disabled={deleting}>

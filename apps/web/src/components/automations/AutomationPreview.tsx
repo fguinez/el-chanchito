@@ -30,7 +30,8 @@ const PREVIEW_DEBOUNCE_MS = 400;
 type PreviewState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "error"; error: string }
+  /** `key`/`q`: the request that failed, so a newer one reads as loading. */
+  | { status: "error"; error: string; key: string; q: string }
   | { status: "done"; result: AutomationPreviewResult; q: string; key: string };
 
 export function AutomationPreview({
@@ -74,13 +75,21 @@ export function AutomationPreview({
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
           const reason = error instanceof Error && error.message !== "failed" ? error.message : null;
-          setState({ status: "error", error: reason ?? "No se pudo calcular la vista previa" });
+          setState({
+            status: "error",
+            error: reason ?? "No se pudo calcular la vista previa",
+            key: debouncedKey,
+            q,
+          });
         }
       });
     return () => controller.abort();
   }, [debouncedKey, q, selfId]);
 
   const outdated = state.status === "done" && (state.key !== key || stale);
+  // A failed preview gives way to "Calculando..." once a newer request is due.
+  const errorShown =
+    state.status === "error" && state.key === key && state.q === q && search.trim() === q;
 
   return (
     <section className="space-y-3 rounded-md border bg-muted/30 p-4" aria-live="polite">
@@ -97,7 +106,7 @@ export function AutomationPreview({
             {plural(state.result.matchCount, "transacción coincide", "transacciones coinciden")}
             , {plural(state.result.wouldChangeCount, "cambiaría", "cambiarían")}.
           </p>
-        ) : state.status === "error" ? (
+        ) : state.status === "error" && errorShown ? (
           <p className="text-sm text-destructive">{state.error}</p>
         ) : (
           <p className="text-sm text-muted-foreground">Calculando...</p>
