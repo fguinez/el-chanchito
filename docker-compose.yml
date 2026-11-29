@@ -53,6 +53,10 @@ services:
       # 1 lets Credenciales store an IMAP host outside the known list (set it
       # on the scrapers service too).
       EMAIL_IMAP_ALLOW_CUSTOM_HOST: ${EMAIL_IMAP_ALLOW_CUSTOM_HOST:-}
+      # Optional: Google Maps for the transaction location picker; unset uses
+      # OpenStreetMap (see USAGE.md > Transaction locations). Read at runtime.
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      GOOGLE_MAPS_MAP_ID: ${GOOGLE_MAPS_MAP_ID:-}
       # Dashboard login. Without DASHBOARD_PASSWORD the app fails closed in
       # production and serves nothing (see USAGE.md > Deployment).
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
