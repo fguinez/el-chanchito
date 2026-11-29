@@ -38,7 +38,7 @@
 │                      127.0.0.1:5435 (host)                      │
 │                                                                 │
 │  users | institutions | accounts | products | product_snapshots │
-│  transactions | categories | category_rules | monitors          │
+│  transactions | categories | automations | monitors             │
 │  monitor_adjustments | fixed_expenses | internal_transfers      │
 │  dismissed_transfer_suggestions | confirmed_transfer_patterns   │
 │  dismissed_category_suggestions | budget_settings               │
@@ -317,12 +317,15 @@ transactions ──────────┐
   transaction_date              color, icon
   accounting_date (V019)
   category_id FK ─────────────>
-  scheduled_month             category_rules
+  scheduled_month             automations
   source                        id PK
-  external_id (unique w/       keyword
-    product_id)                 category_id FK ──────>
-  is_internal_transfer        -- set while a transfer links it, or by a scraper on insert
-  is_manually_categorized
+  external_id (unique w/        name, enabled, priority
+    product_id)                 match_mode (all | any)
+  is_internal_transfer          conditions JSONB, actions JSONB
+  is_manually_categorized       preset (UI hint)
+  auto_description (V052)
+  *_automation_id (V052)      -- provenance: category_, description_, notes_,
+                              -- internal_transfer_ (no FK)
   location_name, _city,
     _country (nullable text)
   location_latitude,
@@ -420,21 +423,28 @@ product_prices (V038)
   UNIQUE (product_id, price_date)
 ```
 
-New transactions are categorized in the database itself (V021): a `BEFORE
-INSERT` trigger on `transactions` fills a missing `category_id` from
-`category_rules` through `category_for_description()`, so every writer (the
-scrapers' DB writer, CSV import, manual entry) gets it without code of its own.
-Rows that arrive with a category, or flagged `is_manually_categorized`, are
-left alone. A rule's `match_type` (V041) is `contains` (case-insensitive literal
-substring, the default) or `exact` (trimmed, case-insensitive equality); an
-exact match wins over any contains match, then priority, then the oldest rule.
-The dashboard's "Categorizar ahora" (`PUT /api/categories`) runs the same
-function over the rows that are still uncategorized. The transaction detail
-panel can also turn a row's category into a rule
-(`POST /api/transactions/[id]/category-rule`): under an advisory lock on the
-keyword, one database transaction creates or reuses an exact rule keyed on the
-raw `description` and recategorizes the visible, non-manual rows with that
-exact description.
+Automations (V052) fill empty transaction fields in the database itself, so
+every writer (the scrapers' DB writer, CSV import, manual entry) gets them
+without code of its own. An automation is a list of conditions (description,
+amount, direction, currency, product, institution, product kind, date range,
+day of month, weekday, location, category; matched `all` or `any`) and actions
+(`set_category`, `set_description` into `auto_description`, `set_note`,
+`mark_internal_transfer`). A `BEFORE INSERT` trigger runs `apply_automations()`
+on each new row: every field that is still empty (and, for the category, not
+`is_manually_categorized`) goes to the highest-ranked matching enabled
+automation that sets it (priority desc, oldest, lowest id), and the row records
+which automation wrote it in that field's `*_automation_id` column.
+`recompute_automations(ids)` resets only fields with provenance and applies
+again, so values set by hand survive; a `BEFORE UPDATE` trigger drops a
+field's provenance whenever it is changed by hand (and sets `notes_is_manual` /
+`internal_transfer_is_manual`, which automations then respect).
+`automation_scope(id)` names the rows an edit or delete of one automation can
+change. The display description is
+`COALESCE(custom_description, auto_description, description)`. Description
+conditions match the raw scraped `description`: exact is trimmed,
+case-insensitive equality, contains a literal case-insensitive substring. The
+scrapers' twin and vanished-row cleanups do not count notes or a transfer flag
+an automation set as user edits, but still keep rows linked to a transfer.
 
 Categories nest one level deep (V046): a subcategory's `parent_id` names a
 top-level category, and a transaction's single `category_id` may point at
@@ -512,6 +522,7 @@ suggested category, cascading with the category.
 | `V049__credential_key_ring.sql` | `credential_keys` becomes a key ring: `key_id` primary key, `status` `active`/`retired` (at most one active, partial unique index `credential_keys_one_active`), `created_at`, `retired_at`, `rotation_failed_at`, `rotation_error`; the V048 singleton becomes the active key (`created_at` from its `updated_at`); a trigger lets `institution_credentials` be written only under the active key, locking it FOR SHARE; idempotent |
 | `V050__credential_keys_xwing.sql` | `credential_keys` may hold X-Wing keys: V048's `octet_length(public_key) = 32` CHECK becomes `credential_keys_algorithm_public_key_check`, which allows only the two published algorithms and ties each to its length (32 bytes for v1 X25519, 1216 for v2 X-Wing); `institution_credentials.sealed` keeps its 48 to 4096-byte CHECK; idempotent; see "Sealed credentials" |
 | `V051__credentials_v2_checks.sql` | `institution_credentials.scheme` takes only the v1 and v2 scheme strings (`institution_credentials_scheme_check`); V048's flat `sealed` CHECK becomes `institution_credentials_scheme_sealed_check`, at most 4096 bytes and at least the scheme's floor (48 for v1, 1136 for v2: the 1120-byte X-Wing enc plus the 16-byte tag); the `credential_keys_activate_only_v2` trigger refuses a key that is not v2 becoming active (insert, re-activation, or rewriting the active row's `key_id`, `public_key` or `algorithm`) but lets an already active v1 key stay active as the same key, record rotation failures and be retired, so an older install still rotates to v2 (a CHECK would fail on that row, and even NOT VALID would refuse its updates); `sync_key` and `reset_active_key` refuse such a key first with a `CredentialKeyError` that says to delete the v1 key file and restart (the service reports `key_unavailable`); idempotent; see "Sealed credentials" |
+| `V052__automations.sql` | automations (conditions + actions JSONB, CHECK-validated) replace category_rules and description_aliases; transactions gain `auto_description`, four `*_automation_id` provenance columns, `notes_is_manual` and `internal_transfer_is_manual`; a BEFORE UPDATE trigger clears provenance on manual writes; `apply_automations()` + BEFORE INSERT trigger replace V021's, `recompute_automations()`, `automation_scope()`, `automation_pending_actions()`; migrates every rule and alias (ids and created_at kept, priorities renumbered by the old ranking) and backfills provenance and `auto_description` so no category or displayed description changes; drops the old tables, functions and trigger; idempotent |
 
 ## Scraper Architecture
 
