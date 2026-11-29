@@ -2109,11 +2109,13 @@ el-chanchito/
 │   │   │   │   │   ├── history/      # Historial
 │   │   │   │   │   ├── institutions/ # Instituciones, [institution], [product]
 │   │   │   │   │   ├── expenses/     # Gastos + CSV import
-│   │   │   │   │   ├── categories/   # Categorías + keyword rules
+│   │   │   │   │   ├── categories/   # Categorías (categories, spend, suggestions)
+│   │   │   │   │   ├── automations/  # Automatizaciones (aliases/ redirects here)
 │   │   │   │   │   ├── budget/       # Presupuesto (fixed/ redirects here)
 │   │   │   │   │   └── transfers/    # Movimientos internos
 │   │   │   │   └── api/              # 13 API route groups
 │   │   │   ├── components/
+│   │   │   │   ├── automations/      # Automation list, editor, condition builder, preview
 │   │   │   │   ├── charts/           # Interactive chart + axis ranges
 │   │   │   │   ├── dashboard/        # ScraperStatus, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
@@ -2122,6 +2124,7 @@ el-chanchito/
 │   │   │   │   └── ui/               # shadcn components
 │   │   │   ├── lib/
 │   │   │   │   ├── api/              # zod request schemas + 400 helpers
+│   │   │   │   ├── automations/      # Automation schemas, presets, summary, editor form state, DB helpers
 │   │   │   │   ├── monitors/         # Expression language, evaluation, history + variaciones
 │   │   │   │   ├── auth/             # Session, throttle, CSRF, config
 │   │   │   │   ├── db/               # Drizzle schema + connection + resolver
