@@ -103,6 +103,11 @@ export function TransactionLocationField({
     setDraft((current) => applyPick(current, next));
   }, []);
 
+  const clearPin = useCallback(
+    () => setDraft((current) => ({ ...current, latitude: null, longitude: null })),
+    []
+  );
+
   const startEditing = () => {
     setDraft(draftOf(location));
     editedRef.current = { city: false, country: false };
@@ -177,7 +182,6 @@ export function TransactionLocationField({
       draft.latitude !== null && draft.longitude !== null
         ? { latitude: draft.latitude, longitude: draft.longitude }
         : null;
-    const pinText = formatCoordinates(pin);
     return (
       <form
         onSubmit={submit}
@@ -185,30 +189,16 @@ export function TransactionLocationField({
         aria-label="Editar ubicación"
       >
         <p className="text-sm font-medium">Ubicación</p>
-        <LocationPicker value={pin} onPick={onPick} disabled={saving} />
+        <LocationPicker
+          value={pin}
+          onPick={onPick}
+          onClear={clearPin}
+          disabled={saving}
+        />
         {input("name", "Lugar", "Ej: Tienda de ejemplo")}
         <div className="grid grid-cols-2 gap-2">
           {input("city", "Ciudad", "Ej: Ciudad Ficticia")}
           {input("country", "País", "Ej: Chile")}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {pinText ? (
-            <>
-              <span className="tabular-nums">{pinText}</span>
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                className="h-auto px-0 text-xs text-muted-foreground"
-                disabled={saving}
-                onClick={() => setDraft({ ...draft, latitude: null, longitude: null })}
-              >
-                Quitar pin
-              </Button>
-            </>
-          ) : (
-            <span>Sin pin en el mapa</span>
-          )}
         </div>
         {error && (
           <p role="alert" className="text-sm text-red-600">

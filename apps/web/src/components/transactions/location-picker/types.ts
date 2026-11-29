@@ -11,6 +11,8 @@ export interface LocationPickerProps {
    * the user edited since.
    */
   onPick: (pick: LocationPick, source?: "reverse") => void;
+  /** Drops the pin (coordinates only); the picker cancels its pending work first. */
+  onClear: () => void;
   disabled?: boolean;
 }
 

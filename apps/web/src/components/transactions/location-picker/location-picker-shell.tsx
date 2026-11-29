@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { LocateFixed } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatCoordinates } from "@/lib/transaction-location";
 import {
   initialMapView,
   isValidLatLng,
@@ -114,6 +115,7 @@ function MapSlot({ render, ...props }: MapViewProps & { render: RenderMap }) {
 export function LocationPickerShell({
   value,
   onPick,
+  onClear,
   disabled,
   adapter,
   renderMap,
@@ -197,6 +199,16 @@ export function LocationPickerShell({
     }
   };
 
+  // A pending place, fix or lookup must not bring the pin or its city back.
+  const clearPin = () => {
+    startPick();
+    reverseRef.current?.abort();
+    setLocating(false);
+    setMessage(null);
+    onClear();
+  };
+  const pinText = formatCoordinates(value);
+
   const canLocate = typeof navigator !== "undefined" && "geolocation" in navigator;
   const locateMe = () => {
     const seq = startPick();
@@ -236,7 +248,7 @@ export function LocationPickerShell({
       />
       {notice ? (
         <div className="space-y-2 rounded-md border bg-muted p-3">
-          <p className="text-xs text-muted-foreground">{notice}</p>
+          <div className="text-xs text-muted-foreground">{notice}</div>
           <ManualCoordinates
             key={value ? `${value.latitude},${value.longitude}` : "none"}
             value={value}
@@ -279,6 +291,25 @@ export function LocationPickerShell({
             <LocateFixed />
             {locating ? "Ubicando..." : "Usar mi ubicación"}
           </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {pinText ? (
+          <>
+            <span className="tabular-nums">{pinText}</span>
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0 text-xs text-muted-foreground"
+              disabled={disabled}
+              onClick={clearPin}
+            >
+              Quitar pin
+            </Button>
+          </>
+        ) : (
+          <span>Sin pin en el mapa</span>
         )}
       </div>
     </div>
