@@ -24,7 +24,9 @@ vi.mock("@/lib/db/resolve", () => ({
 
 const budgetSettings = await import("@/app/api/budget-settings/route");
 const categories = await import("@/app/api/categories/route");
-const categoryRules = await import("@/app/api/categories/rules/route");
+const automations = await import("@/app/api/automations/route");
+const automationPreview = await import("@/app/api/automations/preview/route");
+const automationReapply = await import("@/app/api/automations/reapply/route");
 const fixedExpenses = await import("@/app/api/fixed-expenses/route");
 const csvImport = await import("@/app/api/import/route");
 const transactions = await import("@/app/api/transactions/route");
@@ -72,7 +74,9 @@ beforeEach(() => {
 const MUTATING_ROUTES: [string, string, Handler][] = [
   ["PUT /api/budget-settings", "PUT", budgetSettings.PUT],
   ["POST /api/categories", "POST", categories.POST],
-  ["POST /api/categories/rules", "POST", categoryRules.POST],
+  ["POST /api/automations", "POST", automations.POST],
+  ["POST /api/automations/preview", "POST", automationPreview.POST],
+  ["POST /api/automations/reapply", "POST", automationReapply.POST],
   ["POST /api/fixed-expenses", "POST", fixedExpenses.POST],
   ["PUT /api/fixed-expenses", "PUT", fixedExpenses.PUT],
   ["DELETE /api/fixed-expenses", "DELETE", fixedExpenses.DELETE],
@@ -231,48 +235,6 @@ describe("POST /api/categories", () => {
     [{ name: "Mascotas", parentId: "viajes" }, "parentId"],
   ])("rejects %j on %s", async (body, field) => {
     await expectRejected(await categories.POST(jsonRequest("POST", body)), field);
-  });
-});
-
-describe("POST /api/categories/rules", () => {
-  it("stores a trimmed, lowercased keyword with the default priority", async () => {
-    fake.respondWith((query) =>
-      query.op === "select"
-        ? [{ id: CATEGORY_ID }]
-        : [{ id: FAKE_ROW_ID, ...(argOf(query, "values") as object) }]
-    );
-
-    const response = await categoryRules.POST(
-      jsonRequest("POST", { keyword: "  UBER ", categoryId: CATEGORY_ID })
-    );
-
-    expect(response.status).toBe(201);
-    expect(argOf(onlyQuery("insert"), "values")).toEqual({
-      keyword: "uber",
-      categoryId: CATEGORY_ID,
-      priority: 0,
-      matchType: "contains",
-    });
-  });
-
-  it("answers 400 with issues to an unknown category", async () => {
-    const response = await categoryRules.POST(
-      jsonRequest("POST", { keyword: "uber", categoryId: CATEGORY_ID })
-    );
-
-    expect(response.status).toBe(400);
-    const json = await response.json();
-    expect(json.field).toBe("categoryId");
-    expect(json.issues.length).toBeGreaterThan(0);
-    expect(fake.queries.map((query) => query.op)).toEqual(["select"]);
-  });
-
-  it.each([
-    [{ keyword: "   ", categoryId: CATEGORY_ID }, "keyword"],
-    [{ keyword: "uber", categoryId: "transport" }, "categoryId"],
-    [{ keyword: "uber", categoryId: CATEGORY_ID, priority: 1.5 }, "priority"],
-  ])("rejects %j on %s", async (body, field) => {
-    await expectRejected(await categoryRules.POST(jsonRequest("POST", body)), field);
   });
 });
 

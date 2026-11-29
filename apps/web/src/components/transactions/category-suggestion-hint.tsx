@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { RULE_KEYWORD_MAX_LENGTH, trimKeyword } from "@/lib/categories";
+import { AUTOMATION_TEXT_MAX_LENGTH, trimSpaces } from "@/lib/automations/schema";
 import type { CategorySuggestion } from "@/lib/category-suggestions";
 import { ruleNotice } from "@/components/transactions/transaction-edit-form";
 
@@ -13,8 +13,8 @@ const ignoredThisSession = new Set<string>();
 
 /**
  * The suggested category of an uncategorized transaction, with "Aplicar"
- * (this row only, as a manual recategorization), "Aplicar siempre" (an exact
- * rule for its description, as the edit form's option) and "Ignorar". Nothing
+ * (this row only, as a manual recategorization), "Aplicar siempre" (a category
+ * automation on its exact description, as the edit form's option) and "Ignorar". Nothing
  * is applied until the user picks an action. `onApplied` gets the notice to
  * show and should reload the panel. Silent on load errors: it is only a hint.
  */
@@ -31,7 +31,7 @@ export function CategorySuggestionHint({
   const [ignored, setIgnored] = useState(() => ignoredThisSession.has(transactionId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const tooLongForRule = trimKeyword(description).length > RULE_KEYWORD_MAX_LENGTH;
+  const tooLongForRule = trimSpaces(description).length > AUTOMATION_TEXT_MAX_LENGTH;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,7 +73,7 @@ export function CategorySuggestionHint({
       }
       onApplied(
         always
-          ? ruleNotice(data.ruleCreated, data.updatedCount)
+          ? ruleNotice(data.created, data.updatedCount)
           : `Categoría ${suggestion.categoryName} aplicada.`
       );
     } catch {
@@ -108,8 +108,8 @@ export function CategorySuggestionHint({
           onClick={() => run(true)}
           title={
             tooLongForRule
-              ? `La descripción supera los ${RULE_KEYWORD_MAX_LENGTH} caracteres de una regla`
-              : "Crea una regla exacta para esta descripción y categoriza las demás transacciones con la misma descripción"
+              ? `La descripción supera los ${AUTOMATION_TEXT_MAX_LENGTH} caracteres de una automatización`
+              : "Crea una automatización para esta descripción exacta y categoriza las demás transacciones con la misma descripción"
           }
         >
           Aplicar siempre

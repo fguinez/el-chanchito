@@ -2,9 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { rowId, transactionCategoryRuleSchema } from "@/lib/api/schemas";
 import { failureBody, parseJsonBody } from "@/lib/api/validation";
-import { applyCategoryRuleFromTransaction } from "@/lib/category-rules-db";
-import { EXACT_KEYWORD_CLASH, EXACT_KEYWORD_INDEX } from "@/lib/categories";
-import { isUniqueViolation } from "@/lib/management";
+import { applyCategoryAutomationFromTransaction } from "@/lib/automations/db";
+import { isDeadlock } from "@/lib/management";
 
 // Next 16: dynamic segment params arrive as a Promise on the context arg.
 type Context = { params: Promise<{ id: string }> };
@@ -12,16 +11,17 @@ type Context = { params: Promise<{ id: string }> };
 /**
  * POST /api/transactions/[id]/category-rule: categorize this transaction and
  * every one with the same description, now and from now on, in one database
- * transaction (see applyCategoryRuleFromTransaction). Body `{ categoryId }`.
+ * transaction, through a preset 'category' automation with an exact
+ * description condition (see applyCategoryAutomationFromTransaction). Body
+ * `{ categoryId, onlyIfUncategorized? }`; with `onlyIfUncategorized: true`
+ * this row is only updated while it has no category and is not marked manual.
  *
- * With `onlyIfUncategorized: true` this row is only updated while it has no
- * category and is not marked manual.
- *
- * 200 `{ rule, ruleCreated, updatedCount, transactionUpdated }`
- * (`updatedCount`: rows besides this one; `transactionUpdated`: whether this
- * one took the category); 400 `{ error, field, issues }` on a malformed id or
- * body, an unknown category or an empty or too long description; 404 for an
- * unknown or deleted transaction.
+ * 200 `{ automation, created, updatedCount, transactionUpdated }`
+ * (`created`: false when an automation for that description was reused;
+ * `updatedCount`: rows besides this one that took the category;
+ * `transactionUpdated`: whether this one did); 400 `{ error, field, issues }`
+ * on a malformed id or body, an unknown category or an empty or too long
+ * description; 404 for an unknown or deleted transaction.
  */
 export async function POST(request: NextRequest, { params }: Context) {
   const { id: rawId } = await params;
@@ -37,34 +37,32 @@ export async function POST(request: NextRequest, { params }: Context) {
   if (!parsed.ok) return parsed.response;
 
   try {
-    const outcome = await db.transaction((tx) =>
-      applyCategoryRuleFromTransaction(tx, id, parsed.data.categoryId, {
-        onlyIfUncategorized: parsed.data.onlyIfUncategorized,
-      })
-    );
+    const run = () =>
+      db.transaction((tx) =>
+        applyCategoryAutomationFromTransaction(tx, id, parsed.data.categoryId.toLowerCase(), {
+          onlyIfUncategorized: parsed.data.onlyIfUncategorized,
+        })
+      );
+    // A concurrent full reapply locks rows in id order while this locks its
+    // own row first; Postgres breaks such a deadlock by aborting one side,
+    // and the whole transaction is safe to run again once.
+    const outcome = await run().catch((error: unknown) => {
+      if (isDeadlock(error)) return run();
+      throw error;
+    });
     if (!outcome.ok) {
       if (outcome.status === 404) {
-        return NextResponse.json(
-          { error: "Transaction not found" },
-          { status: 404 }
-        );
+        return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
       }
       return NextResponse.json(failureBody(outcome), { status: 400 });
     }
     return NextResponse.json({
-      rule: outcome.rule,
-      ruleCreated: outcome.ruleCreated,
+      automation: outcome.automation,
+      created: outcome.created,
       updatedCount: outcome.updatedCount,
       transactionUpdated: outcome.transactionUpdated,
     });
   } catch (error) {
-    // Only a rules-API write racing this one (it does not take the keyword
-    // lock) can get here first; panel saves serialize on the lock.
-    if (isUniqueViolation(error, EXACT_KEYWORD_INDEX)) {
-      return NextResponse.json(failureBody(EXACT_KEYWORD_CLASH), {
-        status: 400,
-      });
-    }
     console.error("POST /api/transactions/[id]/category-rule failed:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }

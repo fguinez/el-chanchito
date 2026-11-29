@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { categories, categoryRules, transactions } from "@/lib/db/schema";
+import { categories, transactions } from "@/lib/db/schema";
 import {
   CATEGORY_ONE_LEVEL_CLASH,
   CATEGORY_ONE_LEVEL_CONSTRAINT,
@@ -14,6 +14,7 @@ import {
 } from "@/lib/categories";
 import { isCheckViolation, isForeignKeyViolation } from "@/lib/management";
 import { readJsonBody } from "@/lib/api/validation";
+import { detachCategoryFromAutomations, recompute } from "@/lib/automations/db";
 
 // Next 16: dynamic segment params arrive as a Promise on the context arg.
 type Context = { params: Promise<{ id: string }> };
@@ -118,11 +119,17 @@ export async function PATCH(request: NextRequest, { params }: Context) {
 
 /**
  * DELETE /api/categories/[id]: delete a category even when in use, in one
- * transaction. Its transactions become uncategorized and lose the manual flag
- * (the user's choice no longer exists, so rules may categorize them again),
- * its subcategories become top-level (keeping their own rows, which stop
- * counting toward it), and its rules are deleted. Returns
- * `{ id, uncategorized, rulesDeleted }`.
+ * transaction. Its subcategories become top-level (keeping their own rows,
+ * which stop counting toward it). Automations stop referring to it (a 409
+ * would make every delete a two-step chore, and an automation pointing at a
+ * missing category would silently do nothing): set_category on it is
+ * removed, it leaves `category in` conditions (a match-"all" automation whose
+ * list empties is disabled rather than widened), and an automation left with
+ * no action or no condition is deleted (detachCategoryFromAutomations). Its
+ * transactions become uncategorized and lose the manual flag (the user's
+ * choice no longer exists), then they and every row the touched automations
+ * owned or matched are recomputed. Returns `{ id, uncategorized,
+ * automationsDeleted, automationsUpdated, automationsDisabled }`.
  */
 export async function DELETE(_request: NextRequest, { params }: Context) {
   try {
@@ -156,16 +163,18 @@ export async function DELETE(_request: NextRequest, { params }: Context) {
           color: sql`coalesce(${categories.color}, ${existing.color})`,
         })
         .where(eq(categories.parentId, id));
-      const rules = await tx
-        .delete(categoryRules)
-        .where(eq(categoryRules.categoryId, id))
-        .returning({ id: categoryRules.id });
+      const detached = await detachCategoryFromAutomations(tx, existing.id);
       await tx.delete(categories).where(eq(categories.id, id));
+      await recompute(tx, [
+        ...new Set([...uncategorized.map((row) => row.id), ...detached.scope]),
+      ]);
 
       return {
         id,
         uncategorized: uncategorized.length,
-        rulesDeleted: rules.length,
+        automationsDeleted: detached.deleted,
+        automationsUpdated: detached.updated,
+        automationsDisabled: detached.disabled,
       };
     });
 

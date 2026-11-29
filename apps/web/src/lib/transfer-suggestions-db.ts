@@ -89,6 +89,7 @@ type TxnColumns = Record<
   | "transactionDate"
   | "description"
   | "customDescription"
+  | "autoDescription"
   | "amount"
   | "isInternalTransfer"
   | "deletedAt",
@@ -129,9 +130,9 @@ function legColumns(
     institutionSlug: institution.slug,
     date: txn.transactionDate,
     // Scoring, patterns and name matches read the raw scraped text; the
-    // resolved one (custom description or alias) is for display and search.
+    // resolved one (custom or automation description) is for display and search.
     description: txn.description,
-    displayDescription: displayDescriptionOf(txn, product),
+    displayDescription: displayDescriptionOf(txn),
     amount: txn.amount,
     currency: product.currency,
   };

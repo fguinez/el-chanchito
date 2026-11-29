@@ -15,7 +15,7 @@ import {
   displayDescription,
   displayDescriptionOf,
 } from "@/lib/db/transactions";
-import { products, transactions } from "@/lib/db/schema";
+import { transactions } from "@/lib/db/schema";
 import { searchQuerySchema } from "@/lib/api/schemas";
 
 // Every description is synthetic (see the repo's personal data policy).
@@ -136,13 +136,13 @@ describe("descriptionMatches", () => {
     const word = String.raw`\(${strpos} or ${strpos}\)`;
     expect(sql).toMatch(new RegExp(String.raw`^\(${word} and ${word}\)$`));
     expect(params).toEqual(["cafe", "cafe", "prueba", "prueba"]);
-    // The raw text leads each word's OR, so a raw hit skips the alias lookup.
+    // The raw text leads each word's OR.
     for (const group of sql.split(" and ")) {
       expect(group).toMatch(/^\(+strpos\(lower\(regexp_replace\(normalize\("transactions"\."description", NFD\)/);
     }
     expect(sql).toContain("lower(regexp_replace(normalize(");
     expect(sql).toContain("'[\\u0300-\\u036f]'");
-    expect(sql).toContain("alias_for_transaction(");
+    expect(sql).toContain('"transactions"."auto_description"');
     expect(sql).toContain('"transactions"."description"');
     expect(sql).not.toMatch(/\blike\b/i);
   });
@@ -155,19 +155,18 @@ describe("descriptionMatches", () => {
 
   it("searches the fields it is given, aliased tables included", () => {
     const leg = alias(transactions, "from_txn");
-    const legProduct = alias(products, "from_product");
     const { sql } = render(
-      descriptionMatches("prueba", [leg.description, displayDescriptionOf(leg, legProduct)])!
+      descriptionMatches("prueba", [leg.description, displayDescriptionOf(leg)])!
     );
     expect(sql).toContain('"from_txn"."custom_description"');
-    expect(sql).toContain('"from_product"."currency"');
+    expect(sql).toContain('"from_txn"."auto_description"');
     expect(sql).not.toContain('"transactions"');
   });
 });
 
 describe("displayDescriptionOf", () => {
   it("builds the shared displayDescription", () => {
-    expect(render(displayDescriptionOf(transactions, products)).sql).toBe(
+    expect(render(displayDescriptionOf(transactions)).sql).toBe(
       render(displayDescription).sql
     );
   });

@@ -404,7 +404,8 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
 | **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`), manual entry form, CSV import |
-| **Categorías** | `/categories` | Categories and keyword rules for automatic categorization |
+| **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
+| **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
 | **Transferencias** | `/transfers` | Internal money movements between two of your CLP products (pending/resolved); "Vincular" links each one to the scraped debit and credit that moved the money (each side's candidates have their own search), and "Sugeridas" proposes rows that look like transfers for one-click confirm or dismiss; the search box filters the suggestions and the pending and resolved transfers by description (a transfer's own, or the original or displayed one of a row it links or suggests) |
 | **Instituciones** | `/institutions` | Every institution and its products with balances; edit institutions, accounts and products from their detail pages |
@@ -549,8 +550,8 @@ transactions:
   product appears. A stock you sold entirely stays as a product valued at 0;
   one that left without a sale (a share-only merger, a spinoff, shares moved
   out by ACAT) keeps its last values.
-- Your [category](#categories) keyword rules apply to these rows like to any
-  other, so a rule matching "Compra ACME" or "Intereses saldo USD" files them
+- Your [automations](#automations) apply to these rows like to any other, so
+  one matching "Compra ACME" or "Intereses saldo USD" files them
   under its category; USD rows and internal transfers still stay out of the
   CLP totals.
 - Each stock you hold gets its daily closing prices for the last year, kept
@@ -974,58 +975,34 @@ Amounts: handles `1.234` (Chilean thousands separator) and `-1.234,56`
 
 ## Categories
 
-Transactions are categorized automatically from keyword rules, which you manage
-on the **Categorías** page (`/categories`).
+Categories live on the **Categorías** page (`/categories`); what assigns them
+automatically are [automations](#automations).
 
 - **Categories**: eight come pre-seeded (Supermercado, Transporte, Restaurantes,
   etc.). Add new ones with a name, color, and icon, and edit them inline.
   Deleting a category that is in use is allowed; the page first tells you how
-  many transactions and rules it has. Its transactions become uncategorized
-  and its rules are deleted; "Categorizar ahora" then runs the remaining rules
-  over them (new transactions are categorized on insert, these are not).
-- **Rules**: a **Contiene** rule (the default) matches when the transaction
-  description contains its keyword, ignoring upper and lower case (a plain
-  substring: `%` and `_` have no special meaning). An **Exacta** rule matches
-  only when the whole description equals its keyword, ignoring case and
-  surrounding spaces; the rules table marks it with an "Exacta" badge. An exact
-  match always wins over a contains match. Among rules of the same kind the
-  highest priority wins; on equal priority the older rule wins, so a more
-  specific keyword added later (say `uber eats` after `uber`) needs a higher
-  priority. There can be only one exact rule per keyword. Matching folds case
-  with PostgreSQL's `lower()`, so it follows the database's locale.
-- **Probar** previews a keyword with its match type, before or after you save the rule: how many
-  transactions contain it, how many are still waiting for a category, and the
-  20 most recent matches with their current category. Its search box narrows
-  the matches by their original or displayed description (the rule itself
-  only ever reads the original).
-
-When categories are assigned:
-
-- **On import**: every new transaction is categorized as it is inserted, whatever
-  its source (scrapers, CSV import, manual entry). This happens in the database
-  (see [ARCHITECTURE.md](ARCHITECTURE.md#database-schema-er-diagram)), so there
-  is nothing to run.
-- **Categorizar ahora**: applies new or changed rules to the transactions that
-  are still uncategorized and reports how many it categorized.
-
-Rules only fill in missing categories: they never overwrite a category that is
-already set (including one chosen by hand), and editing or deleting a rule does
-not undo the categories it already assigned.
+  many transactions and automations it has. Its transactions become
+  uncategorized, automations that only set it are deleted and the others lose
+  that action, and its rows are recomputed so another matching automation can
+  categorize them.
+- **Categorizar ahora** reapplies every enabled automation to the existing
+  transactions (the same as "Reaplicar todas" on `/automations`) and reports how
+  many changed.
 
 **From a transaction**: when you change a transaction's category in its detail
 panel, you can tick "Aplicar a todas las transacciones con esta descripción".
-That creates an **Exacta** rule whose keyword is the transaction's original
-(scraped) description, at the default priority: it wins over any contains rule
-but never catches a longer description (an exact rule with that keyword already
-there is reused and moved to the new category, keeping its priority). The other
-transactions with exactly that description (ignoring case and surrounding
-spaces) take the category right away, except the ones you categorized by hand;
-this is the one case where a rule's category replaces one already set
-automatically. The rule shows up on `/categories` like any other. Without the
-tick, a recategorization only changes that transaction.
+That creates a **Regla de categoría** automation with one exact condition on the
+transaction's original (scraped) description, ranked above every other
+automation that sets a category (an existing one for that description is reused,
+pointed at the new category and enabled). The other transactions with exactly
+that description (ignoring case and surrounding spaces) take the category right
+away, except the ones you categorized by hand. The automation shows up on
+`/automations` like any other. Without the tick, a recategorization only
+changes that transaction.
 
 **Suggestions**: for transactions without a category, the dashboard suggests one
-learned from the transactions you already categorized (by hand or by a rule).
+learned from the transactions you already categorized (by hand or by an
+automation).
 Descriptions are compared without digits, accents, punctuation or filler words
 (company suffixes such as "SpA" or "Ltda", "compra", "pago"); the same
 description counts most, then descriptions sharing most of their words. A
@@ -1034,15 +1011,82 @@ as "3 transacciones similares están en Supermercado". Nothing is applied on its
 own:
 
 - In the transaction detail panel, "Aplicar" categorizes that transaction (as a
-  manual recategorization), "Aplicar siempre" creates the exact rule described
-  above, and "Ignorar" hides the suggestion until the page reloads.
+  manual recategorization), "Aplicar siempre" creates the exact category
+  automation described above, and "Ignorar" hides the suggestion until the page
+  reloads.
 - The **Sugerencias** card on `/categories` lists the uncategorized
   transactions grouped by description. "Aplicar a estas N" categorizes those
-  rows once (marked manual, no rule), "Aplicar siempre" creates the exact rule,
+  rows once (marked manual, no automation), "Aplicar siempre" creates the exact
+  category automation,
   and "Ignorar" stops suggesting that category for that description for good
   (a different suggested category still shows).
 
 Transactions whose category you cleared by hand get no suggestions.
+
+## Automations
+
+The **Automatizaciones** page (`/automations`) holds rules that fill in
+transaction fields on their own. Each automation has conditions on the
+transaction and one or more actions:
+
+- **Conditions**: Descripción (contiene, es exactamente, empieza con, no
+  contiene; always on the original scraped text, ignoring case), Monto (minimum,
+  maximum or both, in one currency; expenses are negative unless you tick
+  "Valor absoluto"; use the same value in both for an exact amount), Tipo de
+  movimiento (gasto or ingreso), Moneda, Producto, Institución, Tipo de
+  producto, Rango de fechas, Día del mes, Día de la semana, Ubicación (país,
+  ciudad or lugar) and Categoría actual (empty, or one of a list). "Todas las
+  condiciones" needs every one to hold; "Cualquier condición" needs one.
+- **Actions**: Asignar categoría, Cambiar descripción (what the dashboard shows
+  instead of the scraped text), Agregar nota, Marcar como transferencia interna,
+  Asignar ubicación (a place, a city, a country or any of them; only for
+  transactions with no location at all, and the scrapers never overwrite it).
+
+Automations only fill empty fields: they never replace a category, description,
+note, transfer flag or location you set by hand. When two automations want the same
+field, the one with the higher priority wins (on equal priority, the older
+one). They run on every new transaction as it is inserted, whatever its source
+(scrapers, CSV import, manual entry); this happens in the database (see
+[ARCHITECTURE.md](ARCHITECTURE.md#database-schema-er-diagram)), so there is
+nothing to run.
+
+**Nueva automatización** starts from a preset that prefills the editor:
+**Alias de descripción** (an exact description renamed, optionally only within
+an amount range), **Regla de categoría** (a description keyword categorized),
+**Transferencia interna** (a description keyword flagged as an internal
+transfer) or **Personalizada** (anything). The badge in the list keeps the
+preset only while the automation still has that shape (an automation saved
+without a preset shows no badge). Leave the name empty to
+get one generated ("description → result" for a preset, the automation's
+summary otherwise). A new automation's priority starts one above every
+existing automation, so it wins the fields it sets; lower it if an older one
+should keep winning.
+
+The editor previews the automation as you build it: how many transactions its
+conditions match and how many an action would change. One line per action
+says, over every match, how many it would change and why the others would not
+(edited by hand, already holding a value, already that value, a custom
+description shown instead, or kept by a higher-ranked automation, named with
+its priority). When another automation outranks it, **Subir prioridad a N**
+sets the priority one above the highest of them. The most recent matches list
+each action as a chip: the ones that would apply, and the others struck
+through with a short reason (hover for the automation that keeps the field). A
+search box narrows the matches. Saving a new
+automation applies it to the existing transactions unless you untick "Aplicar a
+transacciones existentes"; editing or deleting one recalculates the
+transactions it filled or now matches unless you untick "Recalcular
+transacciones afectadas". Switching one on or off in the list always
+recalculates them. **Reaplicar todas** recalculates every transaction with the
+enabled automations and reports how many changed.
+
+Amounts and priorities are typed as text: write `1.000.000` or `1000000`, and
+decimals with a comma (`1.234,56`) or a dot (`1234.56`); a value the editor
+cannot read is flagged instead of dropped.
+
+From a transaction's detail panel, "Crear alias para esta descripción" opens
+the editor with an alias already keyed on its exact original description
+(`/automations?new=alias&description=...`; `?new=category&description=...&categoryId=...`
+opens a category rule the same way).
 
 ## Transaction locations
 
@@ -1225,18 +1269,20 @@ All API routes are under `/api/`:
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
 | GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location` and `notes` (trimmed, max 2000 chars, blank or `null` clears); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
-| POST | `/api/transactions/[id]/category-rule` | `{ categoryId }`: categorizes the row (manual), creates or reuses an exact rule keyed on its original description, and categorizes the other non-manual rows with that same description; returns `{ rule, ruleCreated, updatedCount }` |
+| POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
 | POST | `/api/import` | CSV import |
 | GET | `/api/maps/config` | Map provider for the location picker: `{ provider: "google", apiKey, mapId }` when `GOOGLE_MAPS_API_KEY` is set, else `{ provider: "osm" }` (never cached) |
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
-| GET/POST/PUT | `/api/categories` | Categories with their rules and transaction counts; create a category; apply the rules to uncategorized transactions (PUT) |
-| PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized, its rules are deleted) |
-| POST | `/api/categories/rules` | Create a keyword rule (`matchType`: `contains`, the default, or `exact`) |
-| PATCH/DELETE | `/api/categories/rules/[id]` | Update or delete a rule |
+| GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |
+| PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized; automations stop referring to it: `set_category` on it is removed, it leaves `category in` conditions, and an automation left with no action or no condition is deleted; its rows are then recomputed) |
+| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (actions: `set_category`, `set_description`, `set_note`, `mark_internal_transfer: true`, `set_location: { name?, city?, country? }`) (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist) |
+| PATCH/DELETE | `/api/automations/[id]` | Partial update with `recompute` (default true: rows it owned or matches before and after are recomputed); delete with `?recompute=true\|false` (default true). Both return the `changed` row count |
+| POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, actionSummary, sample }` over the non-deleted rows; `actionSummary` has, per action of the definition and over every match, `{ pending, blocked: { <reason>: n }, outranking: [{ id, name, priority, count }] (top 3), outrankingMaxPriority }`; each sample row has `pendingActions` and `outcomes: [{ action, pending, reason?, automationId?, automationName?, automationPriority? }]`, reasons `same_value`, `overridden_by_custom_description`, `outranked`, `manual`, `not_empty`, `missing_category` (`no_match` never shows, every row matches); nothing is written; 503 when it runs past its 5 s statement timeout |
+| POST | `/api/automations/reapply` | `{ automationId? }`: recompute that automation's rows, or every row; returns `{ changed }` |
+| GET | `/api/automations/options` | What the condition builder offers: products (with institution, kind and currency), institutions, currencies and location countries and cities |
 | GET | `/api/categories/suggestions` | `{ suggestions }`: uncategorized rows grouped by description with their suggested category, count, latest date and a sample transaction id; dismissed ones left out |
 | POST | `/api/categories/suggestions/apply` | `{ description, categoryId }`: categorizes (manual) the uncategorized rows with that description once; returns `{ updatedCount }` |
 | POST | `/api/categories/suggestions/dismiss` | `{ description, categoryId }`: stops suggesting that category for that normalised description |
-| GET | `/api/categories/rules/preview` | Transactions a keyword would match (`?keyword=`, optional `&matchType=exact`; `&q=` narrows the matches and their counts to every word in the original or the displayed description) |
 | GET/POST/PUT/DELETE | `/api/fixed-expenses` | Budget items CRUD (Presupuesto); `kind` is `fixed` (default), `estimated` or `savings` |
 | GET/PUT | `/api/budget-settings` | `{ monthlyIncome }`: the monthly income the budget splits (0 until saved); PUT takes a whole, non-negative CLP amount |
 | GET/POST/PUT/DELETE | `/api/transfers` | Internal transfers (POST needs distinct CLP `fromProductId` + `toProductId`); GET includes the linked `fromTransaction` / `toTransaction` (original `description` and shown `displayDescription`) |

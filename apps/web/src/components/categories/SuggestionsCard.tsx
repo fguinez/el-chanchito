@@ -17,7 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { RULE_KEYWORD_MAX_LENGTH, trimKeyword } from "@/lib/categories";
+import { AUTOMATION_TEXT_MAX_LENGTH, trimSpaces } from "@/lib/automations/schema";
 import type { CategorySuggestionGroup } from "@/lib/category-suggestions-db";
 import { formatPlainDateEs } from "@/lib/utils";
 import { CategoryLabel, plural, readApiError, type ApiCategory } from "./shared";
@@ -28,8 +28,8 @@ type Action = "apply" | "always" | "dismiss";
  * "Sugerencias": uncategorized transactions grouped by description, each with
  * the category the categorized history suggests. Nothing is applied on its
  * own: "Aplicar a estas N" categorizes those rows once (marked manual),
- * "Aplicar siempre" creates the exact rule for the description (as the
- * transaction panel does) and "Ignorar" stops suggesting that category for
+ * "Aplicar siempre" creates the exact category automation for the description
+ * (as the transaction panel does) and "Ignorar" stops suggesting that category for
  * it. `version` reloads the list when the page reloads; `onChange` tells the
  * page that categories changed.
  */
@@ -84,7 +84,7 @@ export function SuggestionsCard({
               method: "POST",
               headers: { "Content-Type": "application/json" },
               // The sample row may have been recategorized since the list
-              // loaded: leave it alone then, the rule is still saved.
+              // loaded: leave it alone then, the automation is still saved.
               body: JSON.stringify({
                 categoryId: group.categoryId,
                 onlyIfUncategorized: true,
@@ -127,7 +127,7 @@ export function SuggestionsCard({
       }
       setMessage({
         text: `${plural(count, "transacción categorizada", "transacciones categorizadas")} en ${group.categoryName}${
-          action === "always" ? "; regla exacta guardada" : ""
+          action === "always" ? "; automatización guardada" : ""
         }.`,
         error: false,
       });
@@ -149,7 +149,7 @@ export function SuggestionsCard({
           categorizaste las que tienen una descripción igual o parecida. Nada
           se aplica solo: &quot;Aplicar a estas N&quot; categoriza esas
           transacciones una vez, &quot;Aplicar siempre&quot; además crea una
-          regla exacta para la descripción, e &quot;Ignorar&quot; deja de
+          automatización para la descripción exacta, e &quot;Ignorar&quot; deja de
           sugerir esa categoría para ella.
         </CardDescription>
       </CardHeader>
@@ -186,7 +186,7 @@ export function SuggestionsCard({
               {suggestions.map((group) => {
                 const category = categoriesById.get(group.categoryId);
                 const tooLong =
-                  trimKeyword(group.description).length > RULE_KEYWORD_MAX_LENGTH;
+                  trimSpaces(group.description).length > AUTOMATION_TEXT_MAX_LENGTH;
                 const disabled = busy !== null;
                 return (
                   <TableRow key={`${group.sampleTransactionId}:${group.categoryId}`}>
@@ -227,8 +227,8 @@ export function SuggestionsCard({
                           onClick={() => act(group, "always")}
                           title={
                             tooLong
-                              ? `La descripción supera los ${RULE_KEYWORD_MAX_LENGTH} caracteres de una regla`
-                              : "Crea una regla exacta para esta descripción: las transacciones con ella, actuales y futuras, toman esta categoría"
+                              ? `La descripción supera los ${AUTOMATION_TEXT_MAX_LENGTH} caracteres de una automatización`
+                              : "Crea una automatización para esta descripción exacta: las transacciones con ella, actuales y futuras, toman esta categoría"
                           }
                         >
                           Aplicar siempre

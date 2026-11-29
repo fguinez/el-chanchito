@@ -39,7 +39,7 @@ import {
 
 const CATEGORY_GONE_MESSAGE = "La categoría ya no existe";
 
-/** Columns of the Categorías table (name, 4 spend, transactions, rules,
+/** Columns of the Categorías table (name, 4 spend, transactions, automations,
  *  actions), for a row that spans them. */
 const COLUMN_COUNT = 8;
 
@@ -52,33 +52,32 @@ type CategoryDraft = {
 };
 
 /** The delete confirmation, stating what happens to the category's
- *  transactions, rules and subcategories. */
+ *  transactions, automations and subcategories. */
 function deleteMessage(
-  { name, directTransactionCount, rules }: ApiCategory,
+  { name, directTransactionCount, automationCount }: ApiCategory,
   childCount: number
 ): string {
   const txs =
     directTransactionCount === 1
       ? "Su transacción quedará sin categoría"
       : `Sus ${directTransactionCount.toLocaleString("es-CL")} transacciones quedarán sin categoría`;
-  const ruleCount = rules.length;
-  const deletedRules =
-    ruleCount === 1
-      ? "se eliminará su regla"
-      : `se eliminarán sus ${ruleCount} reglas`;
-  let detail = "No tiene transacciones ni reglas.";
-  if (directTransactionCount > 0 && ruleCount > 0) {
-    detail = `${txs} y ${deletedRules}.`;
+  const automationsDetail =
+    automationCount === 1
+      ? "la automatización que la asigna dejará de hacerlo (se elimina si no hace nada más)"
+      : `las ${automationCount} automatizaciones que la asignan dejarán de hacerlo (se eliminan las que no hacen nada más)`;
+  let detail = "No tiene transacciones ni automatizaciones.";
+  if (directTransactionCount > 0 && automationCount > 0) {
+    detail = `${txs} y ${automationsDetail}.`;
   } else if (directTransactionCount > 0) {
     detail = `${txs}.`;
-  } else if (ruleCount > 0) {
-    detail = `${deletedRules.charAt(0).toUpperCase()}${deletedRules.slice(1)}.`;
+  } else if (automationCount > 0) {
+    detail = `${automationsDetail.charAt(0).toUpperCase()}${automationsDetail.slice(1)}.`;
   }
   if (childCount > 0) {
     detail +=
       childCount === 1
-        ? "\nSu subcategoría pasará a ser una categoría principal, con sus transacciones y reglas."
-        : `\nSus ${childCount} subcategorías pasarán a ser categorías principales, con sus transacciones y reglas.`;
+        ? "\nSu subcategoría pasará a ser una categoría principal, con sus transacciones y automatizaciones."
+        : `\nSus ${childCount} subcategorías pasarán a ser categorías principales, con sus transacciones y automatizaciones.`;
   }
   return `¿Eliminar la categoría "${name}"?\n\n${detail}\nEsta acción no se puede deshacer.`;
 }
@@ -329,7 +328,7 @@ export function CategoryRow({
         {category.transactionCount.toLocaleString("es-CL")}
       </TableCell>
       <TableCell className="text-right tabular-nums">
-        {category.rules.length}
+        {category.automationCount}
       </TableCell>
       <TableCell>
         <div className="flex justify-end gap-1">

@@ -2,33 +2,16 @@
 // it unit-tests in isolation and the UI can share the icon list and limits.
 // Every failure already carries the HTTP shape the routes return
 // (`{ error, field? }` with status 400).
-// Matching itself lives in Postgres (`category_for_description`, V021).
+// Categorizing by rule is an automation now (V052, lib/automations).
 
 export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const CATEGORY_NAME_MAX_LENGTH = 50;
-export const RULE_KEYWORD_MAX_LENGTH = 100;
-export const RULE_PRIORITY_MIN = -1000;
-export const RULE_PRIORITY_MAX = 1000;
 
 /** The color new categories start with (the seeded "Otros" color); also what
  *  a category without a color of its own shows. */
 export const DEFAULT_CATEGORY_COLOR = "#94a3b8";
-
-/** How a rule's keyword matches a description (V041): "contains" = the
- *  case-insensitive literal substring of V021, "exact" = trimmed,
- *  case-insensitive equality. An exact match wins over any contains match. */
-export const RULE_MATCH_TYPES = ["contains", "exact"] as const;
-export type RuleMatchType = (typeof RULE_MATCH_TYPES)[number];
-
-/** The partial unique index allowing one exact rule per keyword (V041), and
- *  the 400 a write that would break it gets. */
-export const EXACT_KEYWORD_INDEX = "uq_category_rules_exact_keyword";
-export const EXACT_KEYWORD_CLASH = {
-  error: "Ya existe una regla exacta para esa descripción",
-  field: "keyword",
-};
 
 /** The constraint name V046's one-level trigger raises with, and the 400 a
  *  write that loses a race against it gets. */
@@ -88,14 +71,6 @@ export type NormalizedCategoryInput = {
   parentId: string | null;
 };
 
-/** A rule write, validated and normalized. */
-export type NormalizedRuleInput = {
-  keyword: string;
-  categoryId: string;
-  priority: number;
-  matchType: RuleMatchType;
-};
-
 export type ValidationFailure = {
   ok: false;
   status: 400;
@@ -148,41 +123,6 @@ function normalizeIcon(raw: unknown): ValidationResult<CategoryIconName | null> 
     return fail("Field 'icon' must be one of the supported icons or null", "icon");
   }
   return { ok: true, value: raw as CategoryIconName };
-}
-
-/** Strip leading and trailing spaces only, as PostgreSQL's btrim() does: the
- *  rule trigger compares with btrim(), so a JS trim() that also strips tabs or
- *  NBSPs would store a keyword its own description no longer matches. */
-export function trimKeyword(raw: string): string {
-  return raw.replace(/^ +| +$/g, "");
-}
-
-/** Trim and lowercase a rule keyword; 1..100 characters after trimming. Used
- *  by rule writes and by the preview, so both match the same text. */
-export function normalizeKeyword(raw: unknown): ValidationResult<string> {
-  const keyword = typeof raw === "string" ? trimKeyword(raw).toLowerCase() : "";
-  if (keyword === "" || keyword.length > RULE_KEYWORD_MAX_LENGTH) {
-    return fail(
-      `Field 'keyword' must be a string of 1 to ${RULE_KEYWORD_MAX_LENGTH} characters`,
-      "keyword"
-    );
-  }
-  return { ok: true, value: keyword };
-}
-
-function normalizePriority(raw: unknown): ValidationResult<number> {
-  if (
-    typeof raw !== "number" ||
-    !Number.isInteger(raw) ||
-    raw < RULE_PRIORITY_MIN ||
-    raw > RULE_PRIORITY_MAX
-  ) {
-    return fail(
-      `Field 'priority' must be an integer from ${RULE_PRIORITY_MIN} to ${RULE_PRIORITY_MAX}`,
-      "priority"
-    );
-  }
-  return { ok: true, value: raw };
 }
 
 /**
@@ -290,75 +230,4 @@ export function checkParentPlacement({
     );
   }
   return { ok: true, value: parentId };
-}
-
-/**
- * Validate and normalize a rule write. Create mode (default) requires
- * `keyword` and `categoryId` and defaults `priority` to 0 and `matchType` to
- * "contains". `{ partial: true }`
- * validates only the fields present, for PATCH, and rejects a body with none.
- * Whether the category exists is checked by the route.
- */
-export function validateRuleInput(
-  body: unknown
-): ValidationResult<NormalizedRuleInput>;
-export function validateRuleInput(
-  body: unknown,
-  opts: { partial: true }
-): ValidationResult<Partial<NormalizedRuleInput>>;
-export function validateRuleInput(
-  body: unknown,
-  opts?: { partial?: boolean }
-): ValidationResult<Partial<NormalizedRuleInput>> {
-  const partial = opts?.partial === true;
-  if (!isPlainObject(body)) {
-    return fail("Request body must be a JSON object");
-  }
-  const out: Partial<NormalizedRuleInput> = {};
-
-  if (body.keyword !== undefined || !partial) {
-    if (body.keyword === undefined) {
-      return fail("Field 'keyword' is required", "keyword");
-    }
-    const keyword = normalizeKeyword(body.keyword);
-    if (!keyword.ok) return keyword;
-    out.keyword = keyword.value;
-  }
-
-  if (body.categoryId !== undefined || !partial) {
-    if (body.categoryId === undefined) {
-      return fail("Field 'categoryId' is required", "categoryId");
-    }
-    if (!isUuid(body.categoryId)) {
-      return fail("Field 'categoryId' must be a UUID", "categoryId");
-    }
-    out.categoryId = body.categoryId;
-  }
-
-  if (body.priority !== undefined) {
-    const priority = normalizePriority(body.priority);
-    if (!priority.ok) return priority;
-    out.priority = priority.value;
-  } else if (!partial) {
-    out.priority = 0;
-  }
-
-  if (body.matchType !== undefined) {
-    if (!(RULE_MATCH_TYPES as readonly unknown[]).includes(body.matchType)) {
-      return fail(
-        `Field 'matchType' must be one of: ${RULE_MATCH_TYPES.join(", ")}`,
-        "matchType"
-      );
-    }
-    out.matchType = body.matchType as RuleMatchType;
-  } else if (!partial) {
-    out.matchType = "contains";
-  }
-
-  if (partial && Object.keys(out).length === 0) {
-    return fail(
-      "Request body must include at least one of: keyword, categoryId, priority, matchType"
-    );
-  }
-  return { ok: true, value: out };
 }

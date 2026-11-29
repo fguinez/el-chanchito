@@ -125,7 +125,7 @@ describe("GET /api/transactions search", () => {
     expect(sql).toMatch(new RegExp(String.raw`\(${word} and ${word}\)`));
     expect(sql.match(/strpos\(/g)).toHaveLength(4);
     expect(sql).toContain("normalize(");
-    expect(sql).toContain("alias_for_transaction(");
+    expect(sql).toContain('"transactions"."auto_description"');
     expect(sql).toContain('"transactions"."description"');
     expect(sql).toContain("scheduled_month");
     expect(sql).toContain("deleted_at");

@@ -290,9 +290,9 @@ function TransactionDetailBody({
           )}
           {isScraped(txn) && (
             <Link
-              href={`/aliases?matchDescription=${encodeURIComponent(
+              href={`/automations?new=alias&description=${encodeURIComponent(
                 txn.description
-              )}&matchType=exact`}
+              )}`}
               className="block text-xs text-muted-foreground underline-offset-4 hover:underline"
             >
               Crear alias para esta descripción

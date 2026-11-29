@@ -661,19 +661,21 @@ def _location_values(location: TransactionLocation | None) -> tuple:
     )
 
 
-def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
+def _fill_location(conn, row_id, location: TransactionLocation | None) -> bool:
     """Fill the stored row's NULL location columns from a scraped location.
 
     A non-NULL column is never overwritten, whoever wrote it, and a row whose
     location the user set or cleared (`location_is_manual`, V025) is never
-    touched at all. This is how rows stored before V025, or before their
+    touched at all; nor is one an automation gave a location (V052), so the
+    two sources never mix. This is how rows stored before V025, or before their
     source reported a location, gain one on the next scrape. The coordinates
     move as a pair: both are filled only while the stored latitude is NULL
     (the schema keeps the two NULL together). A row with nothing to fill is
-    not written, so `updated_at` only moves when something changed.
+    not written, so `updated_at` only moves when something changed. Returns
+    whether the row was written.
     """
     if location is None:
-        return
+        return False
     name, city, country, latitude, longitude = _location_values(location)
     sets: list[str] = []
     gaps: list[str] = []
@@ -701,15 +703,17 @@ def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
         gaps.append("location_latitude IS NULL")
         params.extend((latitude, longitude))
     if not sets:
-        return
-    conn.execute(
+        return False
+    cur = conn.execute(
         "UPDATE transactions SET "
         + ", ".join(sets)
-        + ", updated_at = now() WHERE id = %s AND NOT location_is_manual AND ("
+        + ", updated_at = now() WHERE id = %s AND NOT location_is_manual"
+        + " AND location_automation_id IS NULL AND ("
         + " OR ".join(gaps)
         + ")",
         (*params, row_id),
     )
+    return cur.rowcount > 0
 
 
 def _billing_fill(
@@ -771,25 +775,32 @@ def _stored_row_id(conn, product_id: str, external_id: str):
     return row[0] if row else None
 
 
-def _restore_scraper_deleted(conn, row_id) -> None:
+def _restore_scraper_deleted(conn, row_id) -> bool:
     """Undelete a row a scraper cleanup removed, now that a scrape lists it again.
 
     Only `deleted_by = 'scraper'` rows (V045): the cleanup guessed the source
     had dropped the movement, and the source says otherwise. A row the user
-    deleted is never restored.
+    deleted is never restored. Returns whether the row was restored.
     """
-    conn.execute(
+    cur = conn.execute(
         "UPDATE transactions SET deleted_at = NULL, deleted_by = NULL, "
         "updated_at = now() WHERE id = %s AND deleted_by = 'scraper'",
         (row_id,),
     )
+    return cur.rowcount > 0
 
 
-def _fill_stored_row(conn, row_id, txn: ScrapedTransaction) -> None:
-    """Give a stored row what a later scrape may still add to it."""
-    _restore_scraper_deleted(conn, row_id)
-    _fill_location(conn, row_id, txn.location)
+def _fill_stored_row(conn, row_id, txn: ScrapedTransaction, *, rekeyed: bool = False) -> None:
+    """Give a stored row what a later scrape may still add to it.
+
+    Automations (V052) only run on insert, so a row whose date (`rekeyed`),
+    location or deletion changed here has them re-applied.
+    """
+    restored = _restore_scraper_deleted(conn, row_id)
+    located = _fill_location(conn, row_id, txn.location)
     _fill_billing(conn, row_id, txn)
+    if rekeyed or restored or located:
+        conn.execute("SELECT recompute_automations(ARRAY[%s]::uuid[])", (str(row_id),))
 
 
 def _write_transaction(
@@ -849,7 +860,7 @@ def _write_transaction(
                     row_id,
                 ),
             )
-            _fill_stored_row(conn, row_id, txn)
+            _fill_stored_row(conn, row_id, txn, rekeyed=True)
             logger.info(
                 "Adopted stored transaction %s onto %s",
                 row_id,
@@ -1106,7 +1117,9 @@ def _carries_user_edits(
     """True for a row the user touched: categorised, annotated, paired or located.
 
     A flag a scraper set on insert (`ScrapedTransaction.internal_transfer`)
-    can't be told apart from the user's, so it counts too.
+    can't be told apart from the user's, so it counts too. Callers pass notes
+    and the transfer flag without what an automation set (V052), which it
+    would set again, and count a flag the user cleared (internal_transfer_is_manual).
     """
     return bool(
         is_manually_categorized
@@ -1210,7 +1223,15 @@ def delete_superseded_transactions(
             rows = conn.execute(
                 """
                 SELECT id, external_id, is_manually_categorized,
-                       is_internal_transfer, notes, location_is_manual
+                       (is_internal_transfer AND internal_transfer_automation_id IS NULL)
+                         OR internal_transfer_is_manual,
+                       CASE WHEN notes_automation_id IS NULL THEN notes END,
+                       location_is_manual,
+                       EXISTS (
+                           SELECT 1 FROM internal_transfers it
+                           WHERE it.from_transaction_id = transactions.id
+                              OR it.to_transaction_id = transactions.id
+                       )
                 FROM transactions
                 WHERE product_id = ANY(%s) AND source = %s
                   AND transaction_date = %s AND amount = %s
@@ -1240,13 +1261,13 @@ def delete_superseded_transactions(
             )
             if row is None:
                 continue
-            row_id, _, *edits = row
+            row_id, _, *edits, linked = row
             claimed.add(row_id)
-            if _carries_user_edits(*edits):
+            if _carries_user_edits(*edits) or linked:
                 kept.append(row_id)
                 logger.warning(
                     "Superseded transaction %s left in place: it carries user "
-                    "edits (category, notes, transfer pairing or location)",
+                    "edits (category, notes, transfer pairing, links or location)",
                     row_id,
                 )
                 continue
@@ -1326,7 +1347,10 @@ def soft_delete_vanished_transactions(
                 rows = conn.execute(
                     """
                     SELECT t.id, t.external_id, t.is_manually_categorized,
-                           t.is_internal_transfer, t.notes, t.location_is_manual,
+                           (t.is_internal_transfer AND t.internal_transfer_automation_id IS NULL)
+                             OR t.internal_transfer_is_manual,
+                           CASE WHEN t.notes_automation_id IS NULL THEN t.notes END,
+                           t.location_is_manual,
                            t.custom_description,
                            EXISTS (
                                SELECT 1 FROM internal_transfers it

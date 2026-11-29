@@ -228,22 +228,22 @@ seed-legacy-history: ## Seed synthetic pre-migration wealth snapshots for demos
 	done; \
 	echo "Done: $$created of 15 snapshots created"
 
-seed-category-rules: ## Seed default category assignment rules
-	@echo "Adding category rules..."
+seed-category-rules: ## Seed default category automations
+	@echo "Adding category automations..."
 	@CATS=$$(curl -s http://localhost:3000/api/categories) && \
 	TRANSPORT=$$(echo $$CATS | python3 -c "import json,sys;print(next(c['id'] for c in json.load(sys.stdin) if c['name']=='Transporte'))") && \
 	FOOD=$$(echo $$CATS | python3 -c "import json,sys;print(next(c['id'] for c in json.load(sys.stdin) if c['name']=='Restaurantes'))") && \
 	SUPER=$$(echo $$CATS | python3 -c "import json,sys;print(next(c['id'] for c in json.load(sys.stdin) if c['name']=='Supermercado'))") && \
-	curl -s -X POST http://localhost:3000/api/categories/rules -H "Content-Type: application/json" -d "{\"keyword\":\"uber\",\"categoryId\":\"$$TRANSPORT\",\"priority\":10}" > /dev/null && \
-	curl -s -X POST http://localhost:3000/api/categories/rules -H "Content-Type: application/json" -d "{\"keyword\":\"rappi\",\"categoryId\":\"$$FOOD\",\"priority\":10}" > /dev/null && \
-	curl -s -X POST http://localhost:3000/api/categories/rules -H "Content-Type: application/json" -d "{\"keyword\":\"supermercado\",\"categoryId\":\"$$SUPER\",\"priority\":10}" > /dev/null && \
-	curl -s -X POST http://localhost:3000/api/categories/rules -H "Content-Type: application/json" -d "{\"keyword\":\"lider\",\"categoryId\":\"$$SUPER\",\"priority\":10}" > /dev/null && \
-	echo "Done: 4 rules seeded"
+	curl -s -X POST http://localhost:3000/api/automations -H "Content-Type: application/json" -d "{\"name\":\"uber\",\"conditions\":[{\"field\":\"description\",\"op\":\"contains\",\"value\":\"uber\"}],\"actions\":{\"set_category\":\"$$TRANSPORT\"},\"preset\":\"category\",\"priority\":10}" > /dev/null && \
+	curl -s -X POST http://localhost:3000/api/automations -H "Content-Type: application/json" -d "{\"name\":\"rappi\",\"conditions\":[{\"field\":\"description\",\"op\":\"contains\",\"value\":\"rappi\"}],\"actions\":{\"set_category\":\"$$FOOD\"},\"preset\":\"category\",\"priority\":10}" > /dev/null && \
+	curl -s -X POST http://localhost:3000/api/automations -H "Content-Type: application/json" -d "{\"name\":\"supermercado\",\"conditions\":[{\"field\":\"description\",\"op\":\"contains\",\"value\":\"supermercado\"}],\"actions\":{\"set_category\":\"$$SUPER\"},\"preset\":\"category\",\"priority\":10}" > /dev/null && \
+	curl -s -X POST http://localhost:3000/api/automations -H "Content-Type: application/json" -d "{\"name\":\"lider\",\"conditions\":[{\"field\":\"description\",\"op\":\"contains\",\"value\":\"lider\"}],\"actions\":{\"set_category\":\"$$SUPER\"},\"preset\":\"category\",\"priority\":10}" > /dev/null && \
+	echo "Done: 4 automations seeded"
 
 seed-all: seed-legacy-history seed-category-rules ## Seed all default data
 
-categorize: ## Run category auto-assignment on all uncategorized transactions
-	@curl -s -X PUT http://localhost:3000/api/categories | python3 -m json.tool
+categorize: ## Reapply every automation to the existing transactions
+	@curl -s -X POST http://localhost:3000/api/automations/reapply -H "Content-Type: application/json" -d "{}" | python3 -m json.tool
 
 clean: ## Remove build artifacts and volumes
 	rm -rf apps/web/.next apps/web/node_modules/.cache

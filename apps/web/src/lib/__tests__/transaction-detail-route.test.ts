@@ -30,6 +30,7 @@ const queuedRows: (unknown[] | Error)[] = [];
 const selectMock = vi.fn();
 const setMock = vi.fn();
 const deleteMock = vi.fn();
+const executeMock = vi.fn();
 
 function shiftRows() {
   const next = queuedRows.shift() ?? [];
@@ -76,16 +77,22 @@ vi.mock("@/lib/db", () => {
       return shiftRows();
     },
   };
-  return {
-    db: {
-      select: (...args: unknown[]) => {
-        selectMock(...args);
-        return chain;
-      },
-      update: () => updateChain,
-      delete: () => deleteChain,
+  const fakeDb: Record<string, unknown> = {
+    select: (...args: unknown[]) => {
+      selectMock(...args);
+      return chain;
+    },
+    update: () => updateChain,
+    delete: () => deleteChain,
+    // recompute_automations after a matched-field edit; no rows to queue.
+    execute: (query: unknown) => {
+      executeMock(query);
+      return Promise.resolve([{ changed: 0 }]);
     },
   };
+  // PATCH writes inside db.transaction; the callback gets the same fake.
+  fakeDb.transaction = (fn: (tx: unknown) => unknown) => fn(fakeDb);
+  return { db: fakeDb };
 });
 
 const { GET, PATCH, DELETE } = await import(
@@ -154,6 +161,7 @@ beforeEach(() => {
   selectMock.mockReset();
   setMock.mockReset();
   deleteMock.mockReset();
+  executeMock.mockReset();
 });
 
 afterEach(() => {
@@ -572,6 +580,11 @@ describe("PATCH /api/transactions/[id] field edits", () => {
       description: "Nueva",
       updatedAt: expect.any(Date),
     });
+    // The original description changed, so automations are re-applied.
+    expect(executeMock).toHaveBeenCalledTimes(1);
+    const recomputeSql = new PgDialect().sqlToQuery(executeMock.mock.calls[0][0] as SQL);
+    expect(recomputeSql.sql).toContain("recompute_automations");
+    expect(recomputeSql.params).toEqual([`{${TXN_ID}}`]);
   });
 
   it("sets the custom override from customDescription on a scraped row", async () => {
@@ -583,6 +596,8 @@ describe("PATCH /api/transactions/[id] field edits", () => {
     );
     const res = await patch(TXN_ID, { customDescription: "Mi alias" });
     expect(res.status).toBe(200);
+    // The override is display-only: automations match the original text.
+    expect(executeMock).not.toHaveBeenCalled();
     expect(setMock).toHaveBeenCalledWith({
       customDescription: "Mi alias",
       updatedAt: expect.any(Date),
@@ -649,13 +664,13 @@ describe("PATCH /api/transactions/[id] field edits", () => {
     });
   });
 
-  it("clears the category with null without flipping the manual flag", async () => {
+  it("clears the category with null as a manual choice", async () => {
     queuedRows.push([{ id: TXN_ID }], [joinedRow()], []);
     const res = await patch(TXN_ID, { categoryId: null });
     expect(res.status).toBe(200);
     const values = setMock.mock.calls[0][0] as Record<string, unknown>;
     expect(values.categoryId).toBeNull();
-    expect(values).not.toHaveProperty("isManuallyCategorized");
+    expect(values.isManuallyCategorized).toBe(true);
   });
 
   it("moves the row to another product", async () => {

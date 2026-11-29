@@ -520,6 +520,20 @@ class TestTransactionLocation:
         assert row["location_city"] is None
         assert row["location_latitude"] is None
 
+    def test_a_location_an_automation_set_is_not_mixed_with_a_scraped_one(self, db_conn):
+        upsert_transactions([_txn("email_mach_0001")])
+        db_conn.execute(
+            "UPDATE transactions SET location_name = 'Lugar Automatico', "
+            "location_automation_id = gen_random_uuid()"
+        )
+
+        upsert_transactions([_txn("email_mach_0001", location=self.FULL)])
+
+        row = _location_of(db_conn, "email_mach_0001")
+        assert row["location_name"] == "Lugar Automatico"
+        assert row["location_city"] is None
+        assert row["location_latitude"] is None
+
     def test_nothing_to_fill_does_not_touch_the_row(self, db_conn):
         upsert_transactions([_txn("email_mach_0001", location=self.FULL)])
         before = db_conn.execute("SELECT updated_at FROM transactions").fetchone()
@@ -1628,6 +1642,22 @@ class TestVanishedTransactions:
         assert deleted == 0
         assert self._deleted(db_conn) == {self._STALE: False}
 
+    def test_notes_and_transfer_flag_an_automation_set_are_not_edits(self, db_conn):
+        """An automation would set them again, so the row still goes (V052)."""
+        # Arrange
+        self._store()
+        db_conn.execute(
+            "UPDATE transactions SET notes = 'nota sintetica', is_internal_transfer = true, "
+            "notes_automation_id = gen_random_uuid(), "
+            "internal_transfer_automation_id = gen_random_uuid()"
+        )
+
+        # Act
+        deleted = soft_delete_vanished_transactions([self._window()], set())
+
+        # Assert
+        assert deleted == 1
+
     def test_a_row_linked_to_a_transfer_is_kept(self, db_conn):
         """A transfer link is a user edit too, even without the flag."""
         # Arrange
@@ -1956,6 +1986,39 @@ class TestSupersededTransactions:
 
         assert self._delete([self._twin(-12)]) == 0
         assert len(self._keys(db_conn)) == 2
+
+    def test_a_linked_row_is_skipped_even_when_an_automation_flagged_it(self, db_conn):
+        self._store(db_conn, "bch_fp_000000000000000a", "bch_fp_000000000000000b")
+        row = db_conn.execute(
+            "SELECT id, product_id FROM transactions WHERE external_id = %s",
+            ("bch_fp_000000000000000a",),
+        ).fetchone()
+        db_conn.execute(
+            "UPDATE transactions SET is_internal_transfer = true, "
+            "internal_transfer_automation_id = gen_random_uuid() WHERE id = %s",
+            (row["id"],),
+        )
+        db_conn.execute(
+            """
+            INSERT INTO internal_transfers
+                (description, amount, from_product_id, transfer_date, from_transaction_id)
+            VALUES ('Traspaso sintetico', 1000000, %s, '2026-09-10', %s)
+            """,
+            (row["product_id"], row["id"]),
+        )
+
+        assert self._delete([self._twin(-12)]) == 0
+        assert len(self._keys(db_conn)) == 2
+
+    def test_automation_notes_and_transfer_flag_are_not_edits(self, db_conn):
+        upsert_transactions([self._card("bch_fp_000000000000000a", -12)])
+        db_conn.execute(
+            "UPDATE transactions SET notes = 'nota sintetica', is_internal_transfer = true, "
+            "notes_automation_id = gen_random_uuid(), "
+            "internal_transfer_automation_id = gen_random_uuid()"
+        )
+
+        assert self._delete([self._twin(-12)]) == 1
 
     def test_blank_notes_are_not_an_edit(self, db_conn):
         upsert_transactions([self._card("bch_fp_000000000000000a", -12)])

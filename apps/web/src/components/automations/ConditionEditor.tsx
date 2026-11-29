@@ -1,0 +1,608 @@
+"use client";
+
+// One row of the condition builder: which field it checks, then the inputs
+// that field takes. Edits a ConditionDraft (lib/automations/form), so a
+// half-typed number never throws; the schema checks it on save and preview.
+
+import { useId } from "react";
+import { Trash2, X } from "lucide-react";
+import { KIND_INFO, PRODUCT_KINDS } from "@chanchito/product-model";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { SELECT_CLASS } from "@/components/ui/native-select";
+import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import { CategorySwatch } from "@/components/categories/shared";
+import {
+  AUTOMATION_TEXT_MAX_LENGTH,
+  CONDITION_FIELDS,
+  DESCRIPTION_OPS,
+  DIRECTIONS,
+  LOCATION_OPS,
+  LOCATION_SUBFIELDS,
+  type ConditionField,
+} from "@/lib/automations";
+import {
+  CONDITION_FIELD_LABELS,
+  DESCRIPTION_OP_LABELS,
+  DIRECTION_LABELS,
+  LOCATION_OP_LABELS,
+  LOCATION_SUBFIELD_LABELS,
+  WEEKDAY_LABELS,
+  emptyConditionDraft,
+  type ConditionDraft,
+  type FormIssue,
+} from "@/lib/automations/form";
+import { categoryPath, effectiveColor, type TreeCategory } from "@/lib/category-tree";
+import { cn } from "@/lib/utils";
+import { MultiSelect, type MultiOption } from "./MultiSelect";
+import type { AutomationOptions } from "./shared";
+
+const KIND_OPTIONS: MultiOption[] = PRODUCT_KINDS.map((kind) => ({
+  value: kind,
+  label: KIND_INFO[kind].labelEs,
+}));
+
+const LABEL_CLASS = "mb-1 block text-xs text-muted-foreground";
+
+/** A field's caption: a <label> for an input, else a span the control
+ *  names itself by (aria-labelledby). */
+function Label({
+  htmlFor,
+  id,
+  children,
+}: {
+  htmlFor?: string;
+  id?: string;
+  children: React.ReactNode;
+}) {
+  return htmlFor ? (
+    <label htmlFor={htmlFor} className={LABEL_CLASS}>
+      {children}
+    </label>
+  ) : (
+    <span id={id} className={LABEL_CLASS}>
+      {children}
+    </span>
+  );
+}
+
+export function ConditionEditor({
+  draft,
+  onChange,
+  onRemove,
+  canRemove,
+  issues,
+  prefix,
+  options,
+  categories,
+}: {
+  draft: ConditionDraft;
+  onChange: (draft: ConditionDraft) => void;
+  onRemove: () => void;
+  canRemove: boolean;
+  /** This row's issues, paths starting with `prefix`. */
+  issues: readonly FormIssue[];
+  /** The row's path in the API body, e.g. `conditions[2]`. */
+  prefix: string;
+  options: AutomationOptions;
+  categories: readonly TreeCategory[];
+}) {
+  const id = useId();
+  const invalid = (sub: string) =>
+    issues.some((i) => i.path === `${prefix}.${sub}` || i.path.startsWith(`${prefix}.${sub}[`)) ||
+    undefined;
+
+  const helpId = `${id}-help`;
+  const errorsId = `${id}-errors`;
+  const describedBy =
+    [draft.field === "amount" ? helpId : null, issues.length > 0 ? errorsId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  return (
+    <div
+      role="group"
+      aria-label={`Condición: ${CONDITION_FIELD_LABELS[draft.field]}`}
+      aria-describedby={describedBy}
+      className="rounded-md border p-3"
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-48">
+          <Label htmlFor={`${id}-field`}>Campo</Label>
+          <select
+            id={`${id}-field`}
+            value={draft.field}
+            onChange={(e) => {
+              const field = e.target.value as ConditionField;
+              if (field !== draft.field) onChange(emptyConditionDraft(field));
+            }}
+            className={SELECT_CLASS}
+          >
+            {CONDITION_FIELDS.map((field) => (
+              <option key={field} value={field}>
+                {CONDITION_FIELD_LABELS[field]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-wrap items-end gap-3">
+          <FieldInputs
+            id={id}
+            draft={draft}
+            onChange={onChange}
+            invalid={invalid}
+            options={options}
+            categories={categories}
+          />
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Quitar condición"
+          title="Quitar condición"
+          onClick={onRemove}
+          disabled={!canRemove}
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </div>
+      {draft.field === "amount" && (
+        <p id={helpId} className="mt-2 text-xs text-muted-foreground">
+          Los gastos son negativos y los ingresos positivos (ej.: un gasto de $ 999.999 es
+          -999.999). Puedes escribir 1.000.000 o 1000000, y decimales con coma. Con
+          &quot;valor absoluto&quot; ambos se comparan como positivos. Para un monto exacto
+          usa el mismo valor en mínimo y máximo. Solo aplica a transacciones en la moneda
+          elegida.
+        </p>
+      )}
+      {issues.length > 0 && (
+        <ul id={errorsId} className="mt-2 space-y-0.5 text-sm text-destructive">
+          {issues.map((issue) => (
+            <li key={`${issue.path}:${issue.message}`}>{issue.message}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function FieldInputs({
+  id,
+  draft,
+  onChange,
+  invalid,
+  options,
+  categories,
+}: {
+  id: string;
+  draft: ConditionDraft;
+  onChange: (draft: ConditionDraft) => void;
+  invalid: (sub: string) => true | undefined;
+  options: AutomationOptions;
+  categories: readonly TreeCategory[];
+}) {
+  switch (draft.field) {
+    case "description":
+      return (
+        <>
+          <div className="w-44">
+            <Label htmlFor={`${id}-op`}>Operador</Label>
+            <select
+              id={`${id}-op`}
+              value={draft.op}
+              onChange={(e) => onChange({ ...draft, op: e.target.value as typeof draft.op })}
+              className={SELECT_CLASS}
+            >
+              {DESCRIPTION_OPS.map((op) => (
+                <option key={op} value={op}>
+                  {DESCRIPTION_OP_LABELS[op]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-48 flex-1">
+            <Label htmlFor={`${id}-value`}>Texto (descripción original)</Label>
+            <Input
+              id={`${id}-value`}
+              value={draft.value}
+              maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+              aria-invalid={invalid("value")}
+              onChange={(e) => onChange({ ...draft, value: e.target.value })}
+              placeholder="Ej: COMPRA WEB 1234"
+            />
+          </div>
+        </>
+      );
+    case "amount": {
+      const currencies = [...new Set(["CLP", ...options.currencies, draft.currency])].filter(
+        Boolean
+      );
+      return (
+        <>
+          <div className="w-36">
+            <Label htmlFor={`${id}-min`}>Mínimo</Label>
+            <Input
+              id={`${id}-min`}
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              value={draft.min}
+              aria-invalid={invalid("min")}
+              onChange={(e) => onChange({ ...draft, min: e.target.value })}
+              placeholder="Ej: -2.500.000"
+            />
+          </div>
+          <div className="w-36">
+            <Label htmlFor={`${id}-max`}>Máximo</Label>
+            <Input
+              id={`${id}-max`}
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              value={draft.max}
+              aria-invalid={invalid("max")}
+              onChange={(e) => onChange({ ...draft, max: e.target.value })}
+              placeholder="Ej: -1.000.000"
+            />
+          </div>
+          <div className="w-28">
+            <Label htmlFor={`${id}-currency`}>Moneda</Label>
+            <select
+              id={`${id}-currency`}
+              value={draft.currency}
+              aria-invalid={invalid("currency")}
+              onChange={(e) => onChange({ ...draft, currency: e.target.value })}
+              className={SELECT_CLASS}
+            >
+              {currencies.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label className="flex h-9 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={draft.abs}
+              onChange={(e) => onChange({ ...draft, abs: e.target.checked })}
+              className="size-4"
+            />
+            Valor absoluto
+          </label>
+        </>
+      );
+    }
+    case "direction":
+      return (
+        <div className="w-44">
+          <Label htmlFor={`${id}-direction`}>Es un</Label>
+          <select
+            id={`${id}-direction`}
+            value={draft.value}
+            onChange={(e) => onChange({ ...draft, value: e.target.value as typeof draft.value })}
+            className={SELECT_CLASS}
+          >
+            {DIRECTIONS.map((d) => (
+              <option key={d} value={d}>
+                {DIRECTION_LABELS[d]}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    case "currency":
+      return (
+        <ListField label="Monedas">
+          <MultiSelect
+            aria-label="Monedas"
+            options={[...new Set(["CLP", ...options.currencies])].map((c) => ({
+              value: c,
+              label: c,
+            }))}
+            value={draft.values}
+            invalid={invalid("values")}
+            onChange={(values) => onChange({ ...draft, values })}
+          />
+        </ListField>
+      );
+    case "product":
+      return (
+        <ListField label="Productos">
+          <MultiSelect
+            aria-label="Productos"
+            options={options.products.map((p) => ({
+              value: p.id,
+              label: p.name,
+              group: p.institutionName,
+              hint: p.isActive ? p.currency : `${p.currency} · retirado`,
+            }))}
+            value={draft.values}
+            invalid={invalid("values")}
+            onChange={(values) => onChange({ ...draft, values })}
+          />
+        </ListField>
+      );
+    case "institution":
+      return (
+        <ListField label="Instituciones">
+          <MultiSelect
+            aria-label="Instituciones"
+            options={options.institutions.map((i) => ({ value: i.slug, label: i.name }))}
+            value={draft.values}
+            invalid={invalid("values")}
+            onChange={(values) => onChange({ ...draft, values })}
+          />
+        </ListField>
+      );
+    case "product_kind":
+      return (
+        <ListField label="Tipos de producto">
+          <MultiSelect
+            aria-label="Tipos de producto"
+            options={KIND_OPTIONS}
+            value={draft.values}
+            invalid={invalid("values")}
+            onChange={(values) => onChange({ ...draft, values })}
+          />
+        </ListField>
+      );
+    case "date_range":
+      return (
+        <>
+          <div className="w-44">
+            <Label htmlFor={`${id}-from`}>Desde</Label>
+            <Input
+              id={`${id}-from`}
+              type="date"
+              value={draft.from}
+              aria-invalid={invalid("from")}
+              onChange={(e) => onChange({ ...draft, from: e.target.value })}
+            />
+          </div>
+          <div className="w-44">
+            <Label htmlFor={`${id}-to`}>Hasta</Label>
+            <Input
+              id={`${id}-to`}
+              type="date"
+              value={draft.to}
+              aria-invalid={invalid("to")}
+              onChange={(e) => onChange({ ...draft, to: e.target.value })}
+            />
+          </div>
+        </>
+      );
+    case "day_of_month":
+      return (
+        <>
+          <div className="w-28">
+            <Label htmlFor={`${id}-from`}>Desde el día</Label>
+            <Input
+              id={`${id}-from`}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={draft.from}
+              aria-invalid={invalid("from")}
+              onChange={(e) => onChange({ ...draft, from: e.target.value })}
+            />
+          </div>
+          <div className="w-28">
+            <Label htmlFor={`${id}-to`}>Hasta el día</Label>
+            <Input
+              id={`${id}-to`}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={draft.to}
+              aria-invalid={invalid("to")}
+              onChange={(e) => onChange({ ...draft, to: e.target.value })}
+            />
+          </div>
+        </>
+      );
+    case "weekday":
+      return (
+        <div>
+          <Label id={`${id}-days`}>Días</Label>
+          <div
+            role="group"
+            aria-labelledby={`${id}-days`}
+            className={cn(
+              "flex flex-wrap gap-1",
+              invalid("values") && "rounded-md ring-1 ring-destructive"
+            )}
+          >
+            {WEEKDAY_LABELS.map((label, i) => {
+              const day = i + 1;
+              const on = draft.values.includes(day);
+              return (
+                <Button
+                  key={label}
+                  type="button"
+                  size="sm"
+                  variant={on ? "default" : "outline"}
+                  aria-pressed={on}
+                  onClick={() =>
+                    onChange({
+                      ...draft,
+                      values: on
+                        ? draft.values.filter((d) => d !== day)
+                        : [...draft.values, day].sort((a, b) => a - b),
+                    })
+                  }
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    case "location": {
+      const suggestions =
+        draft.subfield === "country"
+          ? options.locations.countries
+          : draft.subfield === "city"
+            ? options.locations.cities
+            : [];
+      return (
+        <>
+          <div className="w-32">
+            <Label htmlFor={`${id}-subfield`}>Dato</Label>
+            <select
+              id={`${id}-subfield`}
+              value={draft.subfield}
+              onChange={(e) =>
+                onChange({ ...draft, subfield: e.target.value as typeof draft.subfield })
+              }
+              className={SELECT_CLASS}
+            >
+              {LOCATION_SUBFIELDS.map((s) => (
+                <option key={s} value={s}>
+                  {LOCATION_SUBFIELD_LABELS[s]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="w-40">
+            <Label htmlFor={`${id}-op`}>Operador</Label>
+            <select
+              id={`${id}-op`}
+              value={draft.op}
+              onChange={(e) => onChange({ ...draft, op: e.target.value as typeof draft.op })}
+              className={SELECT_CLASS}
+            >
+              {LOCATION_OPS.map((op) => (
+                <option key={op} value={op}>
+                  {LOCATION_OP_LABELS[op]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-40 flex-1">
+            <Label htmlFor={`${id}-value`}>Texto</Label>
+            <Input
+              id={`${id}-value`}
+              value={draft.value}
+              maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+              list={suggestions.length > 0 ? `${id}-suggestions` : undefined}
+              aria-invalid={invalid("value")}
+              onChange={(e) => onChange({ ...draft, value: e.target.value })}
+            />
+            {suggestions.length > 0 && (
+              <datalist id={`${id}-suggestions`}>
+                {suggestions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            )}
+          </div>
+        </>
+      );
+    }
+    case "category":
+      return (
+        <CategoryCondition
+          id={id}
+          draft={draft}
+          onChange={onChange}
+          invalid={invalid("values")}
+          categories={categories}
+        />
+      );
+  }
+}
+
+function ListField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-56 flex-1">
+      <span aria-hidden className={LABEL_CLASS}>
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function CategoryCondition({
+  id,
+  draft,
+  onChange,
+  invalid,
+  categories,
+}: {
+  id: string;
+  draft: Extract<ConditionDraft, { field: "category" }>;
+  onChange: (draft: ConditionDraft) => void;
+  invalid: true | undefined;
+  categories: readonly TreeCategory[];
+}) {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  return (
+    <>
+      <div className="w-44">
+        <Label htmlFor={`${id}-op`}>Condición</Label>
+        <select
+          id={`${id}-op`}
+          value={draft.op}
+          onChange={(e) =>
+            onChange({ ...draft, op: e.target.value as typeof draft.op })
+          }
+          className={SELECT_CLASS}
+        >
+          <option value="is_empty">está vacía</option>
+          <option value="in">es una de</option>
+        </select>
+      </div>
+      {draft.op === "in" && (
+        <div className="min-w-56 flex-1 space-y-2">
+          <span aria-hidden className={LABEL_CLASS}>
+            Categorías
+          </span>
+          {draft.values.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {draft.values.map((categoryId) => {
+                const category = byId.get(categoryId);
+                return (
+                  <span
+                    key={categoryId}
+                    className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
+                  >
+                    {category && <CategorySwatch color={effectiveColor(category, byId)} />}
+                    {category ? categoryPath(category, byId) : "Desconocida"}
+                    <button
+                      type="button"
+                      aria-label="Quitar categoría"
+                      className="opacity-60 hover:opacity-100"
+                      onClick={() =>
+                        onChange({
+                          ...draft,
+                          values: draft.values.filter((v) => v !== categoryId),
+                        })
+                      }
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          <CategoryPicker
+            categories={categories}
+            value=""
+            placeholder="Agregar categoría"
+            aria-label="Agregar categoría a la condición"
+            className={cn(invalid && "border-destructive")}
+            onChange={(categoryId) => {
+              if (categoryId && !draft.values.includes(categoryId)) {
+                onChange({ ...draft, values: [...draft.values, categoryId] });
+              }
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+}

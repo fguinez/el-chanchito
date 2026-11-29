@@ -26,6 +26,7 @@ import {
   type TransactionLocation,
 } from "@/lib/transaction-location";
 import { failureBody, readJsonBody } from "@/lib/api/validation";
+import { recompute } from "@/lib/automations/db";
 import { updateTransactionSchema } from "@/lib/api/schemas";
 import {
   effectiveBillingStatus,
@@ -326,15 +327,15 @@ type TransactionUpdate = Partial<{
  * `customDescription` always writes the override (null clears it, restoring the
  * original) and wins when both are present. Either one preloads the row's
  * `external_id` to pick the target, so a missing/deleted row 404s before the
- * write.
+ * write. An edit to a field automations match on (original description,
+ * amount, date, product, location) re-applies them to the row.
  *
  * `location` keeps the contract the detail panel's location field relies on:
  * `{ name?, city?, country?, latitude?, longitude? } | null` replaces the
  * stored location as a whole (an omitted field is cleared, `null` clears it)
- * and marks it as the user's, so later scrapes leave it alone. A non-null
- * `categoryId` also sets `is_manually_categorized`, so the choice survives the
- * auto-categorization backfill (which only touches rows that are not manually
- * categorized); clearing the category (null) leaves that flag untouched.
+ * and marks it as the user's, so later scrapes leave it alone. `categoryId`
+ * also sets `is_manually_categorized`, clearing it (null) included, so
+ * automations never fill or override the user's choice.
  *
  * Response contract: a location-only body returns `{ location, locationIsManual }`
  * (what `TransactionLocationField` reads); any body with another field returns
@@ -407,11 +408,9 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     if ("notes" in body) update.notes = body.notes ?? null;
     if ("categoryId" in body) {
       update.categoryId = body.categoryId ?? null;
-      // A deliberate category choice is manual, so the backfill leaves it
-      // alone. Clearing it (null) does not flip the flag back: the user may be
-      // about to recategorize, and the backfill only fills rows with no
-      // category.
-      if (body.categoryId) update.isManuallyCategorized = true;
+      // Choosing a category, or "Sin categoría", is manual: automations never
+      // override it, even when this same edit triggers a recompute.
+      update.isManuallyCategorized = true;
     }
 
     const locationInBody = "location" in body;
@@ -433,12 +432,24 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     // field consumes; any other field means the caller wants the full row back.
     const locationOnly = locationInBody && Object.keys(body).length === 1;
 
-    const [updated] = await db
-      .update(transactions)
-      .set(update)
-      // Never edit a soft-deleted row.
-      .where(and(eq(transactions.id, id), notDeleted))
-      .returning({ id: transactions.id });
+    // Automations match on these fields, so editing one re-applies them to the
+    // row in the same transaction (V052 materializes their results).
+    const matchedFieldEdited =
+      update.description !== undefined ||
+      update.amount !== undefined ||
+      update.transactionDate !== undefined ||
+      update.productId !== undefined ||
+      locationInBody;
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(transactions)
+        .set(update)
+        // Never edit a soft-deleted row.
+        .where(and(eq(transactions.id, id), notDeleted))
+        .returning({ id: transactions.id });
+      if (row && matchedFieldEdited) await recompute(tx, [id]);
+      return row;
+    });
     if (!updated) {
       return NextResponse.json(
         { error: "Transaction not found" },

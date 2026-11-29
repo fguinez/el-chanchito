@@ -5,14 +5,14 @@
 // ones that changed, so (for instance) a category left as it was does not get
 // marked manual. The opt-in "apply to every transaction with this description"
 // sends the category through POST /api/transactions/[id]/category-rule instead,
-// which also keeps a rule for it. On success the panel reloads from the server.
+// which also keeps a category automation for it. On success the panel reloads from the server.
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import { parseNumberInput } from "@/lib/utils";
-import { RULE_KEYWORD_MAX_LENGTH, trimKeyword } from "@/lib/categories";
+import { AUTOMATION_TEXT_MAX_LENGTH, trimSpaces } from "@/lib/automations/schema";
 import type { TransactionDetail } from "@/app/api/transactions/[id]/route";
 import {
   ProductSelect,
@@ -58,11 +58,12 @@ export function TransactionEditForm({
   );
   const [productId, setProductId] = useState(txn.productId);
   const [applyToSame, setApplyToSame] = useState(false);
-  // The rule keys on the raw scraped description, which must fit a keyword.
-  const ruleKeyword = trimKeyword(txn.description);
+  // The automation keys on the raw scraped description, which must fit a
+  // condition value.
+  const ruleKeyword = trimSpaces(txn.description);
   const keywordFits =
-    ruleKeyword.length > 0 && ruleKeyword.length <= RULE_KEYWORD_MAX_LENGTH;
-  // Not while the description is being edited: the rule would key on the
+    ruleKeyword.length > 0 && ruleKeyword.length <= AUTOMATION_TEXT_MAX_LENGTH;
+  // Not while the description is being edited: the automation would key on the
   // text from before this save.
   const descriptionEdited = description !== initialDescription;
   const ruleAllowed = keywordFits && !descriptionEdited;
@@ -146,13 +147,13 @@ export function TransactionEditForm({
         const reason = data?.error ?? "error del servidor";
         // The PATCH already landed: close and reload, and say what failed.
         if (patched) {
-          onSaved(`Cambios guardados; no se pudo crear la regla: ${reason}`);
+          onSaved(`Cambios guardados; no se pudo crear la automatización: ${reason}`);
         } else {
-          setError(`No se pudo crear la regla: ${reason}`);
+          setError(`No se pudo crear la automatización: ${reason}`);
         }
         return;
       }
-      onSaved(ruleNotice(data.ruleCreated, data.updatedCount));
+      onSaved(ruleNotice(data.created, data.updatedCount));
     } catch {
       setError("No se pudo guardar");
     } finally {
@@ -257,11 +258,11 @@ export function TransactionEditForm({
               <span className="block text-xs text-muted-foreground">
                 {!keywordFits
                   ? ruleKeyword.length === 0
-                    ? "La descripción original está vacía; no se puede crear una regla."
-                    : `La descripción supera ${RULE_KEYWORD_MAX_LENGTH} caracteres; crea la regla en Categorías.`
+                    ? "La descripción original está vacía; no se puede crear una automatización."
+                    : `La descripción supera ${AUTOMATION_TEXT_MAX_LENGTH} caracteres; crea la automatización a mano.`
                   : descriptionEdited
-                    ? "Guarda primero el cambio de descripción para crear la regla."
-                    : `Crea una regla exacta para "${ruleKeyword}" y la aplica a las existentes y futuras (no cambia las categorizadas a mano).`}
+                    ? "Guarda primero el cambio de descripción para crear la automatización."
+                    : `Crea una automatización para la descripción exacta "${ruleKeyword}" y la aplica a las existentes y futuras (no cambia las categorizadas a mano).`}
               </span>
             </span>
           </label>
@@ -308,11 +309,11 @@ export function TransactionEditForm({
   );
 }
 
-/** "Regla creada; 2 transacciones similares actualizadas." */
+/** "Automatización creada; 2 transacciones similares actualizadas." */
 export function ruleNotice(created: boolean, updated: number): string {
   const rule = created
-    ? "Regla exacta creada"
-    : "Se reutilizó la regla exacta existente con esta descripción (ahora apunta a esta categoría)";
+    ? "Automatización creada"
+    : "Se reutilizó la automatización existente para esta descripción (ahora asigna esta categoría)";
   const rows =
     updated === 1
       ? "1 transacción similar actualizada"
