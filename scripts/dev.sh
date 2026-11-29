@@ -126,7 +126,13 @@ fi
 # repo's .env (an exported value wins). Unset means OpenStreetMap.
 dotenv_value() {
   [ -f .env ] || return 0
-  sed -n "s/^$1=//p" .env | tail -n 1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
+  # Last assignment wins; tolerates CRLF, `export `, a trailing ` #comment`
+  # and surrounding quotes.
+  tr -d '\r' <.env |
+    sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$1=//p" |
+    tail -n 1 |
+    sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//' \
+      -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 GOOGLE_MAPS_API_KEY="${GOOGLE_MAPS_API_KEY:-$(dotenv_value GOOGLE_MAPS_API_KEY)}"
 GOOGLE_MAPS_MAP_ID="${GOOGLE_MAPS_MAP_ID:-$(dotenv_value GOOGLE_MAPS_MAP_ID)}"
