@@ -1035,12 +1035,16 @@ transaction and one or more actions:
   "Valor absoluto"; use the same value in both for an exact amount), Tipo de
   movimiento (gasto or ingreso), Moneda, Producto, Institución, Tipo de
   producto, Rango de fechas, Día del mes, Día de la semana, Ubicación (país,
-  ciudad or lugar) and Categoría actual (empty, or one of a list). "Todas las
+  ciudad or lugar as text, which "Buscar lugar" can fill from a place picked on
+  the map; or "Cerca de (mapa)": a pin and a radius from 50 m to 50 km, which
+  only transactions with coordinates can match) and Categoría actual (empty, or one of a list). "Todas las
   condiciones" needs every one to hold; "Cualquier condición" needs one.
 - **Actions**: Asignar categoría, Cambiar descripción (what the dashboard shows
   instead of the scraped text), Agregar nota, Marcar como transferencia interna,
-  Asignar ubicación (a place, a city, a country or any of them; only for
-  transactions with no location at all, and the scrapers never overwrite it).
+  Asignar ubicación (a place, a city, a country, a pin on the map or any of
+  them; picking a place on the map fills the fields and the pin, which stay
+  editable; only for transactions with no location at all, and the scrapers
+  never overwrite it).
 
 Automations only fill empty fields: they never replace a category, description,
 note, transfer flag or location you set by hand. When two automations want the same
@@ -1275,7 +1279,7 @@ All API routes are under `/api/`:
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
 | GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |
 | PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized; automations stop referring to it: `set_category` on it is removed, it leaves `category in` conditions, and an automation left with no action or no condition is deleted; its rows are then recomputed) |
-| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (actions: `set_category`, `set_description`, `set_note`, `mark_internal_transfer: true`, `set_location: { name?, city?, country? }`) (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist) |
+| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (actions: `set_category`, `set_description`, `set_note`, `mark_internal_transfer: true`, `set_location: { name?, city?, country?, latitude?, longitude? }`, coordinates both or neither; a location condition is `{ field: "location", subfield: "country" | "city" | "name", op: "exact" | "contains", value }` or `{ field: "location", op: "near", latitude, longitude, radius_m, label? }` with `radius_m` an integer from 50 to 50000) (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist) |
 | PATCH/DELETE | `/api/automations/[id]` | Partial update with `recompute` (default true: rows it owned or matches before and after are recomputed); delete with `?recompute=true\|false` (default true). Both return the `changed` row count |
 | POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, actionSummary, sample }` over the non-deleted rows; `actionSummary` has, per action of the definition and over every match, `{ pending, blocked: { <reason>: n }, outranking: [{ id, name, priority, count }] (top 3), outrankingMaxPriority }`; each sample row has `pendingActions` and `outcomes: [{ action, pending, reason?, automationId?, automationName?, automationPriority? }]`, reasons `same_value`, `overridden_by_custom_description`, `outranked`, `manual`, `not_empty`, `missing_category` (`no_match` never shows, every row matches); nothing is written; 503 when it runs past its 5 s statement timeout |
 | POST | `/api/automations/reapply` | `{ automationId? }`: recompute that automation's rows, or every row; returns `{ changed }` |
