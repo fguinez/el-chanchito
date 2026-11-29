@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLink, MapPin, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -88,13 +88,24 @@ export function TransactionLocationField({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const onPick = useCallback(
-    (pick: LocationPick) => setDraft((current) => applyPick(current, pick)),
-    []
-  );
+  // Ciudad/País typed by hand since the last pin: a late reverse lookup for
+  // that pin must not overwrite them.
+  const editedRef = useRef({ city: false, country: false });
+
+  const onPick = useCallback((pick: LocationPick, source?: "reverse") => {
+    const next = { ...pick };
+    if (source === "reverse") {
+      if (editedRef.current.city) delete next.city;
+      if (editedRef.current.country) delete next.country;
+    } else if (pick.latitude !== undefined || pick.city !== undefined) {
+      editedRef.current = { city: false, country: false };
+    }
+    setDraft((current) => applyPick(current, next));
+  }, []);
 
   const startEditing = () => {
     setDraft(draftOf(location));
+    editedRef.current = { city: false, country: false };
     setError(null);
     setEditing(true);
   };
@@ -152,7 +163,10 @@ export function TransactionLocationField({
         <span className="text-xs text-muted-foreground">{label}</span>
         <Input
           value={draft[key]}
-          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+          onChange={(e) => {
+            if (key !== "name") editedRef.current[key] = true;
+            setDraft({ ...draft, [key]: e.target.value });
+          }}
           placeholder={placeholder}
           maxLength={LOCATION_TEXT_MAX_LENGTH}
           disabled={saving}

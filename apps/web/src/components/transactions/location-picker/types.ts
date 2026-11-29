@@ -5,8 +5,12 @@ import type { LatLng, LocationPick, PlaceSuggestion } from "@/lib/location-searc
 export interface LocationPickerProps {
   /** The form's current pin; null when there is none. */
   value: LatLng | null;
-  /** Merges what changed into the form (only the keys present). */
-  onPick: (pick: LocationPick) => void;
+  /**
+   * Merges what changed into the form (only the keys present). `reverse` marks
+   * a city/country lookup for a dropped pin, which must not overwrite a field
+   * the user edited since.
+   */
+  onPick: (pick: LocationPick, source?: "reverse") => void;
   disabled?: boolean;
 }
 

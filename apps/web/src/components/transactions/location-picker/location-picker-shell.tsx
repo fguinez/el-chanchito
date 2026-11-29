@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { LocateFixed } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   initialMapView,
+  isValidLatLng,
   roundLatLng,
   type LatLng,
+  type LocationPick,
   type PlaceSuggestion,
 } from "@/lib/location-search";
 import { LocationSearchBox } from "./location-search-box";
@@ -28,6 +31,72 @@ export function MapPlaceholder({ children }: { children: ReactNode }) {
       className={`${MAP_FRAME_CLASS} flex items-center justify-center p-4 text-center text-xs text-muted-foreground`}
     >
       {children}
+    </div>
+  );
+}
+
+function parseCoordinate(text: string): number {
+  const trimmed = text.trim().replace(",", ".");
+  return trimmed === "" ? Number.NaN : Number(trimmed);
+}
+
+/** Typed coordinates for when the map could not load. */
+function ManualCoordinates({
+  value,
+  onSet,
+  disabled,
+}: {
+  value: LatLng | null;
+  onSet: (point: LatLng) => void;
+  disabled?: boolean;
+}) {
+  const [latitude, setLatitude] = useState(value?.latitude.toString() ?? "");
+  const [longitude, setLongitude] = useState(value?.longitude.toString() ?? "");
+  const [invalid, setInvalid] = useState(false);
+
+  const apply = () => {
+    const point = { latitude: parseCoordinate(latitude), longitude: parseCoordinate(longitude) };
+    if (!isValidLatLng(point)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    onSet(point);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    apply();
+  };
+  const field = (label: string, text: string, set: (next: string) => void, placeholder: string) => (
+    <label className="block min-w-0 flex-1 space-y-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <Input
+        value={text}
+        onChange={(e) => set(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        inputMode="decimal"
+        aria-invalid={invalid || undefined}
+        disabled={disabled}
+      />
+    </label>
+  );
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-end gap-2">
+        {field("Latitud", latitude, setLatitude, "-33.000000")}
+        {field("Longitud", longitude, setLongitude, "-70.000000")}
+        <Button type="button" variant="outline" size="sm" onClick={apply} disabled={disabled}>
+          Fijar pin
+        </Button>
+      </div>
+      {invalid && (
+        <p className="text-xs text-red-600">
+          Latitud entre -90 y 90 y longitud entre -180 y 180.
+        </p>
+      )}
     </div>
   );
 }
@@ -63,8 +132,16 @@ export function LocationPickerShell({
   const centerRef = useRef<LatLng>(initial.center);
   const reverseRef = useRef<AbortController | null>(null);
   const focusKeyRef = useRef(0);
+  // Bumped by every pick (pin, suggestion, geolocation); an async result
+  // applies only if no newer pick happened while it was in flight.
+  const pickSeqRef = useRef(0);
 
   useEffect(() => () => reverseRef.current?.abort(), []);
+
+  const startPick = () => {
+    pickSeqRef.current += 1;
+    return pickSeqRef.current;
+  };
 
   const moveCamera = (point: LatLng) => {
     focusKeyRef.current += 1;
@@ -73,33 +150,41 @@ export function LocationPickerShell({
 
   // City/country follow the pin; Lugar is left as the user wrote it. A failed
   // lookup leaves the fields alone, and a newer pin cancels an older lookup.
-  const reverseGeocode = (point: LatLng) => {
+  const reverseGeocode = (point: LatLng, seq: number) => {
     reverseRef.current?.abort();
     if (!adapter) return;
     const controller = new AbortController();
     reverseRef.current = controller;
     adapter.reverse(point, controller.signal).then(
       (place) => {
-        if (controller.signal.aborted || !place) return;
-        onPick({ city: place.city, country: place.country });
+        if (controller.signal.aborted || !place || pickSeqRef.current !== seq) return;
+        // Only what the lookup found: a missing city keeps the field's text.
+        const pick: LocationPick = {};
+        if (place.city) pick.city = place.city;
+        if (place.country) pick.country = place.country;
+        onPick(pick, "reverse");
       },
       () => {}
     );
   };
 
   const pinAt = (raw: LatLng) => {
+    const seq = startPick();
     const point = roundLatLng(raw);
     setMessage(null);
     onPick(point);
-    reverseGeocode(point);
+    reverseGeocode(point, seq);
   };
 
   const selectSuggestion = async (suggestion: PlaceSuggestion) => {
     if (!adapter) return;
+    const seq = startPick();
     reverseRef.current?.abort();
     setMessage(null);
     try {
       const place = suggestion.pick ?? (await adapter.resolve(suggestion));
+      if (pickSeqRef.current !== seq) return;
+      reverseRef.current?.abort();
       if (!place) {
         setMessage("Ese lugar no tiene coordenadas; ubícalo en el mapa.");
         return;
@@ -107,17 +192,20 @@ export function LocationPickerShell({
       onPick(place);
       moveCamera({ latitude: place.latitude, longitude: place.longitude });
     } catch {
+      if (pickSeqRef.current !== seq) return;
       setMessage("No se pudo obtener el lugar. Puedes completar los campos a mano.");
     }
   };
 
   const canLocate = typeof navigator !== "undefined" && "geolocation" in navigator;
   const locateMe = () => {
+    const seq = startPick();
     setLocating(true);
     setMessage(null);
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setLocating(false);
+        if (pickSeqRef.current !== seq) return;
         const point = roundLatLng({
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
@@ -127,6 +215,7 @@ export function LocationPickerShell({
       },
       () => {
         setLocating(false);
+        if (pickSeqRef.current !== seq) return;
         setMessage("No se pudo obtener tu ubicación.");
       },
       { enableHighAccuracy: true, timeout: 10000 }
@@ -146,7 +235,20 @@ export function LocationPickerShell({
         unavailable={!!notice}
       />
       {notice ? (
-        <MapPlaceholder>{notice}</MapPlaceholder>
+        <div className="space-y-2 rounded-md border bg-muted p-3">
+          <p className="text-xs text-muted-foreground">{notice}</p>
+          <ManualCoordinates
+            key={value ? `${value.latitude},${value.longitude}` : "none"}
+            value={value}
+            onSet={(point) => {
+              startPick();
+              reverseRef.current?.abort();
+              setMessage(null);
+              onPick(roundLatLng(point));
+            }}
+            disabled={disabled}
+          />
+        </div>
       ) : (
         <div className={MAP_FRAME_CLASS}>
           <MapSlot
@@ -163,7 +265,7 @@ export function LocationPickerShell({
       )}
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-          {message ?? "Haz clic en el mapa o arrastra el pin para ajustar."}
+          {message ?? (notice ? null : "Haz clic en el mapa o arrastra el pin para ajustar.")}
         </p>
         {canLocate && (
           <Button
