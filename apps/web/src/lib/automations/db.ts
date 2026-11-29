@@ -182,9 +182,23 @@ export function updateAutomation(
   });
 }
 
+/** Drop `id` from every provenance column, leaving the values. Only the
+ *  provenance changes, so the manual-edit trigger marks nothing manual. */
+async function disown(tx: Tx, id: string): Promise<void> {
+  await tx.execute(sql`
+    UPDATE transactions SET
+      category_automation_id = NULLIF(category_automation_id, ${id}::uuid),
+      description_automation_id = NULLIF(description_automation_id, ${id}::uuid),
+      notes_automation_id = NULLIF(notes_automation_id, ${id}::uuid),
+      internal_transfer_automation_id = NULLIF(internal_transfer_automation_id, ${id}::uuid),
+      location_automation_id = NULLIF(location_automation_id, ${id}::uuid)
+    WHERE ${id}::uuid IN (category_automation_id, description_automation_id,
+      notes_automation_id, internal_transfer_automation_id, location_automation_id)`);
+}
+
 /** Delete an automation (null when it does not exist). With `recompute`, the
  *  rows it owned are reset and re-applied by the others; without, they keep
- *  their values, with provenance pointing at an id that no longer exists. */
+ *  their values as unowned ones, so a later reapply never wipes them. */
 export function deleteAutomation(
   id: string,
   withRecompute: boolean
@@ -196,6 +210,7 @@ export function deleteAutomation(
       .where(eq(automations.id, id))
       .returning({ id: automations.id });
     if (!deleted) return null;
+    if (!withRecompute) await disown(tx, deleted.id);
     const changed = withRecompute ? await recompute(tx, scope) : 0;
     return { id: deleted.id, changed };
   });

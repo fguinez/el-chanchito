@@ -278,20 +278,48 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     });
   });
 
-  it("a delete without recompute keeps the values and their dangling provenance", async () => {
+  it("a delete without recompute keeps the values, no longer automation-owned", async () => {
     const a = await txn("COMERCIO EJEMPLO");
-    const { automation } = await create(categoryAutomation("ejemplo", food));
+    const { automation } = await create({
+      ...categoryAutomation("ejemplo", food),
+      actions: {
+        set_category: food,
+        set_description: "Comercio",
+        set_note: "nota",
+        mark_internal_transfer: true,
+        set_location: { country: "Chile" },
+      },
+    });
     expect(await remove(automation.id, false)).toEqual({ id: automation.id, changed: 0 });
-    expect(await row(a)).toMatchObject({ category_id: food, category_automation_id: automation.id });
+    const [kept] = await sql`
+      SELECT category_id, category_automation_id, auto_description, description_automation_id,
+        notes, notes_automation_id, notes_is_manual, is_internal_transfer,
+        internal_transfer_automation_id, internal_transfer_is_manual, location_country,
+        location_automation_id
+      FROM transactions WHERE id = ${a}`;
+    expect(kept).toEqual({
+      category_id: food,
+      category_automation_id: null,
+      auto_description: "Comercio",
+      description_automation_id: null,
+      notes: "nota",
+      notes_automation_id: null,
+      notes_is_manual: false,
+      is_internal_transfer: true,
+      internal_transfer_automation_id: null,
+      internal_transfer_is_manual: false,
+      location_country: "Chile",
+      location_automation_id: null,
+    });
     const missing = await item.DELETE(send("DELETE", `/api/automations/${automation.id}`), {
       params: Promise.resolve({ id: automation.id }),
     });
     expect(missing.status).toBe(404);
 
-    // A full reapply clears what the deleted automation left behind.
+    // A full reapply leaves them: nothing owns them any more.
     const res = await reapply.POST(send("POST", "/api/automations/reapply", {}));
-    expect(await res.json()).toEqual({ changed: 1 });
-    expect(await row(a)).toMatchObject({ category_id: null, category_automation_id: null });
+    expect(await res.json()).toEqual({ changed: 0 });
+    expect(await row(a)).toMatchObject({ category_id: food, notes: "nota" });
   });
 
   it("previews counts and pending actions with the SQL semantics", async () => {
