@@ -15,9 +15,20 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
-import type { AutomationDefinition, AutomationPreviewResult } from "@/lib/automations";
+import {
+  ACTION_KEYS,
+  type AutomationDefinition,
+  type AutomationPreviewResult,
+} from "@/lib/automations";
 import { ACTION_CHIP_LABELS } from "@/lib/automations/form";
+import {
+  REASON_SHORT,
+  describeActionSummary,
+  outcomeTitle,
+  priorityToWin,
+} from "@/lib/automations/explain";
 import { descriptionTitle } from "@/lib/transaction-search";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { usePreviewSearch } from "@/lib/use-preview-search";
@@ -37,11 +48,14 @@ type PreviewState =
 export function AutomationPreview({
   definition,
   selfId,
+  onRaisePriority,
 }: {
   /** The valid definition to preview, or null while the form has issues. */
   definition: AutomationDefinition | null;
   /** The automation being edited, so its stored version is left out. */
   selfId?: string;
+  /** Set the form's priority (the "Subir prioridad" button). */
+  onRaisePriority: (priority: number) => void;
 }) {
   const key = definition ? JSON.stringify(definition) : "";
   const debouncedKey = useDebouncedValue(key, PREVIEW_DEBOUNCE_MS);
@@ -113,6 +127,15 @@ export function AutomationPreview({
         )}
       </div>
 
+      {definition && state.status === "done" && state.result.matchCount > 0 && (
+        <ActionLines
+          result={state.result}
+          priority={definition.priority}
+          dimmed={outdated}
+          onRaisePriority={onRaisePriority}
+        />
+      )}
+
       {definition && showSearch && (
         <SearchInput
           className="w-full sm:max-w-xs"
@@ -158,17 +181,24 @@ export function AutomationPreview({
                     {formatAmount(row.currency, row.amount)}
                   </TableCell>
                   <TableCell>
-                    {row.pendingActions.length === 0 ? (
-                      <span className="text-xs text-muted-foreground">Nada</span>
-                    ) : (
-                      <span className="flex flex-wrap gap-1">
-                        {row.pendingActions.map((action) => (
-                          <Badge key={action} variant="secondary">
-                            {ACTION_CHIP_LABELS[action]}
+                    <span className="flex flex-wrap gap-1">
+                      {row.outcomes.map((outcome) =>
+                        outcome.pending ? (
+                          <Badge key={outcome.action} variant="secondary" title="Cambiaría">
+                            {ACTION_CHIP_LABELS[outcome.action]}
                           </Badge>
-                        ))}
-                      </span>
-                    )}
+                        ) : (
+                          <Badge
+                            key={outcome.action}
+                            variant="outline"
+                            className="font-normal text-muted-foreground line-through decoration-muted-foreground/50"
+                            title={outcomeTitle(outcome)}
+                          >
+                            {ACTION_CHIP_LABELS[outcome.action]}: {REASON_SHORT[outcome.reason]}
+                          </Badge>
+                        )
+                      )}
+                    </span>
                   </TableCell>
                 </TableRow>
               ))}
@@ -182,5 +212,36 @@ export function AutomationPreview({
         </div>
       )}
     </section>
+  );
+}
+
+/** One line per action over every match, and the button that raises the
+ *  priority above whatever outranks it. */
+function ActionLines({
+  result,
+  priority,
+  dimmed,
+  onRaisePriority,
+}: {
+  result: AutomationPreviewResult;
+  priority: number;
+  dimmed: boolean;
+  onRaisePriority: (priority: number) => void;
+}) {
+  const target = priorityToWin(result.actionSummary, priority);
+  return (
+    <div className={cn("space-y-2", dimmed && "opacity-60")}>
+      <ul className="space-y-0.5 text-sm">
+        {ACTION_KEYS.map((key) => {
+          const summary = result.actionSummary[key];
+          return summary ? <li key={key}>{describeActionSummary(key, summary)}</li> : null;
+        })}
+      </ul>
+      {target !== null && (
+        <Button type="button" size="sm" variant="outline" onClick={() => onRaisePriority(target)}>
+          Subir prioridad a {target.toLocaleString("es-CL")}
+        </Button>
+      )}
+    </div>
   );
 }

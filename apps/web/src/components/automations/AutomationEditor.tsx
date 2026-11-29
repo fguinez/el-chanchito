@@ -226,7 +226,8 @@ export function AutomationEditor({
           </div>
           <p id="automation-priority-help" className="-mt-4 text-xs text-muted-foreground">
             Si dos automatizaciones quieren cambiar el mismo campo, gana la de mayor
-            prioridad (en empate, la más antigua). Es un número entero entre{" "}
+            prioridad (en empate, la más antigua). Una nueva parte sobre todas las
+            existentes. Es un número entero entre{" "}
             {AUTOMATION_PRIORITY_MIN.toLocaleString("es-CL")} y{" "}
             {AUTOMATION_PRIORITY_MAX.toLocaleString("es-CL")}.
           </p>
@@ -342,6 +343,23 @@ export function AutomationEditor({
                         onChange={(e) => setAction(key, { value: e.target.value })}
                       />
                     )}
+                    {action.on && key === "set_location" && (
+                      <LocationActionInputs
+                        value={form.actions.set_location}
+                        options={options}
+                        invalid={!!error}
+                        describedBy={error ? `automation-${key}-error` : "automation-set_location-help"}
+                        onChange={(value) => setAction("set_location", value)}
+                      />
+                    )}
+                    {action.on && key === "set_location" && (
+                      <p
+                        id="automation-set_location-help"
+                        className="w-full text-xs text-muted-foreground"
+                      >
+                        Solo se asigna a transacciones sin ubicación.
+                      </p>
+                    )}
                     {error && (
                       <p id={`automation-${key}-error`} className="w-full text-sm text-destructive">
                         {error}
@@ -362,6 +380,7 @@ export function AutomationEditor({
           <AutomationPreview
             definition={parsed.ok ? parsed.definition : null}
             selfId={editing?.id}
+            onRaisePriority={(p) => update({ priority: String(p) })}
           />
 
           {otherIssues.length > 0 && (
@@ -394,5 +413,59 @@ export function AutomationEditor({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function LocationActionInputs({
+  value,
+  options,
+  invalid,
+  describedBy,
+  onChange,
+}: {
+  value: AutomationForm["actions"]["set_location"];
+  options: AutomationOptions;
+  invalid: boolean;
+  describedBy: string;
+  onChange: (value: Partial<AutomationForm["actions"]["set_location"]>) => void;
+}) {
+  const fields = [
+    { key: "name", label: "Lugar", placeholder: "Ej: Tienda de prueba", list: [] as string[] },
+    { key: "city", label: "Ciudad", placeholder: "Ej: Santiago", list: options.locations.cities },
+    { key: "country", label: "País", placeholder: "Ej: Chile", list: options.locations.countries },
+  ] as const;
+  return (
+    <div className="flex min-w-56 flex-1 flex-wrap gap-2">
+      {fields.map((field) => {
+        const listId = field.list.length > 0 ? `automation-location-${field.key}-list` : undefined;
+        return (
+          <div key={field.key} className="min-w-36 flex-1">
+            <label
+              htmlFor={`automation-location-${field.key}`}
+              className="mb-1 block text-xs text-muted-foreground"
+            >
+              {field.label}
+            </label>
+            <Input
+              id={`automation-location-${field.key}`}
+              value={value[field.key]}
+              maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+              list={listId}
+              placeholder={field.placeholder}
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              onChange={(e) => onChange({ [field.key]: e.target.value })}
+            />
+            {listId && (
+              <datalist id={listId}>
+                {field.list.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }

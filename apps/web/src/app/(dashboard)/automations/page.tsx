@@ -20,9 +20,20 @@ import {
   type AutomationOptions,
 } from "@/components/automations/shared";
 import type { ApiCategory } from "@/components/categories/shared";
-import type { ApiAutomation, AutomationPreset } from "@/lib/automations";
+import {
+  AUTOMATION_PRIORITY_MAX,
+  type ApiAutomation,
+  type AutomationPreset,
+} from "@/lib/automations";
 import { DEEP_LINK_KEYS, formFromDeepLink } from "@/lib/automations/deep-link";
 import { formFromAutomation, presetForm } from "@/lib/automations/form";
+
+/** A new automation's default priority: one above every existing one, so it
+ *  wins the fields it sets unless the user lowers it. */
+function nextPriority(list: readonly ApiAutomation[]): number {
+  if (list.length === 0) return 0;
+  return Math.min(Math.max(...list.map((a) => a.priority)) + 1, AUTOMATION_PRIORITY_MAX);
+}
 
 // useSearchParams needs a Suspense boundary for the static prerender.
 export default function AutomationsPage() {
@@ -48,11 +59,14 @@ function AutomationsView() {
   // A deep link (?new=alias&description=...) opens the editor when the query
   // changes, on arrival or on a client-side navigation to this page; read
   // during render (React's "adjust state on prop change"), not in an effect.
+  // Waits for the list, so the prefilled priority outranks every automation.
   const query = searchParams.toString();
   const [seenQuery, setSeenQuery] = useState<string | null>(null);
-  if (query !== seenQuery) {
+  if (automations !== null && query !== seenQuery) {
     setSeenQuery(query);
-    const form = formFromDeepLink(new URLSearchParams(query));
+    const form = formFromDeepLink(new URLSearchParams(query), {
+      priority: nextPriority(automations),
+    });
     if (form) {
       setEditor({ mode: "create", form });
       setEditorSeq((n) => n + 1);
@@ -97,14 +111,16 @@ function AutomationsView() {
   }, []);
 
   // Drop the deep link's keys once read, so a reload does not reopen it.
+  // Only once the block above has read this query (it waits for the list).
   const hasDeepLink = DEEP_LINK_KEYS.some((key) => searchParams.has(key));
+  const deepLinkRead = seenQuery === query;
   useEffect(() => {
-    if (!hasDeepLink) return;
+    if (!hasDeepLink || !deepLinkRead) return;
     const rest = new URLSearchParams(window.location.search);
     for (const key of DEEP_LINK_KEYS) rest.delete(key);
     const query = rest.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-  }, [hasDeepLink, pathname, router]);
+  }, [hasDeepLink, deepLinkRead, pathname, router]);
 
   const lookups = useMemo(() => summaryLookups(categories, options), [categories, options]);
 
@@ -157,8 +173,8 @@ function AutomationsView() {
           <h2 className="text-2xl font-bold">Automatizaciones</h2>
           <p className="text-sm text-muted-foreground">
             Reglas que completan tus transacciones: cuando se cumplen sus condiciones, asignan
-            una categoría, cambian la descripción, agregan una nota o marcan una transferencia
-            interna. Se aplican al importar transacciones nuevas y solo completan campos
+            una categoría, cambian la descripción, agregan una nota, marcan una transferencia
+            interna o asignan una ubicación. Se aplican al importar transacciones nuevas y solo completan campos
             vacíos; nunca reemplazan lo que editaste a mano.
           </p>
         </div>
@@ -167,7 +183,10 @@ function AutomationsView() {
           <NewAutomationMenu
             disabled={!automations}
             onPick={(preset: AutomationPreset) =>
-              openEditor({ mode: "create", form: presetForm(preset) })
+              openEditor({
+                mode: "create",
+                form: presetForm(preset, { priority: nextPriority(automations ?? []) }),
+              })
             }
           />
         </div>
