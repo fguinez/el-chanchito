@@ -62,8 +62,9 @@ export interface AutomationForm {
   /** As typed; "" reads as 0. */
   priority: string;
   matchMode: AutomationMatchMode;
-  /** The preset the form started from; see inferPreset for what is saved. */
-  preset: AutomationPreset;
+  /** The preset the form started from (null for an automation stored
+   *  without one); see inferPreset for what is saved. */
+  preset: AutomationPreset | null;
   conditions: ConditionRow[];
   actions: ActionsDraft;
 }
@@ -201,13 +202,48 @@ export function conditionToDraft(cond: AutomationCondition): ConditionDraft {
   }
 }
 
-/** A typed number, absent when blank; anything unreadable is passed on as is
- *  so the schema names the field instead of it silently disappearing. */
-function numberOrRaw(text: string): number | string | undefined {
-  const trimmed = text.trim();
+/** Chilean thousands groups ("1.000.000"), optionally with a decimal comma. */
+const CHILEAN_GROUPED = /^[-+]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/;
+/** A decimal comma without groups ("1234,56"). */
+const DECIMAL_COMMA = /^[-+]?\d+,\d+$/;
+/** A plain number, dot as the decimal separator ("1000000", "-1234.56"). */
+const PLAIN = /^[-+]?(\d+(\.\d*)?|\.\d+)$/;
+
+/**
+ * A number typed by hand, read the Chilean way as well as the plain way:
+ * "1.000.000", "-999.999" and "1.234,56" are grouped thousands and a decimal
+ * comma; "1000000" and "1234.56" are plain. A dot followed by exactly three
+ * digits after a non-zero lead is read as thousands ("1.000" is 1000). Blank
+ * is absent (undefined); anything else (or a fraction when `integer`) comes
+ * back as the trimmed text, so the schema names the field instead of the
+ * value silently disappearing.
+ */
+export function parseNumberText(
+  text: string,
+  { integer = false }: { integer?: boolean } = {}
+): number | string | undefined {
+  const trimmed = text.trim().replace(/\s+/g, "");
   if (trimmed === "") return undefined;
-  const n = Number(trimmed);
-  return Number.isFinite(n) ? n : trimmed;
+  let normalized: string | null = null;
+  if (CHILEAN_GROUPED.test(trimmed)) {
+    normalized = trimmed.replace(/\./g, "").replace(",", ".");
+  } else if (DECIMAL_COMMA.test(trimmed)) {
+    normalized = trimmed.replace(",", ".");
+  } else if (PLAIN.test(trimmed)) {
+    normalized = trimmed;
+  }
+  if (normalized === null) return trimmed;
+  const n = Number(normalized);
+  if (!Number.isFinite(n) || (integer && !Number.isInteger(n))) return trimmed;
+  return n;
+}
+
+function numberOrRaw(text: string): number | string | undefined {
+  return parseNumberText(text);
+}
+
+function integerOrRaw(text: string): number | string | undefined {
+  return parseNumberText(text, { integer: true });
 }
 
 function blankToUndefined(text: string): string | undefined {
@@ -234,8 +270,8 @@ export function draftToConditionInput(draft: ConditionDraft): Record<string, unk
     case "day_of_month":
       return {
         field: "day_of_month",
-        from: numberOrRaw(draft.from),
-        to: numberOrRaw(draft.to),
+        from: integerOrRaw(draft.from),
+        to: integerOrRaw(draft.to),
       };
     case "category":
       return draft.op === "is_empty"
@@ -305,7 +341,7 @@ export function formFromAutomation(automation: ApiAutomation): AutomationForm {
     name: automation.name,
     priority: String(automation.priority),
     matchMode: automation.matchMode,
-    preset: automation.preset ?? "custom",
+    preset: automation.preset,
     conditions: automation.conditions.map((c) => conditionRow(conditionToDraft(c))),
     actions: actionsDraft(automation.actions),
   };
@@ -315,7 +351,7 @@ export function formFromAutomation(automation: ApiAutomation): AutomationForm {
 export function formToDefinitionInput(form: AutomationForm) {
   return {
     matchMode: form.matchMode,
-    priority: numberOrRaw(form.priority) ?? 0,
+    priority: integerOrRaw(form.priority) ?? 0,
     conditions: form.conditions.map((row) => draftToConditionInput(row.draft)),
     actions: actionsToInput(form.actions),
   };
@@ -323,11 +359,13 @@ export function formToDefinitionInput(form: AutomationForm) {
 
 /** The preset to save: the one the form started from while the definition
  *  still has its shape, "custom" once it grew past it, so the list's badge
- *  never claims a simple alias for something that does more. */
+ *  never claims a simple alias for something that does more; null stays null
+ *  (an automation stored without a preset gets no badge). */
 export function inferPreset(
-  chosen: AutomationPreset,
+  chosen: AutomationPreset | null,
   definition: Pick<AutomationDefinition, "matchMode" | "conditions" | "actions">
-): AutomationPreset {
+): AutomationPreset | null {
+  if (chosen === null) return null;
   const keys = ACTION_KEYS.filter((k) => definition.actions[k] !== undefined);
   const fields = definition.conditions.map((c) => c.field);
   const onlyAction = (key: ActionKey) => keys.length === 1 && keys[0] === key;
@@ -385,6 +423,9 @@ const MESSAGES: Record<string, string> = {
   "Expected a uuid": "Elige un valor válido",
 };
 
+/** Spanish refusals the API writes itself (lib/automations/db), passed on. */
+const SPANISH_MESSAGES = new Set(["El producto no existe", "La categoría no existe"]);
+
 /** zod's generic range messages in Spanish: "Too small: expected number to
  *  be >=1" -> "Debe ser al menos 1", and the string length ones. */
 function rangeMessage(message: string): string | null {
@@ -419,7 +460,10 @@ export function issueMessage(path: string, message: string): string {
   if (range) return range;
   if (/expected (number|int)/i.test(message)) return "Debe ser un número";
   if (/^Too (small|big)/.test(message)) return "Valor fuera de rango";
-  return message;
+  // Server-side refusals already in Spanish pass through; anything else
+  // (an English message no rule above maps) gets a generic one.
+  if (SPANISH_MESSAGES.has(message) || /[áéíóúñ¿¡]/i.test(message)) return message;
+  return "Valor inválido";
 }
 
 export function toFormIssues(error: z.ZodError): FormIssue[] {
@@ -469,7 +513,7 @@ export function parseFormDefinition(
  *  keeps its preset's shape (as the preset builders name theirs), else its
  *  summary. */
 export function defaultName(
-  preset: AutomationPreset,
+  preset: AutomationPreset | null,
   definition: AutomationDefinition,
   lookups: SummaryLookups = {}
 ): string {
@@ -504,7 +548,7 @@ export function buildAutomationBody(
         priority: number;
         conditions: AutomationCondition[];
         actions: AutomationActions;
-        preset: AutomationPreset;
+        preset: AutomationPreset | null;
       };
     }
   | { ok: false; issues: FormIssue[] } {

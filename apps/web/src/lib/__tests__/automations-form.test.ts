@@ -10,6 +10,7 @@ import {
   formFromAutomation,
   inferPreset,
   issueMessage,
+  parseNumberText,
   issuesAt,
   parseFormDefinition,
   presetForm,
@@ -252,6 +253,14 @@ describe("deep links", () => {
     expect(form?.actions.set_category).toEqual({ on: true, value: CATEGORY_ID });
   });
 
+  it("cuts a description past the limit and matches its start", () => {
+    const long = "X".repeat(600);
+    const form = formFromDeepLink(new URLSearchParams({ new: "alias", description: long }));
+    expect(conditions(form)).toEqual([
+      { field: "description", op: "starts_with", value: "X".repeat(500) },
+    ]);
+  });
+
   it("ignores a bad category id or preset", () => {
     expect(
       formFromDeepLink(new URLSearchParams({ new: "category", categoryId: "nope" }))?.actions
@@ -267,8 +276,11 @@ describe("deep links", () => {
       aliasesRedirectPath({ matchDescription: "COMPRA WEB 1234", matchType: "exact" })
     ).toBe("/automations?new=alias&description=COMPRA+WEB+1234");
     expect(
-      aliasesRedirectPath({ matchDescription: ["A&B", "C"], matchType: "contains" })
+      aliasesRedirectPath({ matchDescription: ["A&B", "C"], matchType: "substring" })
     ).toBe("/automations?new=alias&description=A%26B&op=contains");
+    expect(
+      aliasesRedirectPath({ matchDescription: "COMERCIO", matchType: "contains" })
+    ).toBe("/automations?new=alias&description=COMERCIO&op=contains");
   });
 });
 
@@ -283,5 +295,75 @@ describe("issueMessage", () => {
     ["actions.set_category", "La categoría no existe", "La categoría no existe"],
   ])("reads %s %j in Spanish", (path, message, expected) => {
     expect(issueMessage(path, message)).toBe(expected);
+  });
+});
+
+describe("parseNumberText", () => {
+  it.each<[string, number]>([
+    ["1000000", 1000000],
+    ["1.000.000", 1000000],
+    ["-999.999", -999999],
+    ["-2.500.000", -2500000],
+    ["1.234,56", 1234.56],
+    ["1234,56", 1234.56],
+    ["1234.56", 1234.56],
+    ["1.000", 1000],
+    ["0.125", 0.125],
+    [" -1 ", -1],
+  ])("reads %j as %d", (text, n) => {
+    expect(parseNumberText(text)).toBe(n);
+  });
+
+  it("is absent when blank and raw when unreadable", () => {
+    expect(parseNumberText("  ")).toBeUndefined();
+    expect(parseNumberText("1,000,000")).toBe("1,000,000");
+    expect(parseNumberText("1.00.0")).toBe("1.00.0");
+    expect(parseNumberText("abc")).toBe("abc");
+  });
+
+  it("keeps a fraction raw where an integer is due", () => {
+    expect(parseNumberText("1.5", { integer: true })).toBe("1.5");
+    expect(parseNumberText("1.000", { integer: true })).toBe(1000);
+  });
+
+  it("feeds the amount bounds and the priority", () => {
+    const form = presetForm("custom", { description: "COMERCIO" });
+    form.actions.set_note = { on: true, value: "Nota" };
+    form.priority = "1.000";
+    form.conditions.push(
+      conditionRow({ field: "amount", min: "-2.500.000", max: "-999.999", currency: "CLP", abs: false })
+    );
+    const built = buildAutomationBody(form);
+    expect(built.ok && built.body.priority).toBe(1000);
+    expect(built.ok && built.body.conditions[1]).toEqual({
+      field: "amount",
+      min: -2500000,
+      max: -999999,
+      currency: "CLP",
+    });
+  });
+});
+
+describe("stored presets", () => {
+  it("keeps an automation stored without a preset at null", () => {
+    const form = formFromAutomation(automation({ preset: null }));
+    expect(form.preset).toBeNull();
+    const built = buildAutomationBody(form);
+    expect(built.ok && built.body.preset).toBeNull();
+    expect(inferPreset(null, { matchMode: "all", conditions: [], actions: {} })).toBeNull();
+  });
+});
+
+describe("issueMessage", () => {
+  it("passes Spanish refusals through and hides unmapped English", () => {
+    expect(issueMessage("actions.set_category", "La categoría no existe")).toBe(
+      "La categoría no existe"
+    );
+    expect(issueMessage("conditions[0].values[0]", "El producto no existe")).toBe(
+      "El producto no existe"
+    );
+    expect(issueMessage("conditions[0].op", "Invalid option: expected one of")).toBe(
+      "Valor inválido"
+    );
   });
 });

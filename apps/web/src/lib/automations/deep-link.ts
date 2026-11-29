@@ -4,7 +4,13 @@
 //   /automations?new=category&description=...&categoryId=<uuid>
 // plus the redirect of the retired /aliases page onto them.
 
-import { AUTOMATION_PRESETS, DESCRIPTION_OPS, type AutomationPreset, type DescriptionOp } from "./schema";
+import {
+  AUTOMATION_PRESETS,
+  AUTOMATION_TEXT_MAX_LENGTH,
+  DESCRIPTION_OPS,
+  type AutomationPreset,
+  type DescriptionOp,
+} from "./schema";
 import { presetForm, type AutomationForm } from "./form";
 
 /** The query keys a deep link uses; the page drops them once read. */
@@ -21,16 +27,24 @@ function isDescriptionOp(value: string | null): value is DescriptionOp {
 }
 
 /** The form a `?new=<preset>` link opens, or null when there is none. The
- *  description is kept exactly as given (aliases key on the raw text). */
+ *  description is kept exactly as given (aliases key on the raw text); one
+ *  past the condition's length limit is cut to it and matched with "empieza
+ *  con", which still catches the same rows. */
 export function formFromDeepLink(params: URLSearchParams): AutomationForm | null {
   const preset = params.get("new");
   if (!isPreset(preset)) return null;
-  const op = params.get("op");
+  const rawOp = params.get("op");
   const categoryId = params.get("categoryId");
+  let description = params.get("description") ?? "";
+  let op: DescriptionOp | undefined = isDescriptionOp(rawOp) ? rawOp : undefined;
+  if (description.length > AUTOMATION_TEXT_MAX_LENGTH) {
+    description = description.slice(0, AUTOMATION_TEXT_MAX_LENGTH);
+    if (op === undefined || op === "exact") op = "starts_with";
+  }
   return presetForm(preset, {
-    description: params.get("description") ?? "",
+    description,
     categoryId: categoryId && UUID_RE.test(categoryId) ? categoryId.toLowerCase() : undefined,
-    op: isDescriptionOp(op) ? op : undefined,
+    op,
   });
 }
 
@@ -44,6 +58,7 @@ export function aliasesRedirectPath(
   if (!description) return "/automations";
   const params = new URLSearchParams({ new: "alias", description });
   const matchType = first(query.matchType);
-  if (matchType === "contains") params.set("op", "contains");
+  // The old aliases matched `exact` or `substring`.
+  if (matchType === "substring" || matchType === "contains") params.set("op", "contains");
   return `/automations?${params.toString()}`;
 }
