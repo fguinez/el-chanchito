@@ -520,6 +520,20 @@ class TestTransactionLocation:
         assert row["location_city"] is None
         assert row["location_latitude"] is None
 
+    def test_a_location_an_automation_set_is_not_mixed_with_a_scraped_one(self, db_conn):
+        upsert_transactions([_txn("email_mach_0001")])
+        db_conn.execute(
+            "UPDATE transactions SET location_name = 'Lugar Automatico', "
+            "location_automation_id = gen_random_uuid()"
+        )
+
+        upsert_transactions([_txn("email_mach_0001", location=self.FULL)])
+
+        row = _location_of(db_conn, "email_mach_0001")
+        assert row["location_name"] == "Lugar Automatico"
+        assert row["location_city"] is None
+        assert row["location_latitude"] is None
+
     def test_nothing_to_fill_does_not_touch_the_row(self, db_conn):
         upsert_transactions([_txn("email_mach_0001", location=self.FULL)])
         before = db_conn.execute("SELECT updated_at FROM transactions").fetchone()

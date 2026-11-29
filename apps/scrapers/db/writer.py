@@ -666,7 +666,8 @@ def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
 
     A non-NULL column is never overwritten, whoever wrote it, and a row whose
     location the user set or cleared (`location_is_manual`, V025) is never
-    touched at all. This is how rows stored before V025, or before their
+    touched at all; nor is one an automation gave a location (V052), so the
+    two sources never mix. This is how rows stored before V025, or before their
     source reported a location, gain one on the next scrape. The coordinates
     move as a pair: both are filled only while the stored latitude is NULL
     (the schema keeps the two NULL together). A row with nothing to fill is
@@ -705,7 +706,8 @@ def _fill_location(conn, row_id, location: TransactionLocation | None) -> None:
     conn.execute(
         "UPDATE transactions SET "
         + ", ".join(sets)
-        + ", updated_at = now() WHERE id = %s AND NOT location_is_manual AND ("
+        + ", updated_at = now() WHERE id = %s AND NOT location_is_manual"
+        + " AND location_automation_id IS NULL AND ("
         + " OR ".join(gaps)
         + ")",
         (*params, row_id),
