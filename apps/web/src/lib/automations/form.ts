@@ -45,10 +45,11 @@ export type ConditionDraft =
   | { field: "weekday"; values: number[] }
   | {
       field: "location";
-      /** "near" is the point-and-radius kind; the text ops test `subfield`
-       *  against `value`. Both kinds' inputs are kept, so switching back and
-       *  forth loses nothing. */
-      op: LocationOp | "near";
+      /** "near" is the point-and-radius kind; "text" tests `subfield` with
+       *  `op` against `value`. Both kinds' inputs are kept, so switching back
+       *  and forth loses nothing (the text op included). */
+      kind: "text" | "near";
+      op: LocationOp;
       subfield: LocationSubfield;
       value: string;
       latitude: number | null;
@@ -195,6 +196,7 @@ export function emptyConditionDraft(field: ConditionField): ConditionDraft {
     case "location":
       return {
         field,
+        kind: "text",
         subfield: "country",
         op: "exact",
         value: "",
@@ -221,7 +223,8 @@ export function conditionToDraft(cond: AutomationCondition): ConditionDraft {
       return cond.op === "near"
         ? {
             field: "location",
-            op: "near",
+            kind: "near",
+            op: "exact",
             subfield: "name",
             value: "",
             latitude: cond.latitude,
@@ -231,6 +234,7 @@ export function conditionToDraft(cond: AutomationCondition): ConditionDraft {
           }
         : {
             ...cond,
+            kind: "text",
             latitude: null,
             longitude: null,
             radius: String(NEAR_RADIUS_DEFAULT_M),
@@ -342,7 +346,7 @@ export function draftToConditionInput(draft: ConditionDraft): Record<string, unk
         ? { field: "category", op: "is_empty" }
         : { field: "category", op: "in", values: draft.values };
     case "location":
-      return draft.op === "near"
+      return draft.kind === "near"
         ? {
             field: "location",
             op: "near",
@@ -442,6 +446,17 @@ export function formFromAutomation(automation: ApiAutomation): AutomationForm {
     conditions: automation.conditions.map((c) => conditionRow(conditionToDraft(c))),
     actions: actionsDraft(automation.actions),
   };
+}
+
+/** The rows with one row's draft replaced (by its stable key). Callers apply
+ *  it to the latest state, so a late map lookup in one row never reverts
+ *  edits made meanwhile to the others. */
+export function replaceConditionDraft(
+  rows: readonly ConditionRow[],
+  key: string,
+  draft: ConditionDraft
+): ConditionRow[] {
+  return rows.map((r) => (r.key === key ? { ...r, draft } : r));
 }
 
 /** The definition as the API body takes it (unvalidated). */

@@ -40,6 +40,7 @@ import {
   emptyConditionDraft,
   issuesAt,
   parseFormDefinition,
+  replaceConditionDraft,
   type AutomationForm,
   type FormIssue,
 } from "@/lib/automations/form";
@@ -107,6 +108,13 @@ export function AutomationEditor({
 
   function update(next: Partial<AutomationForm>) {
     setForm((f) => ({ ...f, ...next }));
+    setServerIssues(null);
+  }
+
+  /** Condition edits apply to the latest rows: a map lookup can resolve
+   *  after other rows changed, through a callback from an older render. */
+  function updateConditions(change: (rows: AutomationForm["conditions"]) => AutomationForm["conditions"]) {
+    setForm((f) => ({ ...f, conditions: change(f.conditions) }));
     setServerIssues(null);
   }
 
@@ -275,14 +283,10 @@ export function AutomationEditor({
                     categories={categories}
                     canRemove={form.conditions.length > 1}
                     onRemove={() =>
-                      update({ conditions: form.conditions.filter((r) => r.key !== row.key) })
+                      updateConditions((rows) => rows.filter((r) => r.key !== row.key))
                     }
                     onChange={(draft) =>
-                      update({
-                        conditions: form.conditions.map((r) =>
-                          r.key === row.key ? { ...r, draft } : r
-                        ),
-                      })
+                      updateConditions((rows) => replaceConditionDraft(rows, row.key, draft))
                     }
                   />
                 );
@@ -294,12 +298,10 @@ export function AutomationEditor({
               size="sm"
               disabled={form.conditions.length >= AUTOMATION_CONDITIONS_MAX}
               onClick={() =>
-                update({
-                  conditions: [
-                    ...form.conditions,
-                    conditionRow(emptyConditionDraft("description")),
-                  ],
-                })
+                updateConditions((rows) => [
+                  ...rows,
+                  conditionRow(emptyConditionDraft("description")),
+                ])
               }
             >
               <Plus className="h-4 w-4" />

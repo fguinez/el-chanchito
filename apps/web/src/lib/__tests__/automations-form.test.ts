@@ -14,7 +14,9 @@ import {
   issuesAt,
   parseFormDefinition,
   presetForm,
+  replaceConditionDraft,
   type AutomationForm,
+  type ConditionDraft,
 } from "@/lib/automations/form";
 import { aliasesRedirectPath, formFromDeepLink } from "@/lib/automations/deep-link";
 
@@ -465,7 +467,7 @@ describe("set_location", () => {
 describe("near location conditions", () => {
   it("starts with the default radius and keeps both kinds' inputs", () => {
     const draft = emptyConditionDraft("location");
-    expect(draft).toMatchObject({ op: "exact", radius: "500", latitude: null });
+    expect(draft).toMatchObject({ kind: "text", op: "exact", radius: "500", latitude: null });
     const back = conditionToDraft({
       field: "location",
       op: "near",
@@ -474,7 +476,25 @@ describe("near location conditions", () => {
       radius_m: 250,
       label: "Tienda de ejemplo",
     });
-    expect(back).toMatchObject({ op: "near", radius: "250", label: "Tienda de ejemplo" });
+    expect(back).toMatchObject({ kind: "near", radius: "250", label: "Tienda de ejemplo" });
+  });
+
+  it("keeps the text op across a switch to near and back", () => {
+    const text = conditionToDraft({
+      field: "location",
+      subfield: "city",
+      op: "contains",
+      value: "Ciudad de ejemplo",
+    });
+    if (text.field !== "location") throw new Error("expected a location draft");
+    const near = { ...text, kind: "near" as const, latitude: -33, longitude: -70 };
+    expect(draftToConditionInput(near)).toMatchObject({ op: "near", radius_m: 500 });
+    expect(draftToConditionInput({ ...near, kind: "text" })).toEqual({
+      field: "location",
+      subfield: "city",
+      op: "contains",
+      value: "Ciudad de ejemplo",
+    });
   });
 
   it("names a missing point and a bad radius in Spanish", () => {
@@ -482,7 +502,8 @@ describe("near location conditions", () => {
     form.conditions = [
       conditionRow({
         field: "location",
-        op: "near",
+        kind: "near",
+        op: "exact",
         subfield: "country",
         value: "",
         latitude: null,
@@ -504,17 +525,36 @@ describe("near location conditions", () => {
     const form = presetForm("custom");
     form.conditions = [
       conditionRow({
-        ...emptyConditionDraft("location"),
-        op: "near",
+        ...(emptyConditionDraft("location") as Extract<ConditionDraft, { field: "location" }>),
+        kind: "near",
         latitude: -33,
         longitude: -70,
         radius: "49",
-      } as ReturnType<typeof emptyConditionDraft>),
+      }),
     ];
     form.actions.set_note = { on: true, value: "x" };
     const parsed = parseFormDefinition(form);
     expect(parsed.ok ? [] : parsed.issues).toEqual([
       { path: "conditions[0].radius_m", message: "Debe ser al menos 50" },
     ]);
+  });
+});
+
+describe("replaceConditionDraft", () => {
+  it("replaces one row by key on the rows it is given, keeping the others' edits", () => {
+    const first = conditionRow(emptyConditionDraft("location"));
+    const second = conditionRow({ field: "description", op: "contains", value: "A" });
+    // A late lookup for `first` lands after `second` was edited and a row added.
+    const latest = [
+      first,
+      { ...second, draft: { field: "description", op: "contains", value: "B" } as const },
+      conditionRow(emptyConditionDraft("direction")),
+    ];
+    const lookedUp = { ...(first.draft as Extract<ConditionDraft, { field: "location" }>), value: "Chile" };
+    const next = replaceConditionDraft(latest, first.key, lookedUp);
+    expect(next.map((r) => r.key)).toEqual(latest.map((r) => r.key));
+    expect(next[0].draft).toBe(lookedUp);
+    expect(next[1]).toBe(latest[1]);
+    expect(next[2]).toBe(latest[2]);
   });
 });

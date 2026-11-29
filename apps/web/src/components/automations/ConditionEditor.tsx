@@ -474,9 +474,10 @@ type LocationDraft = Extract<ConditionDraft, { field: "location" }>;
 
 /** What a picked place fills a text condition with, per subfield. */
 const SEARCH_FILLS: Record<LocationDraft["subfield"], string> = {
-  country: "su país",
-  city: "su ciudad",
-  name: "su nombre",
+  country: "Elige un lugar o haz clic en el mapa para completar el texto con su país.",
+  city: "Elige un lugar o haz clic en el mapa para completar el texto con su ciudad.",
+  // A map click only finds a city and a country, never a place name.
+  name: "Elige un lugar en la búsqueda para completar el texto con su nombre.",
 };
 
 /**
@@ -497,7 +498,7 @@ function LocationCondition({
   invalid: (sub: string) => true | undefined;
   options: AutomationOptions;
 }) {
-  const near = draft.op === "near";
+  const near = draft.kind === "near";
   const [searchOpen, setSearchOpen] = useState(false);
   // The value was typed since the last pick: a late city/country lookup for
   // that pick must not overwrite it.
@@ -534,11 +535,15 @@ function LocationCondition({
       if (pick.name === undefined) next.label = "";
     }
     if (pick.name !== undefined) next.label = clipText(pick.name);
-    if (current.op !== "near" && !(source === "reverse" && typedRef.current)) {
+    if (current.kind !== "near" && !(source === "reverse" && typedRef.current)) {
       const text = pick[current.subfield];
       if (text !== undefined && text !== null) next.value = clipText(text);
     }
     if (source !== "reverse") typedRef.current = false;
+    // A city/country lookup in near mode changes nothing: no update, so a
+    // late one cannot race the rest of the form.
+    const keys = Object.keys(next) as (keyof LocationDraft)[];
+    if (keys.every((key) => next[key] === current[key])) return;
     draftRef.current = next;
     onChange(next);
   };
@@ -548,7 +553,14 @@ function LocationCondition({
       radiusM={near ? radiusM : null}
       onPick={onPick}
       onClear={() => {
-        const next = { ...draftRef.current, latitude: null, longitude: null };
+        const current = draftRef.current;
+        // The name belonged to the pin (near); a text condition has none to keep.
+        const next = {
+          ...current,
+          latitude: null,
+          longitude: null,
+          ...(current.kind === "near" ? { label: "" } : {}),
+        };
         draftRef.current = next;
         onChange(next);
       }}
@@ -565,12 +577,12 @@ function LocationCondition({
           onChange={(e) => {
             const choice = e.target.value;
             if (choice === "near") {
-              onChange({ ...draft, op: "near" });
+              onChange({ ...draft, kind: "near" });
             } else {
               onChange({
                 ...draft,
                 subfield: choice as LocationDraft["subfield"],
-                op: draft.op === "near" ? "exact" : draft.op,
+                kind: "text",
               });
             }
           }}
@@ -692,8 +704,7 @@ function LocationCondition({
           {searchOpen && (
             <div id={`${id}-search`} className="w-full space-y-1">
               <p className="text-xs text-muted-foreground">
-                Elige un lugar o haz clic en el mapa para completar el texto con{" "}
-                {SEARCH_FILLS[draft.subfield]}.
+                {SEARCH_FILLS[draft.subfield]}
               </p>
               {picker}
             </div>
