@@ -12,7 +12,7 @@ import {
   ChartPie,
   ArrowLeftRight,
   Tags,
-  Replace,
+  Workflow,
   KeyRound,
   LogOut,
 } from "lucide-react";
@@ -25,7 +25,7 @@ const navItems = [
   { href: "/monitors", label: "Monitores", icon: Activity },
   { href: "/expenses", label: "Gastos", icon: Receipt },
   { href: "/categories", label: "Categorías", icon: Tags },
-  { href: "/aliases", label: "Alias", icon: Replace },
+  { href: "/automations", label: "Automatizaciones", icon: Workflow },
   { href: "/budget", label: "Presupuesto", icon: ChartPie },
   { href: "/transfers", label: "Transferencias", icon: ArrowLeftRight },
   { href: "/credentials", label: "Credenciales", icon: KeyRound },
