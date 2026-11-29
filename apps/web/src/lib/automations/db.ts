@@ -329,8 +329,8 @@ export async function automationCountsByCategory(): Promise<Map<string, number>>
 
 /** Drop a category from the automations before it is deleted. An emptied
  *  `category in` drops its condition, except under match "all", where that
- *  would widen the match, so the automation is disabled instead; `scope` is
- *  every row they owned or matched, for the caller to recompute. */
+ *  would widen the match: the condition stays (it can no longer match) and
+ *  the automation is disabled. `scope` is every row they owned or matched. */
 export async function detachCategoryFromAutomations(
   tx: Tx,
   categoryId: string
@@ -354,19 +354,27 @@ export async function detachCategoryFromAutomations(
     for (const txnId of await scopeOf(tx, row.id)) scope.add(txnId);
     const actions = { ...(row.actions as AutomationActions) };
     if (actions.set_category === id) delete actions.set_category;
+    const stored = row.conditions as AutomationCondition[];
     let emptied = false;
-    const conditions = (row.conditions as AutomationCondition[]).flatMap((cond): AutomationCondition[] => {
+    const remaining = stored.flatMap((cond): AutomationCondition[] => {
       if (cond.field !== "category" || cond.op !== "in") return [cond];
       const values = cond.values.filter((v) => v !== id);
       if (values.length === 0) emptied = true;
       return values.length > 0 ? [{ ...cond, values }] : [];
     });
-    if (Object.keys(actions).length === 0 || conditions.length === 0) {
+    if (Object.keys(actions).length === 0 || remaining.length === 0) {
       await tx.delete(automations).where(eq(automations.id, row.id));
       deleted += 1;
       continue;
     }
-    const disable = emptied && row.matchMode === "all" && row.enabled;
+    const disable = emptied && row.matchMode === "all";
+    const conditions = disable
+      ? stored.map((cond) =>
+          cond.field === "category" && cond.op === "in" && cond.values.some((v) => v !== id)
+            ? { ...cond, values: cond.values.filter((v) => v !== id) }
+            : cond
+        )
+      : remaining;
     await tx
       .update(automations)
       .set({ actions, conditions, ...(disable ? { enabled: false } : {}), updatedAt: new Date() })

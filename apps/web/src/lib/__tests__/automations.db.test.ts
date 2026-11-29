@@ -867,6 +867,15 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       ],
       actions: { set_note: "nota cualquiera" },
     });
+    const alreadyOff = await create({
+      name: "Ya apagada",
+      enabled: false,
+      conditions: [
+        { field: "description", op: "contains", value: "y" },
+        { field: "category", op: "in", values: [food] },
+      ],
+      actions: { set_note: "nota" },
+    });
     // Owned by "Solo comida" (description x AND category comida) before.
     const owned = await txn("X COMERCIO", { categoryId: food, manual: true });
     await reapply.POST(send("POST", "/api/automations/reapply", {}));
@@ -878,7 +887,7 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     expect(await res.json()).toMatchObject({
       automationsDeleted: 1,
       automationsUpdated: 2,
-      automationsDisabled: 1,
+      automationsDisabled: 2,
     });
     const left = await sql`SELECT id, enabled, conditions FROM automations ORDER BY name`;
     expect(left.map((r) => [r.id, r.enabled, r.conditions])).toEqual([
@@ -892,8 +901,24 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       ],
       // Under "any", dropping the emptied condition only narrows the match.
       [eitherOne.automation.id, true, [{ field: "description", op: "contains", value: "x" }]],
-      // Under "all", dropping it would widen the match: disabled instead.
-      [emptied.automation.id, false, [{ field: "description", op: "contains", value: "x" }]],
+      // Under "all", dropping it would widen the match: it stays (matching
+      // nothing) and the automation is disabled, even one already off.
+      [
+        emptied.automation.id,
+        false,
+        [
+          { field: "description", op: "contains", value: "x" },
+          { field: "category", op: "in", values: [food] },
+        ],
+      ],
+      [
+        alreadyOff.automation.id,
+        false,
+        [
+          { field: "description", op: "contains", value: "y" },
+          { field: "category", op: "in", values: [food] },
+        ],
+      ],
     ]);
     expect(left.some((r) => r.id === onlyCondition.automation.id)).toBe(false);
     // Its scope was recomputed: the disabled automation's note is gone, and
