@@ -529,10 +529,32 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
         location_automation_id: automation.id,
       });
 
-      // Moving the pin re-applies the new coordinates.
+      // Adding a name re-applies with the same pin.
       await patch(automation.id, {
+        actions: { set_location: { name: "Tienda de ejemplo", ...point } },
+      });
+      expect(await location(target)).toMatchObject({
+        location_name: "Tienda de ejemplo",
+        ...point,
+        location_automation_id: automation.id,
+      });
+
+      // A different pin with the same name is a change: the preview says so...
+      const moved = await runPreview({
+        selfId: automation.id,
+        definition: {
+          conditions: [{ field: "description", op: "contains", value: "cafe" }],
+          actions: { set_location: { name: "Tienda de ejemplo", latitude: -33.5, longitude: -70.5 } },
+        },
+      });
+      expect(moved.sample[0].outcomes).toEqual([{ action: "set_location", pending: true }]);
+      expect(moved.wouldChangeCount).toBe(1);
+
+      // ...and moving only the pin (texts identical) re-applies the coordinates.
+      const movedOnly = await patch(automation.id, {
         actions: { set_location: { name: "Tienda de ejemplo", latitude: -33.5, longitude: -70.5 } },
       });
+      expect(movedOnly.changed).toBe(1);
       expect(await location(target)).toMatchObject({
         location_name: "Tienda de ejemplo",
         latitude: -33.5,
