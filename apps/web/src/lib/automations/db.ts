@@ -80,13 +80,9 @@ export interface ReferenceFailure {
   field: string;
 }
 
-/**
- * The first category or product id the definition names that does not exist
- * (set_category, `category in` and `product` values), with its path, or null.
- * The matching would tolerate them (a missing category is skipped, a missing
- * product never matches), but an automation that silently does nothing is a
- * typo the API should answer, as the old rules route did.
- */
+/** The first category or product id the definition names that does not
+ *  exist, with its path, or null: matching would just skip it, so without
+ *  this a typo would save an automation that silently does nothing. */
 export async function checkReferences(
   tx: Executor,
   definition: { conditions?: AutomationCondition[]; actions?: AutomationActions }
@@ -232,18 +228,10 @@ export function reapplyAutomations(
   });
 }
 
-/**
- * What a definition would do, evaluated by the same SQL functions the trigger
- * and recompute use (automation_action_outcomes): the non-deleted rows it
- * matches (narrowed by `search`), how many of them at least one action would
- * change (only empty, non-manual fields fill, and a higher-ranked automation
- * keeps a field it wins), per action how many rows it would change and why
- * the others would not (with the automations that outrank it), and the
- * newest `limit` matches with each action's outcome. `selfId` previews an
- * edit: that automation's stored version is replaced by this one. Each query
- * runs under PREVIEW_STATEMENT_TIMEOUT; a cancelled one rejects with SQLSTATE
- * 57014 (see isQueryCanceled).
- */
+/** What a definition would do, from the same SQL the trigger and recompute
+ *  use (automation_action_outcomes): counts and per-action reasons over every
+ *  match, plus the newest `limit` rows. Runs under PREVIEW_STATEMENT_TIMEOUT
+ *  so a broad definition cannot hold a connection (57014 on timeout). */
 export async function previewAutomation(input: {
   definition: AutomationDefinition;
   selfId?: string;
@@ -404,27 +392,10 @@ export type CategoryAutomationOutcome =
   | { ok: false; status: 404 }
   | { ok: false; status: 400; error: string; field: string };
 
-/**
- * The detail panel's "apply to every transaction with this description" and
- * the suggestions' "Aplicar siempre": give `transactionId` the category
- * (marked manual, as PATCH does) and keep a preset 'category' automation with
- * one exact condition on its raw description. An existing one (same trimmed
- * description ignoring case, the oldest if several) is reused: pointed at the
- * category, enabled, and raised above the other automations that set a
- * category if it ranked below one. A new one ranks above every automation
- * that sets a category, as exact rules beat keyword rules before V052.
- *
- * Then every other row with that description takes the category unless it
- * was categorized by hand: rows whose category has no provenance (set before
- * V052 or by a rule since deleted) are cleared first, since recompute only
- * resets fields an automation owns; then its scope is recomputed.
- * Run it inside `db.transaction`.
- *
- * `onlyIfUncategorized` (the suggestions, whose row id may be stale) updates
- * this row only while it has no category and is not marked manual, and
- * leaves the other rows' existing categories alone too: the suggestion was
- * about uncategorized rows, so it only fills empty ones.
- */
+/** "Aplicar a todas": categorize the row (manual), keep one exact-description
+ *  category automation ranked above the other category ones, and give the
+ *  category to the other matching rows, clearing pre-V052 unowned categories
+ *  first. `onlyIfUncategorized` only fills empty ones. Run inside a tx. */
 export async function applyCategoryAutomationFromTransaction(
   tx: Tx,
   transactionId: string,
