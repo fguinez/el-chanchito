@@ -4,10 +4,10 @@
 // (next/dynamic with ssr: false, from osm-location-picker.tsx).
 import "leaflet/dist/leaflet.css";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import L from "leaflet";
 import { Circle, MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
-import { PIN_ZOOM } from "@/lib/location-search";
+import { PIN_ZOOM, pinZoom, type LatLng } from "@/lib/location-search";
 import type { MapFocus, MapViewProps } from "./types";
 
 // Bundlers break Leaflet's default marker image URLs, so the pin is inline SVG
@@ -62,6 +62,27 @@ function FocusController({ focus }: { focus: MapFocus | null }) {
   return null;
 }
 
+/** Re-fits the camera to the circle when the radius changes (not on mount,
+ *  nor when the pin moves: the user is placing it). */
+function RadiusFit({ pin, radiusM }: { pin: LatLng | null; radiusM: number | null }) {
+  const map = useMap();
+  const pinRef = useRef(pin);
+  const firstRef = useRef(true);
+  useEffect(() => {
+    pinRef.current = pin;
+  }, [pin]);
+  useEffect(() => {
+    if (firstRef.current) {
+      firstRef.current = false;
+      return;
+    }
+    const point = pinRef.current;
+    if (!point || !radiusM) return;
+    map.setView([point.latitude, point.longitude], pinZoom(point.latitude, radiusM));
+  }, [map, radiusM]);
+  return null;
+}
+
 /** OpenStreetMap tiles through Leaflet, with a draggable pin. */
 export default function OsmMap({
   pin,
@@ -83,6 +104,7 @@ export default function OsmMap({
       <TileLayer url={TILE_URL} attribution={ATTRIBUTION} maxZoom={19} />
       <MapEvents onMapPick={onMapPick} onCenterChange={onCenterChange} />
       <FocusController focus={focus} />
+      <RadiusFit pin={pin} radiusM={radiusM} />
       {pin && radiusM != null && radiusM > 0 && (
         <Circle
           center={[pin.latitude, pin.longitude]}
