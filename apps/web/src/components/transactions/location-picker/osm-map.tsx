@@ -28,9 +28,14 @@ function MapEvents({
   onCenterChange,
 }: Pick<MapViewProps, "onMapPick" | "onCenterChange">) {
   const map = useMapEvents({
-    click: (event) => onMapPick({ latitude: event.latlng.lat, longitude: event.latlng.lng }),
+    // Leaflet reports longitudes past ±180 once the map is panned around the
+    // world; wrap() brings them back into range.
+    click: (event) => {
+      const point = event.latlng.wrap();
+      onMapPick({ latitude: point.lat, longitude: point.lng });
+    },
     moveend: () => {
-      const center = map.getCenter();
+      const center = map.getCenter().wrap();
       onCenterChange({ latitude: center.lat, longitude: center.lng });
     },
   });
@@ -68,7 +73,7 @@ export default function OsmMap({ pin, initial, focus, onMapPick, onCenterChange 
           keyboard={false}
           eventHandlers={{
             dragend: (event) => {
-              const point = (event.target as L.Marker).getLatLng();
+              const point = (event.target as L.Marker).getLatLng().wrap();
               onMapPick({ latitude: point.lat, longitude: point.lng });
             },
           }}

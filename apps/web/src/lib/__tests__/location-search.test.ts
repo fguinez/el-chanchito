@@ -7,6 +7,7 @@ import {
   initialMapView,
   isSearchableQuery,
   isValidLatLng,
+  wrapLongitude,
   parsePhotonResponse,
   parsePhotonReverse,
   photonFeatureToSuggestion,
@@ -54,6 +55,28 @@ describe("isValidLatLng / roundLatLng", () => {
     [null, false],
   ])("%o is %s", (point, valid) => {
     expect(isValidLatLng(point)).toBe(valid);
+  });
+
+  it("wraps longitudes and clamps latitudes while rounding", () => {
+    expect(roundLatLng({ latitude: -33.45, longitude: 289.34 })).toEqual({
+      latitude: -33.45,
+      longitude: -70.66,
+    });
+    expect(roundLatLng({ latitude: 91, longitude: -190 })).toEqual({
+      latitude: 90,
+      longitude: 170,
+    });
+  });
+
+  it.each([
+    [180, 180],
+    [-180, -180],
+    [190, -170],
+    [-190, 170],
+    [540, -180],
+    [-70.66 - 720, -70.66],
+  ])("wrapLongitude(%s) is %s", (input, expected) => {
+    expect(wrapLongitude(input)).toBeCloseTo(expected, 9);
   });
 
   it("rounds to the stored 6 decimals", () => {
@@ -139,13 +162,27 @@ describe("photonFeatureToSuggestion", () => {
     expect(suggestion?.id).toBe("photon-i2-2");
   });
 
-  it("falls back to locality, district then county for the city", () => {
+  it("prefers the district (comuna) over a metro-wide city", () => {
+    const suggestion = photonFeatureToSuggestion(
+      feature({
+        name: "Tienda",
+        locality: "Barrio Ficticio",
+        district: "Comuna Ficticia",
+        city: "Ciudad Ficticia",
+      }),
+      0
+    );
+    expect(suggestion?.pick?.city).toBe("Comuna Ficticia");
+    expect(suggestion?.secondary).toBe("Comuna Ficticia, Ciudad Ficticia");
+  });
+
+  it("never takes the locality (a neighbourhood) as the city", () => {
     expect(
       photonFeatureToSuggestion(
-        feature({ name: "Tienda", district: "Barrio Ficticio", county: "Comuna Ficticia" }),
+        feature({ name: "Tienda", locality: "Barrio Ficticio", city: "Ciudad Ficticia" }),
         0
       )?.pick?.city
-    ).toBe("Barrio Ficticio");
+    ).toBe("Ciudad Ficticia");
     expect(
       photonFeatureToSuggestion(feature({ name: "Tienda", county: "Comuna Ficticia" }), 0)
         ?.pick?.city
@@ -201,6 +238,13 @@ describe("parsePhotonResponse", () => {
 });
 
 describe("parsePhotonReverse", () => {
+  it("picks the city in the same order as search results", () => {
+    const props = { name: "Tienda", district: "Comuna Ficticia", city: "Ciudad Ficticia" };
+    expect(parsePhotonReverse({ features: [feature(props)] })?.city).toBe(
+      photonFeatureToSuggestion(feature(props), 0)?.pick?.city
+    );
+  });
+
   it("reads city and country from the first feature", () => {
     expect(
       parsePhotonReverse({

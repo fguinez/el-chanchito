@@ -56,11 +56,17 @@ export function roundCoordinate(value: number): number {
   return Number(value.toFixed(COORDINATE_DECIMALS));
 }
 
-/** A point rounded to the stored precision. */
+/** Longitude wrapped into [-180, 180] (a panned map can report 190 for -170). */
+export function wrapLongitude(longitude: number): number {
+  if (longitude >= -180 && longitude <= 180) return longitude;
+  return ((((longitude + 180) % 360) + 360) % 360) - 180;
+}
+
+/** A point rounded to the stored precision, latitude clamped and longitude wrapped. */
 export function roundLatLng(point: LatLng): LatLng {
   return {
-    latitude: roundCoordinate(point.latitude),
-    longitude: roundCoordinate(point.longitude),
+    latitude: roundCoordinate(Math.min(90, Math.max(-90, point.latitude))),
+    longitude: roundCoordinate(wrapLongitude(point.longitude)),
   };
 }
 
@@ -148,8 +154,8 @@ export interface PhotonFeature {
   properties?: PhotonProperties;
 }
 
-/** Feature types that are themselves a city, so their name is the city. */
-const PHOTON_CITY_TYPES = new Set(["city", "town", "village", "hamlet"]);
+/** Feature types that are themselves a city or comuna, so their name is the city. */
+const PHOTON_CITY_TYPES = new Set(["city", "town", "village", "hamlet", "district"]);
 
 function text(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -166,11 +172,18 @@ function photonPoint(feature: PhotonFeature): LatLng | null {
 }
 
 /** The feature's city: its own `city`, or itself when it is one, else the nearest wider area. */
+// `district` first: in Chile Photon puts the comuna there while `city` is
+// sometimes the whole metro area ("Santiago"), and it matches Google's
+// locality. `locality` is a neighbourhood, never a city. Search results and
+// reverse lookups both go through this one order.
 function photonCity(props: PhotonProperties): string | null {
-  const own = text(props.city);
-  if (own) return own;
-  if (props.type && PHOTON_CITY_TYPES.has(props.type)) return text(props.name);
-  return text(props.locality) ?? text(props.district) ?? text(props.county);
+  const district = text(props.district);
+  if (district) return district;
+  if (props.type && PHOTON_CITY_TYPES.has(props.type)) {
+    const self = text(props.name);
+    if (self) return self;
+  }
+  return text(props.city) ?? text(props.county);
 }
 
 /** City and country of a Photon feature (reverse geocoding uses only these). */
@@ -192,6 +205,7 @@ function photonSecondary(props: PhotonProperties, label: string): string | null 
     streetLine,
     text(props.district),
     photonCity(props),
+    text(props.city),
     text(props.state),
     text(props.country),
   ];
