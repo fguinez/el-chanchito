@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLink, MapPin, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LocationPicker } from "@/components/transactions/location-picker";
+import type { LocationPick } from "@/lib/location-search";
 import {
   LOCATION_TEXT_MAX_LENGTH,
   formatCoordinates,
@@ -17,16 +19,16 @@ const FIELD_LABELS: Record<string, string> = {
   "location.name": "Lugar",
   "location.city": "Ciudad",
   "location.country": "País",
-  "location.latitude": "Latitud",
-  "location.longitude": "Longitud",
+  "location.latitude": "Coordenadas",
+  "location.longitude": "Coordenadas",
 };
 
 interface Draft {
   name: string;
   city: string;
   country: string;
-  latitude: string;
-  longitude: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 function draftOf(location: TransactionLocation | null): Draft {
@@ -34,23 +36,33 @@ function draftOf(location: TransactionLocation | null): Draft {
     name: location?.name ?? "",
     city: location?.city ?? "",
     country: location?.country ?? "",
-    latitude: location?.latitude?.toString() ?? "",
-    longitude: location?.longitude?.toString() ?? "",
+    latitude: location?.latitude ?? null,
+    longitude: location?.longitude ?? null,
   };
 }
 
-/** A coordinate typed in the form: "" is none, anything else must parse. */
-function parseCoordinate(text: string): number | null | undefined {
-  const trimmed = text.trim().replace(",", ".");
-  if (trimmed === "") return null;
-  const value = Number(trimmed);
-  return Number.isFinite(value) ? value : undefined;
+/** Provider text clipped to what the PATCH accepts (maxLength only bounds typing). */
+function clipText(value: string | null): string {
+  return (value ?? "").slice(0, LOCATION_TEXT_MAX_LENGTH);
+}
+
+/** The draft with a pick merged in: only the keys the pick carries change. */
+function applyPick(draft: Draft, pick: LocationPick): Draft {
+  const next = { ...draft };
+  if (pick.name !== undefined) next.name = clipText(pick.name);
+  if (pick.city !== undefined) next.city = clipText(pick.city);
+  if (pick.country !== undefined) next.country = clipText(pick.country);
+  if (pick.latitude !== undefined && pick.longitude !== undefined) {
+    next.latitude = pick.latitude;
+    next.longitude = pick.longitude;
+  }
+  return next;
 }
 
 /**
  * The detail panel's "Ubicación": the stored location (hidden when there is
- * none) plus a small inline form to set, edit or clear it through
- * PATCH /api/transactions/[id]. `onSaved` receives the transaction id it saved
+ * none) plus an inline form (place search, map pin, text fields) to set, edit
+ * or clear it through PATCH /api/transactions/[id]. `onSaved` receives the transaction id it saved
  * and what the server stored, so a late response for another transaction can
  * be told apart.
  */
@@ -75,6 +87,11 @@ export function TransactionLocationField({
   const [draft, setDraft] = useState<Draft>(() => draftOf(location));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const onPick = useCallback(
+    (pick: LocationPick) => setDraft((current) => applyPick(current, pick)),
+    []
+  );
 
   const startEditing = () => {
     setDraft(draftOf(location));
@@ -115,45 +132,38 @@ export function TransactionLocationField({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const latitude = parseCoordinate(draft.latitude);
-    const longitude = parseCoordinate(draft.longitude);
-    if (latitude === undefined || longitude === undefined) {
-      setError("Latitud y longitud deben ser números.");
-      return;
-    }
-    if ((latitude === null) !== (longitude === null)) {
-      setError("Ingresa latitud y longitud juntas, o ninguna.");
-      return;
-    }
+    const hasPin = draft.latitude !== null && draft.longitude !== null;
     void save({
       name: draft.name,
       city: draft.city,
       country: draft.country,
-      latitude,
-      longitude,
+      latitude: hasPin ? draft.latitude : null,
+      longitude: hasPin ? draft.longitude : null,
     });
   };
 
   if (editing) {
-    const input = (key: keyof Draft, label: string, placeholder: string) => (
+    const input = (
+      key: "name" | "city" | "country",
+      label: string,
+      placeholder: string
+    ) => (
       <label className="block space-y-1">
         <span className="text-xs text-muted-foreground">{label}</span>
         <Input
           value={draft[key]}
           onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
           placeholder={placeholder}
-          maxLength={
-            key === "latitude" || key === "longitude"
-              ? undefined
-              : LOCATION_TEXT_MAX_LENGTH
-          }
-          inputMode={
-            key === "latitude" || key === "longitude" ? "decimal" : undefined
-          }
+          maxLength={LOCATION_TEXT_MAX_LENGTH}
           disabled={saving}
         />
       </label>
     );
+    const pin =
+      draft.latitude !== null && draft.longitude !== null
+        ? { latitude: draft.latitude, longitude: draft.longitude }
+        : null;
+    const pinText = formatCoordinates(pin);
     return (
       <form
         onSubmit={submit}
@@ -161,12 +171,30 @@ export function TransactionLocationField({
         aria-label="Editar ubicación"
       >
         <p className="text-sm font-medium">Ubicación</p>
+        <LocationPicker value={pin} onPick={onPick} disabled={saving} />
         {input("name", "Lugar", "Ej: Tienda de ejemplo")}
         <div className="grid grid-cols-2 gap-2">
           {input("city", "Ciudad", "Ej: Ciudad Ficticia")}
           {input("country", "País", "Ej: Chile")}
-          {input("latitude", "Latitud", "-33.000000")}
-          {input("longitude", "Longitud", "-70.000000")}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {pinText ? (
+            <>
+              <span className="tabular-nums">{pinText}</span>
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                className="h-auto px-0 text-xs text-muted-foreground"
+                disabled={saving}
+                onClick={() => setDraft({ ...draft, latitude: null, longitude: null })}
+              >
+                Quitar pin
+              </Button>
+            </>
+          ) : (
+            <span>Sin pin en el mapa</span>
+          )}
         </div>
         {error && (
           <p role="alert" className="text-sm text-red-600">
