@@ -339,22 +339,14 @@ export async function automationCountsByCategory(): Promise<Map<string, number>>
   return new Map(rows.map((r) => [r.categoryId, r.n]));
 }
 
-/**
- * Drop a category from the automations before the category is deleted, so
- * none is left silently doing nothing (the apply step already skips a missing
- * category, and a `category in` on it would never match):
- *  - set_category on it: an automation whose only action that was is
- *    deleted, the others lose the action and keep the rest;
- *  - `category in` conditions: the id leaves the list, a condition whose list
- *    empties is dropped, and an automation left with no condition is deleted
- *    (it would otherwise be invalid, and matching everything is not what it
- *    meant).
- * Returns how many automations were deleted and updated.
- */
+/** Drop a category from the automations before it is deleted. An emptied
+ *  `category in` drops its condition, except under match "all", where that
+ *  would widen the match, so the automation is disabled instead; `scope` is
+ *  every row they owned or matched, for the caller to recompute. */
 export async function detachCategoryFromAutomations(
   tx: Tx,
   categoryId: string
-): Promise<{ deleted: number; updated: number }> {
+): Promise<{ deleted: number; updated: number; disabled: number; scope: string[] }> {
   const id = categoryId.toLowerCase();
   const rows = await tx
     .select()
@@ -368,26 +360,33 @@ export async function detachCategoryFromAutomations(
     .for("update");
   let deleted = 0;
   let updated = 0;
+  let disabled = 0;
+  const scope = new Set<string>();
   for (const row of rows) {
+    for (const txnId of await scopeOf(tx, row.id)) scope.add(txnId);
     const actions = { ...(row.actions as AutomationActions) };
     if (actions.set_category === id) delete actions.set_category;
+    let emptied = false;
     const conditions = (row.conditions as AutomationCondition[]).flatMap((cond): AutomationCondition[] => {
       if (cond.field !== "category" || cond.op !== "in") return [cond];
       const values = cond.values.filter((v) => v !== id);
+      if (values.length === 0) emptied = true;
       return values.length > 0 ? [{ ...cond, values }] : [];
     });
     if (Object.keys(actions).length === 0 || conditions.length === 0) {
       await tx.delete(automations).where(eq(automations.id, row.id));
       deleted += 1;
-    } else {
-      await tx
-        .update(automations)
-        .set({ actions, conditions, updatedAt: new Date() })
-        .where(eq(automations.id, row.id));
-      updated += 1;
+      continue;
     }
+    const disable = emptied && row.matchMode === "all" && row.enabled;
+    await tx
+      .update(automations)
+      .set({ actions, conditions, ...(disable ? { enabled: false } : {}), updatedAt: new Date() })
+      .where(eq(automations.id, row.id));
+    if (disable) disabled += 1;
+    else updated += 1;
   }
-  return { deleted, updated };
+  return { deleted, updated, disabled, scope: [...scope] };
 }
 
 export type CategoryAutomationOutcome =

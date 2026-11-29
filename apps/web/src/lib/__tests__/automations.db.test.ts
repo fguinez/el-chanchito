@@ -820,6 +820,7 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
         uncategorized: 2,
         automationsDeleted: 1,
         automationsUpdated: 1,
+        automationsDisabled: 0,
       });
       const left = await sql`SELECT id, actions FROM automations ORDER BY priority DESC`;
       expect(left.map((r) => [r.id, r.actions])).toEqual([
@@ -857,22 +858,47 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       conditions: [{ field: "category", op: "in", values: [food] }],
       actions: { set_note: "nota" },
     });
+    const eitherOne = await create({
+      name: "Cualquiera",
+      matchMode: "any",
+      conditions: [
+        { field: "description", op: "contains", value: "x" },
+        { field: "category", op: "in", values: [food] },
+      ],
+      actions: { set_note: "nota cualquiera" },
+    });
+    // Owned by "Solo comida" (description x AND category comida) before.
+    const owned = await txn("X COMERCIO", { categoryId: food, manual: true });
+    await reapply.POST(send("POST", "/api/automations/reapply", {}));
+    expect((await row(owned)).notes).toBe("nota");
+
     const res = await categoryRoute.DELETE(send("DELETE", `/api/categories/${food}`), {
       params: Promise.resolve({ id: food }),
     });
-    expect(await res.json()).toMatchObject({ automationsDeleted: 1, automationsUpdated: 2 });
-    const left = await sql`SELECT id, conditions FROM automations ORDER BY name`;
-    expect(left.map((r) => [r.id, r.conditions])).toEqual([
+    expect(await res.json()).toMatchObject({
+      automationsDeleted: 1,
+      automationsUpdated: 2,
+      automationsDisabled: 1,
+    });
+    const left = await sql`SELECT id, enabled, conditions FROM automations ORDER BY name`;
+    expect(left.map((r) => [r.id, r.enabled, r.conditions])).toEqual([
       [
         both.automation.id,
+        true,
         [
           { field: "description", op: "contains", value: "x" },
           { field: "category", op: "in", values: [other] },
         ],
       ],
-      [emptied.automation.id, [{ field: "description", op: "contains", value: "x" }]],
+      // Under "any", dropping the emptied condition only narrows the match.
+      [eitherOne.automation.id, true, [{ field: "description", op: "contains", value: "x" }]],
+      // Under "all", dropping it would widen the match: disabled instead.
+      [emptied.automation.id, false, [{ field: "description", op: "contains", value: "x" }]],
     ]);
     expect(left.some((r) => r.id === onlyCondition.automation.id)).toBe(false);
+    // Its scope was recomputed: the disabled automation's note is gone, and
+    // the "any" one (ranked after it) now fills it.
+    expect(await row(owned)).toMatchObject({ category_id: null, notes: "nota cualquiera" });
   });
 
   it("GET /api/automations/options lists products, institutions and locations", async () => {

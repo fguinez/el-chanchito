@@ -123,12 +123,13 @@ export async function PATCH(request: NextRequest, { params }: Context) {
  * which stop counting toward it). Automations stop referring to it (a 409
  * would make every delete a two-step chore, and an automation pointing at a
  * missing category would silently do nothing): set_category on it is
- * removed, it leaves `category in` conditions, and an automation left with no
- * action or no condition is deleted (detachCategoryFromAutomations). Its transactions become
- * uncategorized and lose the manual flag (the user's choice no longer
- * exists), then the remaining automations are recomputed on them, so another
- * one may categorize them. Returns `{ id, uncategorized, automationsDeleted,
- * automationsUpdated }`.
+ * removed, it leaves `category in` conditions (a match-"all" automation whose
+ * list empties is disabled rather than widened), and an automation left with
+ * no action or no condition is deleted (detachCategoryFromAutomations). Its
+ * transactions become uncategorized and lose the manual flag (the user's
+ * choice no longer exists), then they and every row the touched automations
+ * owned or matched are recomputed. Returns `{ id, uncategorized,
+ * automationsDeleted, automationsUpdated, automationsDisabled }`.
  */
 export async function DELETE(_request: NextRequest, { params }: Context) {
   try {
@@ -164,16 +165,16 @@ export async function DELETE(_request: NextRequest, { params }: Context) {
         .where(eq(categories.parentId, id));
       const detached = await detachCategoryFromAutomations(tx, existing.id);
       await tx.delete(categories).where(eq(categories.id, id));
-      await recompute(
-        tx,
-        uncategorized.map((row) => row.id)
-      );
+      await recompute(tx, [
+        ...new Set([...uncategorized.map((row) => row.id), ...detached.scope]),
+      ]);
 
       return {
         id,
         uncategorized: uncategorized.length,
         automationsDeleted: detached.deleted,
         automationsUpdated: detached.updated,
+        automationsDisabled: detached.disabled,
       };
     });
 
