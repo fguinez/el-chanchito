@@ -74,6 +74,8 @@ describe("conditionSchema", () => {
     ["a bad product id", { field: "product", values: ["producto"] }, "values.0"],
     ["an unknown kind", { field: "product_kind", values: ["piggy_bank"] }, "values.0"],
     ["an impossible date", { field: "date_range", from: "2026-02-30" }, "from"],
+    ["year 0000", { field: "date_range", from: "0000-01-01" }, "from"],
+    ["a year below 1000", { field: "date_range", to: "0999-12-31" }, "to"],
     ["from after to", { field: "date_range", from: "2026-02-01", to: "2026-01-01" }, "to"],
     ["day 32", { field: "day_of_month", from: 1, to: 32 }, "to"],
     ["day 1.5", { field: "day_of_month", from: 1.5 }, "from"],

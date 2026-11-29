@@ -111,7 +111,15 @@ const amountBound = z
   .transform((n) => Math.round(n * 100) / 100)
   .pipe(z.number().min(-AMOUNT_BOUND_LIMIT).max(AMOUNT_BOUND_LIMIT));
 
-const isoDate = z.iso.date({ error: "Expected a YYYY-MM-DD date" });
+/** The earliest date a condition takes: V052's CHECK round-trips dates
+ *  through to_date/to_char, which mangles years below 1000 (year 0000 does
+ *  not exist at all), so a lower floor would pass here and fail the CHECK. */
+export const DATE_CONDITION_MIN = "1000-01-01";
+const isoDate = z.iso
+  .date({ error: "Expected a YYYY-MM-DD date" })
+  .refine((d) => d >= DATE_CONDITION_MIN, {
+    error: `Must be on or after ${DATE_CONDITION_MIN}`,
+  });
 const dayOfMonth = z.int().min(1).max(31);
 
 /** An optional value; null reads as absent so the stored JSON stays clean. */
