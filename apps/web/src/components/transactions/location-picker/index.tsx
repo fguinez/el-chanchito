@@ -26,9 +26,7 @@ const GoogleLocationPicker = dynamic(() => import("./google-location-picker"), {
   loading: () => <MapPlaceholder>Cargando mapa...</MapPlaceholder>,
 });
 
-// Fetched once per page load. Only an explicit {provider: "osm"} selects
-// OpenStreetMap: on a failed or malformed answer the picker says so instead of
-// sending searches to a provider nobody chose, and the next try fetches again.
+// Only an explicit {provider: "osm"} picks OSM; a failed or malformed answer is surfaced and retried on the next load.
 let configPromise: Promise<MapsConfig> | null = null;
 function loadMapsConfig(): Promise<MapsConfig> {
   configPromise ??= fetch("/api/maps/config", { cache: "no-store" })
