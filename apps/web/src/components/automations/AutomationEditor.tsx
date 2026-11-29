@@ -380,6 +380,7 @@ export function AutomationEditor({
           <AutomationPreview
             definition={parsed.ok ? parsed.definition : null}
             selfId={editing?.id}
+            disabled={editing ? !editing.enabled : false}
             onRaisePriority={(p) => update({ priority: String(p) })}
           />
 

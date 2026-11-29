@@ -48,12 +48,16 @@ type PreviewState =
 export function AutomationPreview({
   definition,
   selfId,
+  disabled = false,
   onRaisePriority,
 }: {
   /** The valid definition to preview, or null while the form has issues. */
   definition: AutomationDefinition | null;
   /** The automation being edited, so its stored version is left out. */
   selfId?: string;
+  /** The edited automation is switched off: the numbers are what it would do
+   *  once enabled, and say so. */
+  disabled?: boolean;
   /** Set the form's priority (the "Subir prioridad" button). */
   onRaisePriority: (priority: number) => void;
 }) {
@@ -109,6 +113,12 @@ export function AutomationPreview({
     <section className="space-y-3 rounded-md border bg-muted/30 p-4" aria-live="polite">
       <div>
         <h3 className="text-sm font-medium">Vista previa</h3>
+        {disabled && (
+          <p role="note" className="mb-1 text-sm text-amber-700 dark:text-amber-400">
+            Está desactivada: no cambiará ninguna transacción mientras siga así. Abajo ves lo
+            que haría al activarla.
+          </p>
+        )}
         {!definition ? (
           <p className="text-sm text-muted-foreground">
             Completa las condiciones y al menos una acción para ver qué transacciones
@@ -116,7 +126,13 @@ export function AutomationPreview({
           </p>
         ) : state.status === "done" ? (
           <p className="text-sm text-muted-foreground">
-            {state.q ? "Con la búsqueda: " : ""}
+            {disabled
+              ? state.q
+                ? "Al activarla, con la búsqueda: "
+                : "Al activarla: "
+              : state.q
+                ? "Con la búsqueda: "
+                : ""}
             {plural(state.result.matchCount, "transacción coincide", "transacciones coinciden")}
             , {plural(state.result.wouldChangeCount, "cambiaría", "cambiarían")}.
           </p>
