@@ -5,7 +5,7 @@
 // or PATCH (edit); the schema checks the form first, and a server 400 lands
 // on the same fields through its `issues` paths.
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import {
   Dialog,
@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import { LocationPicker } from "@/components/transactions/location-picker";
 import {
   ACTION_KEYS,
   AUTOMATION_CONDITIONS_MAX,
@@ -34,14 +35,17 @@ import {
 import {
   ACTION_LABELS,
   buildAutomationBody,
+  clipText,
   conditionRow,
   emptyConditionDraft,
   issuesAt,
   parseFormDefinition,
+  replaceConditionDraft,
   type AutomationForm,
   type FormIssue,
 } from "@/lib/automations/form";
 import type { TreeCategory } from "@/lib/category-tree";
+import type { LocationPick } from "@/lib/location-search";
 import { cn } from "@/lib/utils";
 import { AutomationPreview } from "./AutomationPreview";
 import { ConditionEditor } from "./ConditionEditor";
@@ -104,6 +108,13 @@ export function AutomationEditor({
 
   function update(next: Partial<AutomationForm>) {
     setForm((f) => ({ ...f, ...next }));
+    setServerIssues(null);
+  }
+
+  /** Condition edits apply to the latest rows: a map lookup can resolve
+   *  after other rows changed, through a callback from an older render. */
+  function updateConditions(change: (rows: AutomationForm["conditions"]) => AutomationForm["conditions"]) {
+    setForm((f) => ({ ...f, conditions: change(f.conditions) }));
     setServerIssues(null);
   }
 
@@ -272,14 +283,10 @@ export function AutomationEditor({
                     categories={categories}
                     canRemove={form.conditions.length > 1}
                     onRemove={() =>
-                      update({ conditions: form.conditions.filter((r) => r.key !== row.key) })
+                      updateConditions((rows) => rows.filter((r) => r.key !== row.key))
                     }
                     onChange={(draft) =>
-                      update({
-                        conditions: form.conditions.map((r) =>
-                          r.key === row.key ? { ...r, draft } : r
-                        ),
-                      })
+                      updateConditions((rows) => replaceConditionDraft(rows, row.key, draft))
                     }
                   />
                 );
@@ -291,12 +298,10 @@ export function AutomationEditor({
               size="sm"
               disabled={form.conditions.length >= AUTOMATION_CONDITIONS_MAX}
               onClick={() =>
-                update({
-                  conditions: [
-                    ...form.conditions,
-                    conditionRow(emptyConditionDraft("description")),
-                  ],
-                })
+                updateConditions((rows) => [
+                  ...rows,
+                  conditionRow(emptyConditionDraft("description")),
+                ])
               }
             >
               <Plus className="h-4 w-4" />
@@ -357,7 +362,8 @@ export function AutomationEditor({
                         id="automation-set_location-help"
                         className="w-full text-xs text-muted-foreground"
                       >
-                        Solo se asigna a transacciones sin ubicación.
+                        Solo se asigna a transacciones sin ubicación. Busca un lugar o haz clic
+                        en el mapa para completar los campos y el pin; puedes editarlos después.
                       </p>
                     )}
                     {error && (
@@ -417,6 +423,11 @@ export function AutomationEditor({
   );
 }
 
+type LocationActionDraft = AutomationForm["actions"]["set_location"];
+
+/** Lugar, Ciudad and País (with the datalist suggestions) plus the shared map
+ *  picker: a picked place fills the three texts and the pin, a map click the
+ *  pin and then its city and country. */
 function LocationActionInputs({
   value,
   options,
@@ -424,49 +435,87 @@ function LocationActionInputs({
   describedBy,
   onChange,
 }: {
-  value: AutomationForm["actions"]["set_location"];
+  value: LocationActionDraft;
   options: AutomationOptions;
   invalid: boolean;
   describedBy: string;
-  onChange: (value: Partial<AutomationForm["actions"]["set_location"]>) => void;
+  onChange: (value: Partial<LocationActionDraft>) => void;
 }) {
+  // Ciudad/País typed by hand since the last pin: a late reverse lookup for
+  // that pin must not overwrite them (as in the transaction location form).
+  const editedRef = useRef({ city: false, country: false });
+  const onPick = useCallback(
+    (pick: LocationPick, source?: "reverse") => {
+      const next: Partial<LocationActionDraft> = {};
+      if (pick.name !== undefined) next.name = clipText(pick.name);
+      if (pick.city !== undefined && !(source === "reverse" && editedRef.current.city)) {
+        next.city = clipText(pick.city);
+      }
+      if (pick.country !== undefined && !(source === "reverse" && editedRef.current.country)) {
+        next.country = clipText(pick.country);
+      }
+      if (pick.latitude !== undefined && pick.longitude !== undefined) {
+        next.latitude = pick.latitude;
+        next.longitude = pick.longitude;
+      }
+      if (source !== "reverse" && (pick.latitude !== undefined || pick.city !== undefined)) {
+        editedRef.current = { city: false, country: false };
+      }
+      onChange(next);
+    },
+    [onChange]
+  );
   const fields = [
     { key: "name", label: "Lugar", placeholder: "Ej: Tienda de prueba", list: [] as string[] },
     { key: "city", label: "Ciudad", placeholder: "Ej: Santiago", list: options.locations.cities },
     { key: "country", label: "País", placeholder: "Ej: Chile", list: options.locations.countries },
   ] as const;
+  const pin =
+    value.latitude !== null && value.longitude !== null
+      ? { latitude: value.latitude, longitude: value.longitude }
+      : null;
   return (
-    <div className="flex min-w-56 flex-1 flex-wrap gap-2">
-      {fields.map((field) => {
-        const listId = field.list.length > 0 ? `automation-location-${field.key}-list` : undefined;
-        return (
-          <div key={field.key} className="min-w-36 flex-1">
-            <label
-              htmlFor={`automation-location-${field.key}`}
-              className="mb-1 block text-xs text-muted-foreground"
-            >
-              {field.label}
-            </label>
-            <Input
-              id={`automation-location-${field.key}`}
-              value={value[field.key]}
-              maxLength={AUTOMATION_TEXT_MAX_LENGTH}
-              list={listId}
-              placeholder={field.placeholder}
-              aria-invalid={invalid || undefined}
-              aria-describedby={describedBy}
-              onChange={(e) => onChange({ [field.key]: e.target.value })}
-            />
-            {listId && (
-              <datalist id={listId}>
-                {field.list.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-            )}
-          </div>
-        );
-      })}
+    <div className="w-full space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {fields.map((field) => {
+          const listId = field.list.length > 0 ? `automation-location-${field.key}-list` : undefined;
+          return (
+            <div key={field.key} className="min-w-36 flex-1">
+              <label
+                htmlFor={`automation-location-${field.key}`}
+                className="mb-1 block text-xs text-muted-foreground"
+              >
+                {field.label}
+              </label>
+              <Input
+                id={`automation-location-${field.key}`}
+                value={value[field.key]}
+                maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+                list={listId}
+                placeholder={field.placeholder}
+                aria-invalid={invalid || undefined}
+                aria-describedby={describedBy}
+                onChange={(e) => {
+                  if (field.key !== "name") editedRef.current[field.key] = true;
+                  onChange({ [field.key]: e.target.value });
+                }}
+              />
+              {listId && (
+                <datalist id={listId}>
+                  {field.list.map((item) => (
+                    <option key={item} value={item} />
+                  ))}
+                </datalist>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <LocationPicker
+        value={pin}
+        onPick={onPick}
+        onClear={() => onChange({ latitude: null, longitude: null })}
+      />
     </div>
   );
 }

@@ -38,6 +38,11 @@ describe("conditionSchema", () => {
     ["day_of_month", { field: "day_of_month", from: 1, to: 5 }],
     ["weekday", { field: "weekday", values: [1, 7] }],
     ["location", { field: "location", subfield: "country", op: "exact", value: "Chile" }],
+    ["location near", { field: "location", op: "near", latitude: -33, longitude: -70, radius_m: 500 }],
+    [
+      "location near with a label",
+      { field: "location", op: "near", latitude: 90, longitude: -180, radius_m: 50, label: "Tienda de ejemplo" },
+    ],
     ["category empty", { field: "category", op: "is_empty" }],
     ["category in", { field: "category", op: "in", values: [CATEGORY_ID] }],
   ])("accepts a %s condition", (_name, value) => {
@@ -81,6 +86,13 @@ describe("conditionSchema", () => {
     ["day 1.5", { field: "day_of_month", from: 1.5 }, "from"],
     ["weekday 0", { field: "weekday", values: [0] }, "values.0"],
     ["a location op", { field: "location", subfield: "city", op: "starts_with", value: "x" }, "op"],
+    ["a near without a point", { field: "location", op: "near", radius_m: 500 }, "latitude"],
+    ["a near latitude past 90", { field: "location", op: "near", latitude: 90.5, longitude: 0, radius_m: 500 }, "latitude"],
+    ["a near longitude past 180", { field: "location", op: "near", latitude: 0, longitude: -181, radius_m: 500 }, "longitude"],
+    ["a near radius below 50", { field: "location", op: "near", latitude: 0, longitude: 0, radius_m: 49 }, "radius_m"],
+    ["a near radius above 50000", { field: "location", op: "near", latitude: 0, longitude: 0, radius_m: 50001 }, "radius_m"],
+    ["a fractional near radius", { field: "location", op: "near", latitude: 0, longitude: 0, radius_m: 500.5 }, "radius_m"],
+    ["a blank near label", { field: "location", op: "near", latitude: 0, longitude: 0, radius_m: 500, label: " " }, "label"],
     ["category in without values", { field: "category", op: "in" }, "values"],
   ])("rejects %s on %s", (_name, value, path) => {
     expect(issuePath(conditionSchema, value)).toBe(path);
@@ -92,6 +104,28 @@ describe("actionsSchema", () => {
     expect(actionsSchema.parse({ set_location: { city: " Santiago ", country: "Chile" } })).toEqual(
       { set_location: { city: "Santiago", country: "Chile" } }
     );
+  });
+
+  it("rounds coordinates to 6 decimals and drops a null near label", () => {
+    expect(
+      conditionSchema.parse({
+        field: "location",
+        op: "near",
+        latitude: -33.0000004,
+        longitude: -70.0000006,
+        radius_m: 500,
+        label: null,
+      })
+    ).toEqual({ field: "location", op: "near", latitude: -33, longitude: -70.000001, radius_m: 500 });
+    expect(actionsSchema.parse({ set_location: { latitude: -33.0000004, longitude: -70 } })).toEqual({
+      set_location: { latitude: -33, longitude: -70 },
+    });
+  });
+
+  it("takes a pin alone or with text", () => {
+    expect(
+      actionsSchema.parse({ set_location: { name: "Tienda de ejemplo", latitude: -33, longitude: -70 } })
+    ).toEqual({ set_location: { name: "Tienda de ejemplo", latitude: -33, longitude: -70 } });
   });
 
   it("keeps the set actions", () => {
@@ -119,6 +153,10 @@ describe("actionsSchema", () => {
     ["a blank location part", { set_location: { city: " " } }],
     ["an unknown location part", { set_location: { street: "x" } }],
     ["a too long location part", { set_location: { name: "x".repeat(501) } }],
+    ["half a pin", { set_location: { latitude: -33 } }],
+    ["half a pin with text", { set_location: { city: "x", longitude: -70 } }],
+    ["a latitude past 90", { set_location: { latitude: 91, longitude: 0 } }],
+    ["a string coordinate", { set_location: { latitude: "-33", longitude: -70 } }],
   ])("rejects %s", (_name, value) => {
     expect(actionsSchema.safeParse(value).success).toBe(false);
   });
@@ -255,5 +293,27 @@ describe("summarizeAutomation", () => {
         actions: { set_category: CATEGORY_ID },
       })
     ).toBe("Fecha desde 01-01-2026 → Categoría desconocida");
+  });
+
+  it("reads near conditions by label or point, and a pinned location", () => {
+    expect(
+      summarizeAutomation({
+        matchMode: "all",
+        conditions: [
+          {
+            field: "location",
+            op: "near",
+            latitude: -33,
+            longitude: -70,
+            radius_m: 500,
+            label: "Tienda de ejemplo",
+          },
+          { field: "location", op: "near", latitude: -33, longitude: -70, radius_m: 1500 },
+        ],
+        actions: { set_location: { latitude: -33, longitude: -70 } },
+      })
+    ).toBe(
+      'A menos de 500 m de "Tienda de ejemplo" y a menos de 1,5 km de -33.000000, -70.000000 → Ubicación -33.000000, -70.000000'
+    );
   });
 });

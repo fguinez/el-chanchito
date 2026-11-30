@@ -5,6 +5,7 @@ import {
   APILoadingStatus,
   APIProvider,
   AdvancedMarker,
+  Circle,
   ColorScheme,
   Map as GoogleMap,
   useApiLoadingStatus,
@@ -13,6 +14,7 @@ import {
 } from "@vis.gl/react-google-maps";
 import {
   PIN_ZOOM,
+  pinZoom,
   cityCountryFromAddressParts,
   roundLatLng,
   type LatLng,
@@ -56,14 +58,38 @@ function FocusController({ focus }: { focus: MapFocus | null }) {
   useEffect(() => {
     if (!map || !focus) return;
     map.panTo(toLiteral(focus.point));
-    map.setZoom(Math.max(map.getZoom() ?? 0, PIN_ZOOM));
+    map.setZoom(focus.zoom ?? Math.max(map.getZoom() ?? 0, PIN_ZOOM));
   }, [map, focus]);
+  return null;
+}
+
+/** Re-fits the camera to the circle when the radius changes (not on mount,
+ *  nor when the pin moves: the user is placing it). */
+function RadiusFit({ pin, radiusM }: { pin: LatLng | null; radiusM: number | null }) {
+  const map = useMap();
+  const pinRef = useRef(pin);
+  const firstRef = useRef(true);
+  useEffect(() => {
+    pinRef.current = pin;
+  }, [pin]);
+  useEffect(() => {
+    if (!map) return;
+    if (firstRef.current) {
+      firstRef.current = false;
+      return;
+    }
+    const point = pinRef.current;
+    if (!point || !radiusM) return;
+    map.panTo(toLiteral(point));
+    map.setZoom(pinZoom(point.latitude, radiusM));
+  }, [map, radiusM]);
   return null;
 }
 
 function GoogleMapView({
   mapId,
   pin,
+  radiusM,
   initial,
   focus,
   onMapPick,
@@ -95,6 +121,19 @@ function GoogleMapView({
       }
     >
       <FocusController focus={focus} />
+      <RadiusFit pin={pin} radiusM={radiusM} />
+      {pin && radiusM != null && radiusM > 0 && (
+        <Circle
+          center={toLiteral(pin)}
+          radius={radiusM}
+          // Not clickable, so a click inside it still moves the pin.
+          clickable={false}
+          strokeColor="#dc2626"
+          strokeWeight={1.5}
+          fillColor="#dc2626"
+          fillOpacity={0.12}
+        />
+      )}
       {pin && (
         <AdvancedMarker
           position={toLiteral(pin)}

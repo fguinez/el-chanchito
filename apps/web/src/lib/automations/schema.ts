@@ -43,6 +43,13 @@ export type LocationSubfield = (typeof LOCATION_SUBFIELDS)[number];
 export const LOCATION_OPS = ["exact", "contains"] as const;
 export type LocationOp = (typeof LOCATION_OPS)[number];
 
+/** A "near" location condition's radius in metres (V053's CHECK bounds). */
+export const NEAR_RADIUS_MIN_M = 50;
+export const NEAR_RADIUS_MAX_M = 50_000;
+export const NEAR_RADIUS_DEFAULT_M = 500;
+/** Decimals the transaction coordinates keep (NUMERIC(9, 6), V025). */
+const COORDINATE_DECIMALS = 6;
+
 export const DIRECTIONS = ["expense", "income"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 
@@ -134,6 +141,18 @@ const isoDate = z.iso
     error: `Must be on or after ${DATE_CONDITION_MIN}`,
   });
 const dayOfMonth = z.int().min(1).max(31);
+
+/** A WGS84 coordinate within ±`bound` degrees, rounded as the columns store it. */
+function coordinate(bound: number) {
+  const scale = 10 ** COORDINATE_DECIMALS;
+  return z
+    .number({ error: "Expected a coordinate" })
+    .min(-bound)
+    .max(bound)
+    .transform((n) => Math.round(n * scale) / scale);
+}
+const latitude = coordinate(90);
+const longitude = coordinate(180);
 
 /** An optional value; null reads as absent so the stored JSON stays clean. */
 function optional<T extends z.ZodType>(schema: T) {
@@ -273,12 +292,29 @@ export const weekdayConditionSchema = z.object({
   values: list(z.int().min(1).max(7)),
 });
 
-export const locationConditionSchema = z.object({
+/** A text test on one location part (country, city or place name). */
+export const locationTextConditionSchema = z.object({
   field: z.literal("location"),
   subfield: z.enum(LOCATION_SUBFIELDS),
   op: z.enum(LOCATION_OPS),
   value: text,
 });
+
+/** Within `radius_m` metres of a point (V053); rows without coordinates
+ *  never match. `label` names the picked place for display only. */
+export const locationNearConditionSchema = z.object({
+  field: z.literal("location"),
+  op: z.literal("near"),
+  latitude,
+  longitude,
+  radius_m: z.int().min(NEAR_RADIUS_MIN_M).max(NEAR_RADIUS_MAX_M),
+  label: optional(text),
+});
+
+export const locationConditionSchema = z.discriminatedUnion("op", [
+  locationTextConditionSchema,
+  locationNearConditionSchema,
+]);
 
 export const categoryConditionSchema = z.discriminatedUnion("op", [
   z.object({ field: z.literal("category"), op: z.literal("is_empty") }),
@@ -321,16 +357,40 @@ export const conditionsSchema = z
 // Actions
 // ---------------------------------------------------------------------------
 
-/** set_location: a place, a city, a country or any of them (V052's
- *  automation_location_is_valid); only rows with no location get it. */
+/** set_location: a place, a city, a country, a pin (latitude + longitude)
+ *  or any of them (V053's automation_location_is_valid); only rows with no
+ *  location get it. */
 export const locationActionSchema = z
   .strictObject({
     name: text.optional(),
     city: text.optional(),
     country: text.optional(),
+    latitude: latitude.optional(),
+    longitude: longitude.optional(),
   })
-  .refine((loc) => loc.name !== undefined || loc.city !== undefined || loc.country !== undefined, {
-    error: "Set a place, a city or a country",
+  .check((ctx) => {
+    const loc = ctx.value;
+    const hasLat = loc.latitude !== undefined;
+    const hasLng = loc.longitude !== undefined;
+    if (hasLat !== hasLng) {
+      ctx.issues.push({
+        code: "custom",
+        input: loc,
+        path: [hasLat ? "longitude" : "latitude"],
+        message: "Set both latitude and longitude",
+      });
+    } else if (
+      !hasLat &&
+      loc.name === undefined &&
+      loc.city === undefined &&
+      loc.country === undefined
+    ) {
+      ctx.issues.push({
+        code: "custom",
+        input: loc,
+        message: "Set a place, a city, a country or a pin",
+      });
+    }
   });
 
 /** Unknown keys are refused (not stripped): a misspelt action would otherwise

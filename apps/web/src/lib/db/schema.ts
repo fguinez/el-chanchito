@@ -408,7 +408,8 @@ export const transactions = pgTable(
     internalTransferAutomationId: uuid("internal_transfer_automation_id"),
     // Set by trg_transactions_track_manual_edits when notes / the transfer flag
     // change by hand; automations then never fill them (V052).
-    // Automation that set locationName/City/Country (set_location, V052).
+    // Automation that set the location texts and coordinates (set_location,
+    // V052; coordinates since V053).
     locationAutomationId: uuid("location_automation_id"),
     notesIsManual: boolean("notes_is_manual").notNull().default(false),
     internalTransferIsManual: boolean("internal_transfer_is_manual")

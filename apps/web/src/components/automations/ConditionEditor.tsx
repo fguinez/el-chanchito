@@ -4,14 +4,15 @@
 // that field takes. Edits a ConditionDraft (lib/automations/form), so a
 // half-typed number never throws; the schema checks it on save and preview.
 
-import { useId } from "react";
-import { Trash2, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { MapPin, Trash2, X } from "lucide-react";
 import { KIND_INFO, PRODUCT_KINDS } from "@chanchito/product-model";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import { CategorySwatch } from "@/components/categories/shared";
+import { LocationPicker } from "@/components/transactions/location-picker";
 import {
   AUTOMATION_TEXT_MAX_LENGTH,
   CONDITION_FIELDS,
@@ -19,20 +20,28 @@ import {
   DIRECTIONS,
   LOCATION_OPS,
   LOCATION_SUBFIELDS,
+  NEAR_RADIUS_MAX_M,
+  NEAR_RADIUS_MIN_M,
+  formatRadius,
   type ConditionField,
 } from "@/lib/automations";
 import {
   CONDITION_FIELD_LABELS,
+  clipText,
   DESCRIPTION_OP_LABELS,
   DIRECTION_LABELS,
+  LOCATION_NEAR_LABEL,
   LOCATION_OP_LABELS,
   LOCATION_SUBFIELD_LABELS,
+  NEAR_RADIUS_PRESETS,
+  parseNumberText,
   WEEKDAY_LABELS,
   emptyConditionDraft,
   type ConditionDraft,
   type FormIssue,
 } from "@/lib/automations/form";
 import { categoryPath, effectiveColor, type TreeCategory } from "@/lib/category-tree";
+import type { LocationPick } from "@/lib/location-search";
 import { cn } from "@/lib/utils";
 import { MultiSelect, type MultiOption } from "./MultiSelect";
 import type { AutomationOptions } from "./shared";
@@ -105,7 +114,9 @@ export function ConditionEditor({
       aria-describedby={describedBy}
       className="rounded-md border p-3"
     >
-      <div className="flex flex-wrap items-end gap-3">
+      {/* items-start: a map under a location condition must not pull the
+          field picker and the remove button down to its bottom. */}
+      <div className="flex flex-wrap items-start gap-3">
         <div className="w-48">
           <Label htmlFor={`${id}-field`}>Campo</Label>
           <select
@@ -140,6 +151,8 @@ export function ConditionEditor({
           size="icon"
           aria-label="Quitar condición"
           title="Quitar condición"
+          // Level with the inputs, below their captions.
+          className="mt-5"
           onClick={onRemove}
           disabled={!canRemove}
         >
@@ -157,8 +170,9 @@ export function ConditionEditor({
       )}
       {issues.length > 0 && (
         <ul id={errorsId} className="mt-2 space-y-0.5 text-sm text-destructive">
-          {issues.map((issue) => (
-            <li key={`${issue.path}:${issue.message}`}>{issue.message}</li>
+          {/* One line per message: a missing point fails on both coordinates. */}
+          {[...new Set(issues.map((issue) => issue.message))].map((message) => (
+            <li key={message}>{message}</li>
           ))}
         </ul>
       )}
@@ -439,32 +453,206 @@ function FieldInputs({
           </div>
         </div>
       );
-    case "location": {
-      const suggestions =
-        draft.subfield === "country"
-          ? options.locations.countries
-          : draft.subfield === "city"
-            ? options.locations.cities
-            : [];
+    case "location":
       return (
+        <LocationCondition id={id} draft={draft} onChange={onChange} invalid={invalid} options={options} />
+      );
+    case "category":
+      return (
+        <CategoryCondition
+          id={id}
+          draft={draft}
+          onChange={onChange}
+          invalid={invalid("values")}
+          categories={categories}
+        />
+      );
+  }
+}
+
+type LocationDraft = Extract<ConditionDraft, { field: "location" }>;
+
+/** What a picked place fills a text condition with, per subfield. */
+const SEARCH_FILLS: Record<LocationDraft["subfield"], string> = {
+  country: "Elige un lugar o haz clic en el mapa para completar el texto con su país.",
+  city: "Elige un lugar o haz clic en el mapa para completar el texto con su ciudad.",
+  // A map click only finds a city and a country, never a place name.
+  name: "Elige un lugar en la búsqueda para completar el texto con su nombre.",
+};
+
+/**
+ * A location condition: a text test on País/Ciudad/Lugar, whose value the
+ * place search (or a map click) can fill, or "Cerca de": a pin plus a radius
+ * on the shared map picker.
+ */
+function LocationCondition({
+  id,
+  draft,
+  onChange,
+  invalid,
+  options,
+}: {
+  id: string;
+  draft: LocationDraft;
+  onChange: (draft: ConditionDraft) => void;
+  invalid: (sub: string) => true | undefined;
+  options: AutomationOptions;
+}) {
+  const near = draft.kind === "near";
+  const [searchOpen, setSearchOpen] = useState(false);
+  // The value was typed since the last pick: a late city/country lookup for
+  // that pick must not overwrite it.
+  const typedRef = useRef(false);
+  // The latest draft: a city/country lookup resolves after later edits (the
+  // pin it belongs to among them), which a render-time copy would undo.
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  const pin =
+    draft.latitude !== null && draft.longitude !== null
+      ? { latitude: draft.latitude, longitude: draft.longitude }
+      : null;
+  const radius = parseNumberText(draft.radius, { integer: true });
+  const radiusM =
+    typeof radius === "number" && radius >= NEAR_RADIUS_MIN_M && radius <= NEAR_RADIUS_MAX_M
+      ? radius
+      : null;
+  const suggestions =
+    draft.subfield === "country"
+      ? options.locations.countries
+      : draft.subfield === "city"
+        ? options.locations.cities
+        : [];
+
+  const onPick = (pick: LocationPick, source?: "reverse") => {
+    const current = draftRef.current;
+    const next: LocationDraft = { ...current };
+    if (pick.latitude !== undefined && pick.longitude !== undefined) {
+      next.latitude = pick.latitude;
+      next.longitude = pick.longitude;
+      // A bare pin is no longer the named place it may have been.
+      if (pick.name === undefined) next.label = "";
+    }
+    if (pick.name !== undefined) next.label = clipText(pick.name);
+    if (current.kind !== "near" && !(source === "reverse" && typedRef.current)) {
+      const text = pick[current.subfield];
+      if (text !== undefined && text !== null) next.value = clipText(text);
+    }
+    if (source !== "reverse") typedRef.current = false;
+    // A city/country lookup in near mode changes nothing: no update, so a
+    // late one cannot race the rest of the form.
+    const keys = Object.keys(next) as (keyof LocationDraft)[];
+    if (keys.every((key) => next[key] === current[key])) return;
+    draftRef.current = next;
+    onChange(next);
+  };
+  const picker = (
+    <LocationPicker
+      value={pin}
+      radiusM={near ? radiusM : null}
+      onPick={onPick}
+      onClear={() => {
+        const current = draftRef.current;
+        // The name belonged to the pin (near); a text condition has none to keep.
+        const next = {
+          ...current,
+          latitude: null,
+          longitude: null,
+          ...(current.kind === "near" ? { label: "" } : {}),
+        };
+        draftRef.current = next;
+        onChange(next);
+      }}
+    />
+  );
+
+  return (
+    <>
+      <div className="w-44">
+        <Label htmlFor={`${id}-subfield`}>Dato</Label>
+        <select
+          id={`${id}-subfield`}
+          value={near ? "near" : draft.subfield}
+          onChange={(e) => {
+            const choice = e.target.value;
+            if (choice === "near") {
+              onChange({ ...draft, kind: "near" });
+            } else {
+              onChange({
+                ...draft,
+                subfield: choice as LocationDraft["subfield"],
+                kind: "text",
+              });
+            }
+          }}
+          className={SELECT_CLASS}
+        >
+          {LOCATION_SUBFIELDS.map((s) => (
+            <option key={s} value={s}>
+              {LOCATION_SUBFIELD_LABELS[s]}
+            </option>
+          ))}
+          <option value="near">{LOCATION_NEAR_LABEL}</option>
+        </select>
+      </div>
+      {near ? (
         <>
           <div className="w-32">
-            <Label htmlFor={`${id}-subfield`}>Dato</Label>
-            <select
-              id={`${id}-subfield`}
-              value={draft.subfield}
-              onChange={(e) =>
-                onChange({ ...draft, subfield: e.target.value as typeof draft.subfield })
-              }
-              className={SELECT_CLASS}
-            >
-              {LOCATION_SUBFIELDS.map((s) => (
-                <option key={s} value={s}>
-                  {LOCATION_SUBFIELD_LABELS[s]}
-                </option>
-              ))}
-            </select>
+            <Label htmlFor={`${id}-radius`}>Radio (metros)</Label>
+            <Input
+              id={`${id}-radius`}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={draft.radius}
+              aria-invalid={invalid("radius_m")}
+              aria-describedby={`${id}-radius-help`}
+              onChange={(e) => onChange({ ...draft, radius: e.target.value })}
+            />
           </div>
+          <div className="min-w-40 flex-1">
+            <Label htmlFor={`${id}-label`}>Nombre del lugar (opcional)</Label>
+            <Input
+              id={`${id}-label`}
+              value={draft.label}
+              maxLength={AUTOMATION_TEXT_MAX_LENGTH}
+              aria-invalid={invalid("label")}
+              placeholder="Ej: Tienda de ejemplo"
+              onChange={(e) => onChange({ ...draft, label: e.target.value })}
+            />
+          </div>
+          <div className="w-full space-y-2">
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Radios sugeridos">
+              {NEAR_RADIUS_PRESETS.map((meters) => (
+                <Button
+                  key={meters}
+                  type="button"
+                  size="xs"
+                  variant={radiusM === meters ? "default" : "outline"}
+                  aria-pressed={radiusM === meters}
+                  onClick={() => onChange({ ...draft, radius: String(meters) })}
+                >
+                  {formatRadius(meters)}
+                </Button>
+              ))}
+            </div>
+            <p id={`${id}-radius-help`} className="text-xs text-muted-foreground">
+              Coincide con transacciones cuyas coordenadas están a menos del radio (entre{" "}
+              {formatRadius(NEAR_RADIUS_MIN_M)} y {formatRadius(NEAR_RADIUS_MAX_M)}) del pin. Las
+              transacciones sin coordenadas nunca coinciden.
+            </p>
+            <div
+              className={cn(
+                (invalid("latitude") || invalid("longitude")) && "rounded-md ring-1 ring-destructive"
+              )}
+            >
+              {picker}
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
           <div className="w-40">
             <Label htmlFor={`${id}-op`}>Operador</Label>
             <select
@@ -488,7 +676,10 @@ function FieldInputs({
               maxLength={AUTOMATION_TEXT_MAX_LENGTH}
               list={suggestions.length > 0 ? `${id}-suggestions` : undefined}
               aria-invalid={invalid("value")}
-              onChange={(e) => onChange({ ...draft, value: e.target.value })}
+              onChange={(e) => {
+                typedRef.current = true;
+                onChange({ ...draft, value: e.target.value });
+              }}
             />
             {suggestions.length > 0 && (
               <datalist id={`${id}-suggestions`}>
@@ -498,20 +689,30 @@ function FieldInputs({
               </datalist>
             )}
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9"
+            aria-expanded={searchOpen}
+            aria-controls={`${id}-search`}
+            onClick={() => setSearchOpen((open) => !open)}
+          >
+            <MapPin className="h-4 w-4" />
+            {searchOpen ? "Ocultar mapa" : "Buscar lugar"}
+          </Button>
+          {searchOpen && (
+            <div id={`${id}-search`} className="w-full space-y-1">
+              <p className="text-xs text-muted-foreground">
+                {SEARCH_FILLS[draft.subfield]}
+              </p>
+              {picker}
+            </div>
+          )}
         </>
-      );
-    }
-    case "category":
-      return (
-        <CategoryCondition
-          id={id}
-          draft={draft}
-          onChange={onChange}
-          invalid={invalid("values")}
-          categories={categories}
-        />
-      );
-  }
+      )}
+    </>
+  );
 }
 
 function ListField({ label, children }: { label: string; children: React.ReactNode }) {

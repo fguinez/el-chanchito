@@ -42,6 +42,9 @@ interface TxnOptions {
   deleted?: boolean;
   country?: string;
   notes?: string;
+  /** Synthetic coordinates (both or neither, as the table's CHECK wants). */
+  latitude?: number;
+  longitude?: number;
 }
 
 describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
@@ -67,11 +70,13 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
   async function txn(description: string, opts: TxnOptions = {}) {
     const [row] = await sql`
       INSERT INTO transactions (product_id, description, amount, transaction_date,
-        source, category_id, is_manually_categorized, deleted_at, location_country, notes)
+        source, category_id, is_manually_categorized, deleted_at, location_country, notes,
+        location_latitude, location_longitude)
       VALUES (${opts.productId ?? checking}, ${description}, ${opts.amount ?? -999999},
         ${opts.date ?? "2026-01-15"}, 'test', ${opts.categoryId ?? null},
         ${opts.manual ?? false}, ${opts.deleted ? new Date() : null},
-        ${opts.country ?? null}, ${opts.notes ?? null})
+        ${opts.country ?? null}, ${opts.notes ?? null},
+        ${opts.latitude ?? null}, ${opts.longitude ?? null})
       RETURNING id`;
     return row.id as string;
   }
@@ -468,6 +473,159 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     expect(b).toEqual({ location_name: null, location_country: "Peru" });
   });
 
+  describe("map locations (V053)", () => {
+    // A synthetic point and offsets along the meridian: 0.002° of latitude
+    // is ~222 m, 0.01° ~1.1 km.
+    const point = { latitude: -33, longitude: -70 };
+
+    async function location(id: string) {
+      const [r] = await sql`SELECT location_name, location_city, location_country,
+        location_latitude::float8 AS latitude, location_longitude::float8 AS longitude,
+        location_automation_id FROM transactions WHERE id = ${id}`;
+      return r;
+    }
+
+    it("matches a near condition inside the radius only, never without coordinates", async () => {
+      const inside = await txn("COMPRA", { latitude: -33.002, longitude: -70 });
+      const outside = await txn("COMPRA", { latitude: -33.01, longitude: -70 });
+      const bare = await txn("COMPRA");
+      const textOnly = await txn("COMPRA", { country: "Chile" });
+      const { changed } = await create({
+        name: "Cerca de prueba",
+        conditions: [
+          { field: "location", op: "near", ...point, radius_m: 500, label: "Tienda de ejemplo" },
+        ],
+        actions: { set_note: "Cerca" },
+      });
+      expect(changed).toBe(1);
+      expect((await row(inside)).notes).toBe("Cerca");
+      for (const id of [outside, bare, textOnly]) expect((await row(id)).notes).toBeNull();
+
+      // A new insert inside the radius gets it from the trigger.
+      const later = await txn("OTRA COMPRA", { latitude: -32.999, longitude: -70.001 });
+      expect((await row(later)).notes).toBe("Cerca");
+
+      const result = await runPreview({
+        definition: {
+          conditions: [{ field: "location", op: "near", ...point, radius_m: 2000 }],
+          actions: { set_note: "Cerca" },
+        },
+      });
+      expect(result.matchCount).toBe(3);
+    });
+
+    it("writes a pin with set_location and clears only what it set on recompute", async () => {
+      const target = await txn("CAFE EJEMPLO");
+      const { automation } = await create({
+        name: "Pin de prueba",
+        conditions: [{ field: "description", op: "contains", value: "cafe" }],
+        actions: { set_location: { ...point } },
+      });
+      expect(await location(target)).toMatchObject({
+        location_name: null,
+        location_city: null,
+        location_country: null,
+        ...point,
+        location_automation_id: automation.id,
+      });
+
+      // Adding a name re-applies with the same pin.
+      await patch(automation.id, {
+        actions: { set_location: { name: "Tienda de ejemplo", ...point } },
+      });
+      expect(await location(target)).toMatchObject({
+        location_name: "Tienda de ejemplo",
+        ...point,
+        location_automation_id: automation.id,
+      });
+
+      // A different pin with the same name is a change: the preview says so...
+      const moved = await runPreview({
+        selfId: automation.id,
+        definition: {
+          conditions: [{ field: "description", op: "contains", value: "cafe" }],
+          actions: { set_location: { name: "Tienda de ejemplo", latitude: -33.5, longitude: -70.5 } },
+        },
+      });
+      expect(moved.sample[0].outcomes).toEqual([{ action: "set_location", pending: true }]);
+      expect(moved.wouldChangeCount).toBe(1);
+
+      // ...and moving only the pin (texts identical) re-applies the coordinates.
+      const movedOnly = await patch(automation.id, {
+        actions: { set_location: { name: "Tienda de ejemplo", latitude: -33.5, longitude: -70.5 } },
+      });
+      expect(movedOnly.changed).toBe(1);
+      expect(await location(target)).toMatchObject({
+        location_name: "Tienda de ejemplo",
+        latitude: -33.5,
+        longitude: -70.5,
+        location_automation_id: automation.id,
+      });
+      const again = await runPreview({
+        selfId: automation.id,
+        definition: {
+          conditions: [{ field: "description", op: "contains", value: "cafe" }],
+          actions: { set_location: { name: "Tienda de ejemplo", latitude: -33.5, longitude: -70.5 } },
+        },
+      });
+      expect(again.sample[0].outcomes).toEqual([
+        { action: "set_location", pending: false, reason: "same_value" },
+      ]);
+
+      // No longer matching: the pin and the text it set go away together.
+      await patch(automation.id, {
+        conditions: [{ field: "description", op: "contains", value: "otra cosa" }],
+      });
+      expect(await location(target)).toMatchObject({
+        location_name: null,
+        latitude: null,
+        longitude: null,
+        location_automation_id: null,
+      });
+    });
+
+    it("never touches a pin it did not set", async () => {
+      const scraped = await txn("CAFE EJEMPLO", { latitude: -33.01, longitude: -70 });
+      const { automation } = await create({
+        name: "Pin de prueba",
+        conditions: [{ field: "description", op: "contains", value: "cafe" }],
+        actions: { set_location: { ...point, city: "Ciudad de ejemplo" } },
+      });
+      await remove(automation.id, true);
+      expect(await location(scraped)).toMatchObject({
+        location_city: null,
+        latitude: -33.01,
+        longitude: -70,
+        location_automation_id: null,
+      });
+    });
+
+    it("refuses a bad radius, a bad coordinate or half a pin in the CHECK", async () => {
+      const note = { set_note: "x" };
+      const near = { field: "location", op: "near", ...point, radius_m: 500 };
+      const bad: [unknown[], unknown][] = [
+        [[{ ...near, radius_m: 49 }], note],
+        [[{ ...near, radius_m: 50001 }], note],
+        [[{ ...near, radius_m: 500.5 }], note],
+        [[{ ...near, radius_m: "500" }], note],
+        [[{ ...near, latitude: 90.5 }], note],
+        [[{ ...near, longitude: -181 }], note],
+        [[{ field: "location", op: "near", latitude: -33, radius_m: 500 }], note],
+        [[{ ...near, label: " " }], note],
+        [[{ field: "direction", value: "expense" }], { set_location: { latitude: -33 } }],
+        [[{ field: "direction", value: "expense" }], { set_location: { name: "x", longitude: -70 } }],
+        [[{ field: "direction", value: "expense" }], { set_location: { latitude: 91, longitude: 0 } }],
+        [[{ field: "direction", value: "expense" }], { set_location: { latitude: "-33", longitude: -70 } }],
+      ];
+      for (const [conditions, actions] of bad) {
+        await expect(
+          sql`INSERT INTO automations (name, conditions, actions)
+            VALUES ('Inválida', ${sql.json(conditions as never)}, ${sql.json(actions as never)})`
+        ).rejects.toThrow(/chk_automations_definition/);
+      }
+    });
+  });
+
   describe("the three example automations", () => {
     it("1: description, country and date range -> category and note", async () => {
       const hit = await txn("CAFE EJEMPLO", { country: "Chile", date: "2026-02-10" });
@@ -562,6 +720,16 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       { field: "location", subfield: "country", op: "exact", value: "Chile" },
       { field: "location", subfield: "city", op: "contains", value: "x" },
       { field: "location", subfield: "name", op: "exact", value: "Tienda" },
+      { field: "location", op: "near", latitude: -33, longitude: -70, radius_m: 50 },
+      {
+        field: "location",
+        op: "near",
+        latitude: 90,
+        longitude: -180,
+        radius_m: 50000,
+        label: "Tienda de ejemplo",
+      },
+      { field: "location", op: "near", latitude: -33.0000004, longitude: 180, radius_m: 500, label: null },
       { field: "category", op: "is_empty" },
       { field: "category", op: "in", values: [id] },
     ];
@@ -572,7 +740,13 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       mark_internal_transfer: true,
       set_location: { name: " Lugar\t", city: "c".repeat(500), country: "Chile" },
     });
-    for (const location of [{ name: "x" }, { city: "y" }, { country: "z" }]) {
+    for (const location of [
+      { name: "x" },
+      { city: "y" },
+      { country: "z" },
+      { latitude: -33, longitude: -70 },
+      { name: "x", latitude: -90, longitude: 180 },
+    ]) {
       const only = actionsSchema.parse({ set_location: location });
       await expect(
         sql`INSERT INTO automations (name, conditions, actions)
