@@ -13,13 +13,20 @@ import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
 from scrapers.backends import real_chrome
+from tests.narrowing import present
 
 _ENV = "SYNTHETIC_CHROME_PATH"
+
+
+def _popen(fake: object) -> subprocess.Popen:
+    """A process fake, handed to code typed for the real `subprocess.Popen`."""
+    return cast(subprocess.Popen, fake)
 
 
 class _FakeChrome:
@@ -43,7 +50,7 @@ class _FakeChrome:
         self.waits += 1
         self.events.append(("wait", timeout))
         if self.waits < self.exits_after:
-            raise subprocess.TimeoutExpired("chrome", timeout)
+            raise subprocess.TimeoutExpired("chrome", present(timeout))
         return 0
 
 
@@ -331,7 +338,7 @@ class TestConnect:
 
         with pytest.raises(real_chrome.ChromeExitedError) as info:
             real_chrome.connect_over_cdp(
-                playwright, "http://127.0.0.1:9333", deadline=30.0, process=_FakeProcess(0)
+                playwright, "http://127.0.0.1:9333", deadline=30.0, process=_popen(_FakeProcess(0))
             )
 
         assert len(playwright.chromium.calls) == 1
@@ -346,7 +353,7 @@ class TestConnect:
 
         with pytest.raises(real_chrome.ChromeExitedError):
             real_chrome.connect_over_cdp(
-                playwright, "http://127.0.0.1:9333", deadline=30.0, process=_FakeProcess(2)
+                playwright, "http://127.0.0.1:9333", deadline=30.0, process=_popen(_FakeProcess(2))
             )
 
         assert len(playwright.chromium.calls) == 3
@@ -358,7 +365,7 @@ class TestConnect:
         playwright = _FakePlaywright(failures=2)
 
         browser = real_chrome.connect_over_cdp(
-            playwright, "http://127.0.0.1:9333", deadline=30.0, process=_FakeProcess(99)
+            playwright, "http://127.0.0.1:9333", deadline=30.0, process=_popen(_FakeProcess(99))
         )
 
         assert browser == "browser"
@@ -370,7 +377,7 @@ class TestConnect:
         process = _FakeProcess(0)
 
         browser = real_chrome.connect_over_cdp(
-            playwright, "http://127.0.0.1:9333", deadline=30.0, process=process
+            playwright, "http://127.0.0.1:9333", deadline=30.0, process=_popen(process)
         )
 
         assert browser == "browser"
@@ -583,8 +590,10 @@ class TestTargetSummary:
             ],
         )
 
-        summary = real_chrome.summarize_targets(
-            "http://127.0.0.1:9333", lambda url: "portal.example" in url
+        summary = present(
+            real_chrome.summarize_targets(
+                "http://127.0.0.1:9333", lambda url: "portal.example" in url
+            )
         )
 
         assert summary.types == {"page": 2, "service_worker": 1, "browser_ui": 1}
@@ -613,8 +622,10 @@ class TestTargetSummary:
         """Only a web page on another site counts as 'elsewhere'."""
         self._serve(monkeypatch, [{"type": "page", "url": url} for url in urls])
 
-        summary = real_chrome.summarize_targets(
-            "http://127.0.0.1:9333", lambda url: "portal.example" in url
+        summary = present(
+            real_chrome.summarize_targets(
+                "http://127.0.0.1:9333", lambda url: "portal.example" in url
+            )
         )
 
         assert (summary.matching_pages, summary.other_web_pages) == expected
@@ -624,8 +635,10 @@ class TestTargetSummary:
 
         def key(*urls):
             self._serve(monkeypatch, [{"type": "page", "url": url} for url in urls])
-            return real_chrome.summarize_targets(
-                "http://127.0.0.1:9333", lambda url: "portal.example" in url
+            return present(
+                real_chrome.summarize_targets(
+                    "http://127.0.0.1:9333", lambda url: "portal.example" in url
+                )
             ).matching_key
 
         first = key("https://portal.example.invalid/a")
@@ -651,7 +664,7 @@ class TestTargetSummary:
             ],
         )
 
-        summary = real_chrome.summarize_targets("http://127.0.0.1:9333", lambda url: True)
+        summary = present(real_chrome.summarize_targets("http://127.0.0.1:9333", lambda url: True))
 
         assert summary.types == {"page": 1, "other": 2}
         assert summary.matching_pages == 1
@@ -689,7 +702,7 @@ class TestTargetSummary:
         def boom(url):
             raise ValueError("synthetic")
 
-        summary = real_chrome.summarize_targets("http://127.0.0.1:9333", boom)
+        summary = present(real_chrome.summarize_targets("http://127.0.0.1:9333", boom))
 
         assert (summary.types, summary.matching_pages) == ({"page": 1}, 0)
 
@@ -713,7 +726,7 @@ class TestTerminate:
         self._posix(monkeypatch, events)
         proc = _FakeChrome(exits_after=1, events=events)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert events == [
             ("browser", signal.SIGTERM),
@@ -727,7 +740,7 @@ class TestTerminate:
         self._posix(monkeypatch, events)
         proc = _FakeChrome(exits_after=2, events=events)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert events == [
             ("browser", signal.SIGTERM),
@@ -743,7 +756,7 @@ class TestTerminate:
         self._posix(monkeypatch, events)
         proc = _FakeChrome(exits_after=3, events=events)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert events == [
             ("browser", signal.SIGTERM),
@@ -761,7 +774,7 @@ class TestTerminate:
         self._posix(monkeypatch, events)
         proc = _FakeChrome(exits_after=99, events=events)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert proc.waits == 3
         assert "did not exit after SIGKILL" in caplog.text
@@ -778,7 +791,7 @@ class TestTerminate:
         monkeypatch.setattr(real_chrome.os, "getpgid", no_group, raising=False)
         proc = _FakeChrome(exits_after=2, events=events)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert [event[:2] for event in events if event[0] == "browser"] == [
             ("browser", signal.SIGTERM),
@@ -799,7 +812,7 @@ class TestTerminate:
         )
         proc = _FakeChrome(exited=True)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert touched == []
         assert proc.waits == 0
@@ -814,7 +827,7 @@ class TestTerminate:
         monkeypatch.setattr(real_chrome.subprocess, "run", lambda args, **kwargs: runs.append(args))
         proc = _FakeChrome(exits_after=1)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert runs == [["taskkill", "/PID", "4242", "/T"]]
         assert proc.waits == 1
@@ -826,7 +839,7 @@ class TestTerminate:
         monkeypatch.setattr(real_chrome.subprocess, "run", lambda args, **kwargs: runs.append(args))
         proc = _FakeChrome(exits_after=2)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert runs == [
             ["taskkill", "/PID", "4242", "/T"],
@@ -844,7 +857,7 @@ class TestTerminate:
         monkeypatch.setattr(real_chrome.subprocess, "run", boom)
         proc = _FakeChrome(exits_after=3)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert proc.waits == 2
 
@@ -958,7 +971,7 @@ class TestCdpClose:
         self._send(monkeypatch, events)
         proc = _FakeChrome(exits_after=1, events=events)
 
-        real_chrome.terminate_chrome(proc, cdp_url=self.CDP)
+        real_chrome.terminate_chrome(_popen(proc), cdp_url=self.CDP)
 
         assert events == [("cdp-close", self.CDP), ("wait", real_chrome._CDP_CLOSE_EXIT_WAIT_S)]
 
@@ -970,7 +983,7 @@ class TestCdpClose:
         self._send(monkeypatch, events, error=RuntimeError("synthetic detail"))
         proc = _FakeChrome(exits_after=1, events=events)
 
-        real_chrome.terminate_chrome(proc, cdp_url=self.CDP)
+        real_chrome.terminate_chrome(_popen(proc), cdp_url=self.CDP)
 
         assert events == [
             ("cdp-close", self.CDP),
@@ -988,7 +1001,7 @@ class TestCdpClose:
         self._send(monkeypatch, events)
         proc = _FakeChrome(exits_after=2, events=events)
 
-        real_chrome.terminate_chrome(proc, cdp_url=self.CDP)
+        real_chrome.terminate_chrome(_popen(proc), cdp_url=self.CDP)
 
         assert events == [
             ("cdp-close", self.CDP),
@@ -1005,7 +1018,7 @@ class TestCdpClose:
         proc = _FakeChrome(events=[])
 
         try:
-            assert real_chrome.close_via_cdp(proc, self.CDP) is False
+            assert real_chrome.close_via_cdp(_popen(proc), self.CDP) is False
         finally:
             release.set()
 
@@ -1021,7 +1034,7 @@ class TestCdpClose:
         self._send(monkeypatch, events)
         proc = _FakeChrome(exited=True, events=events)
 
-        real_chrome.terminate_chrome(proc, cdp_url=self.CDP)
+        real_chrome.terminate_chrome(_popen(proc), cdp_url=self.CDP)
 
         assert events == []
 
@@ -1033,7 +1046,7 @@ class TestCdpClose:
         self._send(monkeypatch, events)
         proc = _FakeChrome(exits_after=1, events=events)
 
-        real_chrome.terminate_chrome(proc)
+        real_chrome.terminate_chrome(_popen(proc))
 
         assert ("cdp-close", self.CDP) not in events
 
@@ -1048,11 +1061,10 @@ class TestOrphanReclaim:
 
     def _record(self, profile, pid=4242, port=_PORT, owner=_OWNER):
         class _Proc:
-            pass
+            def __init__(self, pid: int) -> None:
+                self.pid = pid
 
-        proc = _Proc()
-        proc.pid = pid
-        real_chrome.record_managed_launch(proc, port=port, profile_dir=profile)
+        real_chrome.record_managed_launch(_popen(_Proc(pid)), port=port, profile_dir=profile)
         pidfile = real_chrome.managed_pidfile(profile)
         record = json.loads(pidfile.read_text())
         if owner is None:
@@ -1077,7 +1089,7 @@ class TestOrphanReclaim:
         """The record names the pid, port, owner and resolved profile; forgetting removes it."""
         profile = self._profile(tmp_path)
 
-        real_chrome.record_managed_launch(_Launched(), port=_PORT, profile_dir=profile)
+        real_chrome.record_managed_launch(_popen(_Launched()), port=_PORT, profile_dir=profile)
         record = json.loads(real_chrome.managed_pidfile(profile).read_text())
         real_chrome.forget_managed_launch(profile, 4242)
 
@@ -1111,7 +1123,9 @@ class TestOrphanReclaim:
         blocker = tmp_path / "not-a-dir"
         blocker.write_text("synthetic")
 
-        real_chrome.record_managed_launch(_Launched(), port=_PORT, profile_dir=blocker / "profile")
+        real_chrome.record_managed_launch(
+            _popen(_Launched()), port=_PORT, profile_dir=blocker / "profile"
+        )
 
         assert "Could not record" in caplog.text
         assert str(tmp_path) not in caplog.text
@@ -1466,7 +1480,7 @@ class TestCmdlineReading:
     def test_proc_argv_matches_whole_arguments_only(self, tmp_path, argv, expected):
         """9223 is not 92230, and a profile path is not a prefix of another."""
         self._write(tmp_path, argv)
-        cmdline = real_chrome.read_proc_cmdline(4242, proc_root=tmp_path)
+        cmdline = present(real_chrome.read_proc_cmdline(4242, proc_root=tmp_path))
 
         matched = all(
             real_chrome._has_whole_arg(cmdline, arg)
@@ -1520,7 +1534,7 @@ class TestCmdlineReading:
         (tmp_path / "4242").mkdir()
         (tmp_path / "4242" / "stat").write_text(stat)
 
-        status = real_chrome.read_proc_status(4242, proc_root=tmp_path)
+        status = present(real_chrome.read_proc_status(4242, proc_root=tmp_path))
 
         assert (status.ppid, status.state) == expected
 
