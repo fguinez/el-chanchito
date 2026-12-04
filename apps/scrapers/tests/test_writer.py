@@ -206,7 +206,7 @@ class _FakeConn:
     def execute(self, sql, params=None):
         self.executed.append((" ".join(sql.split()), params))
         q = " ".join(sql.split())
-        p = params or ()
+        p = tuple(params or ())
         if "SELECT account_id, kind, currency, external_ref, is_active" in q:
             r = self.products[p[-1]]
             return _FakeCursor(
@@ -289,6 +289,7 @@ class _FakeResolveConn:
         if "SELECT p.slug FROM products p" in q:
             return _FakeCursor([(s,) for s in self.taken_slugs])
         if "INSERT INTO products" in q:
+            assert params is not None
             return _FakeCursor((params[0],))
         return _FakeCursor()
 
@@ -793,7 +794,7 @@ class _FakeTxConn:
             raise RuntimeError("current transaction is aborted")
         q = " ".join(sql.split())
         self.executed.append((q, params))
-        p = params or ()
+        p = tuple(params or ())
         if "SELECT id FROM transactions" in q:
             product_id, external_id = p
             for row in self.rows:
@@ -997,6 +998,7 @@ class _DroppingRunConn:
         return False
 
     def execute(self, sql, params=None):
+        assert params is not None
         self.inserted_ids.append(params[0])
         if len(self.inserted_ids) == 1:
             raise psycopg.OperationalError("server closed the connection")
@@ -1374,7 +1376,7 @@ class TestWriteTransactionsPersistedKeys:
         execute = conn.execute
 
         def failing(sql, params=None):
-            if "INSERT" in sql and "bch_op_10000000002" in params:
+            if "INSERT" in sql and "bch_op_10000000002" in (params or ()):
                 raise RuntimeError("synthetic failure")
             return execute(sql, params)
 

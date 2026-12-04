@@ -21,7 +21,7 @@ from uuid import UUID
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from db import writer
@@ -2153,18 +2153,22 @@ class TestAmountMigration:
         # location columns and V027's default_name, which this schema does
         # not have yet.
         with psycopg.connect(unmigrated_db) as conn:
-            (account_id,) = conn.execute(
+            account_id_row = conn.execute(
                 "INSERT INTO accounts (user_id, institution_id) "
                 "SELECT %s, id FROM institutions WHERE slug = 'banchile' "
                 "RETURNING id",
                 (SEEDED_USER_ID,),
             ).fetchone()
-            (product_id,) = conn.execute(
+            assert account_id_row is not None
+            (account_id,) = account_id_row
+            product_id_row = conn.execute(
                 "INSERT INTO products (account_id, name, slug, kind, currency) "
                 "VALUES (%s, 'Banco de Chile - checking', "
                 "'banco-de-chile-checking', 'checking', 'CLP') RETURNING id",
                 (account_id,),
             ).fetchone()
+            assert product_id_row is not None
+            (product_id,) = product_id_row
             for txn in legacy:
                 conn.execute(
                     "INSERT INTO transactions (product_id, description, amount, "
@@ -2182,7 +2186,7 @@ class TestAmountMigration:
 
         apply_migrations(unmigrated_db)
 
-        with psycopg.connect(unmigrated_db, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(unmigrated_db, row_factory=dict_row) as conn:
             column = conn.execute(
                 "SELECT data_type, numeric_precision, numeric_scale "
                 "FROM information_schema.columns "
@@ -2221,18 +2225,22 @@ class TestBillingStatusMigration:
         # Staged with SQL of that era: the writer now also writes V044's
         # columns, which this schema does not have yet.
         with psycopg.connect(unmigrated_db) as conn:
-            (account_id,) = conn.execute(
+            account_id_row = conn.execute(
                 "INSERT INTO accounts (user_id, institution_id) "
                 "SELECT %s, id FROM institutions WHERE slug = 'banchile' "
                 "RETURNING id",
                 (SEEDED_USER_ID,),
             ).fetchone()
-            (product_id,) = conn.execute(
+            assert account_id_row is not None
+            (account_id,) = account_id_row
+            product_id_row = conn.execute(
                 "INSERT INTO products (account_id, name, slug, kind, currency) "
                 "VALUES (%s, 'Banco de Chile - credit_card', "
                 "'banco-de-chile-credit-card', 'credit_card', 'CLP') RETURNING id",
                 (account_id,),
             ).fetchone()
+            assert product_id_row is not None
+            (product_id,) = product_id_row
             conn.execute(
                 "INSERT INTO transactions (product_id, description, amount, "
                 "transaction_date, source, external_id) "
@@ -2243,7 +2251,7 @@ class TestBillingStatusMigration:
 
         apply_migrations(unmigrated_db)
 
-        with psycopg.connect(unmigrated_db, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(unmigrated_db, row_factory=dict_row) as conn:
             stored = conn.execute(
                 "SELECT billing_status, statement_date FROM transactions"
             ).fetchone()
@@ -2251,7 +2259,7 @@ class TestBillingStatusMigration:
         # The next scrape fills it: here the billed leg adopts the row.
         inserted = upsert_transactions([_card_txn(billing_status="billed", statement_date=_CLOSED)])
         assert inserted == 0
-        with psycopg.connect(unmigrated_db, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(unmigrated_db, row_factory=dict_row) as conn:
             rows = conn.execute(
                 "SELECT external_id, billing_status, statement_date FROM transactions"
             ).fetchall()
@@ -2313,7 +2321,7 @@ class TestStockKindMigration:
         is_active=True,
     ):
         """One product at Fintual plus its snapshot payloads, one day apart."""
-        (product_id,) = conn.execute(
+        product_id_row = conn.execute(
             "INSERT INTO products (account_id, name, slug, kind, currency, "
             "external_ref, attributes, metrics, current_balance, is_active) "
             "SELECT a.id, %s, %s, %s, %s, %s, %s, %s, %s, %s FROM accounts a "
@@ -2331,6 +2339,8 @@ class TestStockKindMigration:
                 is_active,
             ),
         ).fetchone()
+        assert product_id_row is not None
+        (product_id,) = product_id_row
         for n, payload in enumerate(snapshots):
             conn.execute(
                 "INSERT INTO product_snapshots (product_id, balance, metrics, as_of) "
@@ -2345,7 +2355,7 @@ class TestStockKindMigration:
         return product_id
 
     def _state(self, dsn):
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(dsn, row_factory=dict_row) as conn:
             products = {
                 row["id"]: row
                 for row in conn.execute(
@@ -2404,7 +2414,7 @@ class TestStockKindMigration:
 
         apply_migrations(unmigrated_db)
         # Re-running the statements finds nothing left to move.
-        migration = (MIGRATIONS_DIR / "V039__stock_product_kind.sql").read_text(encoding="utf-8")
+        migration = (MIGRATIONS_DIR / "V039__stock_product_kind.sql").read_bytes()
         with psycopg.connect(unmigrated_db) as conn:
             conn.execute(migration)
 
@@ -2437,7 +2447,7 @@ class TestStockKindMigration:
                 metrics=StockMetrics(nav=1234.56, units=2.5),
             )
         )
-        with psycopg.connect(unmigrated_db, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(unmigrated_db, row_factory=dict_row) as conn:
             refs = sorted((row["kind"], row["external_ref"]) for row in _products(conn, "fintual"))
         assert refs == [
             ("investment", "1001"),

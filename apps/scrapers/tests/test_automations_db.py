@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from db import writer
@@ -1144,13 +1144,17 @@ class TestMigrationFromRulesAndAliases:
 
     def test_categories_and_display_are_unchanged(self, unmigrated_db):
         apply_migrations(unmigrated_db, before="V052")
-        with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(
+            unmigrated_db, autocommit=True, row_factory=dict_row
+        ) as conn:
             product = self._stage(conn)
             old_rows, old_probes = self._old_view(conn)
 
         apply_migrations(unmigrated_db)
 
-        with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(
+            unmigrated_db, autocommit=True, row_factory=dict_row
+        ) as conn:
             new_rows = {
                 row["id"]: (row["category_id"], row["shown"])
                 for row in conn.execute(
@@ -1160,7 +1164,7 @@ class TestMigrationFromRulesAndAliases:
             }
             new_probes = {probe: _txn(conn, product, probe)["category_id"] for probe in self.PROBES}
             presets = {row["preset"] for row in conn.execute("SELECT preset FROM automations")}
-            count = conn.execute("SELECT count(*) AS n FROM automations").fetchone()["n"]
+            count_row = conn.execute("SELECT count(*) AS n FROM automations").fetchone()
             leftovers = conn.execute(
                 "SELECT to_regclass('category_rules') AS r, to_regclass('description_aliases') AS a, "
                 "to_regproc('category_for_description') AS c, to_regproc('alias_for_transaction') AS f"
@@ -1171,17 +1175,23 @@ class TestMigrationFromRulesAndAliases:
         assert old_probes["  uber eats  "] is not None
         assert old_probes["UBER *TRIP"] is not None
         assert presets == {"category", "alias"}
-        assert count == 9
+        assert count_row is not None
+        assert count_row["n"] == 9
+        assert leftovers is not None
         assert set(leftovers.values()) == {None}
 
     def test_provenance_marks_rule_and_alias_values(self, unmigrated_db):
         apply_migrations(unmigrated_db, before="V052")
-        with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(
+            unmigrated_db, autocommit=True, row_factory=dict_row
+        ) as conn:
             self._stage(conn)
 
         apply_migrations(unmigrated_db)
 
-        with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(
+            unmigrated_db, autocommit=True, row_factory=dict_row
+        ) as conn:
             rows = {
                 (row["description"], float(row["amount"])): row
                 for row in conn.execute("SELECT * FROM transactions")
