@@ -64,12 +64,10 @@ def statement_dates_by_key(statements: list[LiderStatement]) -> dict[str, dateti
     """Each listed movement's key -> the closing date of the OLDEST statement
     listing it (an installment purchase stays on its first statement)."""
     dates: dict[str, datetime.date] = {}
-    for statement in sorted(
-        (s for s in statements if s.closing_date is not None),
-        key=lambda s: s.closing_date,
-    ):
+    closed = [(s.closing_date, s) for s in statements if s.closing_date is not None]
+    for closing_date, statement in sorted(closed, key=lambda pair: pair[0]):
         for tx_date, amount in statement.movements:
-            dates.setdefault(movement_external_id(tx_date, amount), statement.closing_date)
+            dates.setdefault(movement_external_id(tx_date, amount), closing_date)
     return dates
 
 

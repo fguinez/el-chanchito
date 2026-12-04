@@ -42,7 +42,7 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Iterable, Iterator, Mapping, MutableMapping
+from collections.abc import Generator, Iterable, Mapping, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -218,6 +218,8 @@ class CredentialKey:
                 + b"\n".join(lines)
                 + b"\n-----END PRIVATE KEY-----\n"
             )
+        if not isinstance(self.private_key, X25519PrivateKey):
+            raise CredentialKeyError("an X-Wing key is written from its seed")
         return self.private_key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
@@ -538,7 +540,7 @@ class KeyFile:
         return True
 
     @contextmanager
-    def lock(self) -> Iterator[None]:
+    def lock(self) -> Generator[None]:
         """An exclusive lock on `<file>.lock` (no-op where flock is missing)."""
         try:
             import fcntl
