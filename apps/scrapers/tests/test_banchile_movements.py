@@ -8,6 +8,7 @@ fabricated (see the repo's personal-data policy).
 """
 
 import datetime
+import re
 import time
 from contextlib import contextmanager
 from decimal import Decimal
@@ -56,6 +57,7 @@ from scrapers.base import (
     TransactionLocation,
 )
 from scrapers.institutions.banchile import billing_of, external_id_for
+from tests.narrowing import present
 
 # --- Synthetic payload builders ------------------------------------------------
 
@@ -788,7 +790,7 @@ class TestDedupeMovements:
             source="checking",
             product_kind="checking",
             description="TRANSFERENCIA DE TERCERO",
-            amount=1000000,
+            amount=Decimal(1000000),
             transaction_date=datetime.date(2026, 8, 20),
             operation_id=operation_id,
             fingerprint=fingerprint,
@@ -931,6 +933,7 @@ class TestUnbilledSurface:
         page = _FakeCardPage({"listaMovNoFactur": [_unbilled_row(), _unbilled_row(monto=2500000)]})
 
         found = _read_card_unbilled(page, attempt=0)
+        assert found is not None
 
         assert [m.amount for m in found] == [-999999, -2500000]
 
@@ -1055,7 +1058,9 @@ class TestBilledSigns:
 class TestDropUnbilledDuplicates:
     """A charge visible on both card legs in one scrape must yield one row."""
 
-    def _card(self, source, amount=-999999, operation_id=None, fingerprint=("a",)):
+    def _card(
+        self, source, amount: Decimal = Decimal(-999999), operation_id=None, fingerprint=("a",)
+    ):
         return BanChileMovement(
             source=source,
             product_kind="credit_card",
@@ -1091,7 +1096,7 @@ class TestDropUnbilledDuplicates:
 
     def test_a_different_amount_is_a_different_charge(self):
         movements = [
-            self._card("card_unbilled", amount=-2500000, fingerprint=("fp",)),
+            self._card("card_unbilled", amount=Decimal(-2500000), fingerprint=("fp",)),
             self._card("card_billed", operation_id="2008 12345678"),
         ]
 
@@ -1103,7 +1108,7 @@ class TestDropUnbilledDuplicates:
                 source="checking",
                 product_kind="checking",
                 description="TRANSFERENCIA DE TERCERO",
-                amount=-999999,
+                amount=Decimal(-999999),
                 transaction_date=datetime.date(2026, 8, 20),
                 fingerprint=("a", "b"),
             ),
@@ -1571,7 +1576,7 @@ class TestInternationalSurface:
     def test_captures_the_spas_international_statement(self):
         page = _FakeCardPage(_intl_payload(compras=[_intl_row()]), self._FRAGMENT)
 
-        found = _read_card_billed_usd(page, attempt=0).movements
+        found = present(_read_card_billed_usd(page, attempt=0)).movements
 
         assert [(m.currency, m.amount) for m in found] == [("USD", Decimal("-1234.56"))]
 
@@ -1654,22 +1659,26 @@ class TestStatementSummary:
         summary = parse_statement_summary(
             _statement_payload(facturado=999999.4, minimo=99999.6), "CLP"
         )
+        assert summary is not None
         assert (summary.billed_amount, summary.minimum_payment) == (999999.0, 100000.0)
 
     def test_the_usd_statement_has_no_minimum_payment(self):
         summary = parse_statement_summary(_statement_payload(facturado=1234.56, minimo=None), "USD")
+        assert summary is not None
         assert summary.currency == "USD"
         assert summary.billed_amount == 1234.56
         assert summary.minimum_payment is None
 
     def test_usd_figures_keep_their_cents(self):
         summary = parse_statement_summary(_statement_payload(facturado=12.3), "USD")
+        assert summary is not None
         assert summary.billed_amount == 12.3
 
     def test_a_garbled_secondary_date_is_none(self):
         summary = parse_statement_summary(
             _statement_payload(proxima="pronto", vencimiento=None), "CLP"
         )
+        assert summary is not None
         assert summary.statement_date == datetime.date(2026, 8, 5)
         assert summary.next_statement_date is None
         assert summary.payment_due_date is None
@@ -1678,6 +1687,7 @@ class TestStatementSummary:
         summary = parse_statement_summary(
             _statement_payload(facturado="999.999", minimo=True), "CLP"
         )
+        assert summary is not None
         assert (summary.billed_amount, summary.minimum_payment) == (None, None)
 
     def test_no_closing_date_is_no_statement(self):
@@ -1773,6 +1783,7 @@ class TestStatementOrder:
             "CLP",
             missing=1,
         )
+        assert read.statement is not None
         assert read.statement.statement_date == datetime.date(2026, 8, 5)
         assert not read.statement.leg_complete
 
@@ -1807,6 +1818,8 @@ class TestStatementOrder:
         )
 
         found = _read_card_billed(page, attempt=0)
+        assert found is not None
+        assert found.statement is not None
 
         assert len(found.movements) == 1
         assert found.statement.currency == "CLP"
@@ -1886,6 +1899,7 @@ class TestCardLocation:
         row = _intl_row(pais="")
         row["codigoPais"] = "XX"
         (movement,) = parse_international_billed_movements(_intl_payload(compras=[row]))
+        assert movement.location is not None
         assert movement.location.country == "XX"
 
     def test_blank_fields_mean_no_location(self):
@@ -1967,6 +1981,7 @@ class TestMergeLocations:
         fallback = TransactionLocation(latitude=-34.0, longitude=-71.0)
         assert merge_locations(primary, fallback) == primary
         merged = merge_locations(TransactionLocation(city="X"), fallback)
+        assert merged is not None
         assert (merged.latitude, merged.longitude) == (-34.0, -71.0)
 
 
@@ -2207,6 +2222,9 @@ class _FakeDialogPage:
     the dialog.
     """
 
+    # Set only by tests that check the page keyboard is never pressed.
+    keyboard: MagicMock
+
     def __init__(
         self,
         options=("(USD)", "(CLP)"),
@@ -2346,8 +2364,8 @@ class _FakeDialogPage:
                 self._tick_auto_fetch(advance=False)
         return _FakeHandle(None)
 
-    def get_by_role(self, role, name=None):
-        assert role == "button" and name.search("SELECCIONAR OTRA CUENTA")
+    def get_by_role(self, role, name: re.Pattern[str] | None = None):
+        assert role == "button" and name is not None and name.search("SELECCIONAR OTRA CUENTA")
         return _DialogLocator(self, _REOPEN)
 
     def _tick_auto_fetch(self, advance=True):
@@ -2357,11 +2375,12 @@ class _FakeDialogPage:
             self.auto_fetch_in -= 1
         if self.auto_fetch_in <= 0:
             self.auto_fetch_in = None
+            auto_request = present(self.auto_request)
             if self.auto_fetch_fails:
                 for handler in list(self.handlers.get("requestfailed", [])):
-                    handler(self.auto_request[2])
+                    handler(auto_request[2])
                 return
-            self.fire_cartola(*self.auto_request)
+            self.fire_cartola(*auto_request)
 
     def click_reopen(self, timeout_ms=0):
         self.reopen_clicks += 1
@@ -2443,6 +2462,7 @@ class TestDialogSteps:
         page = _FakeDialogPage(cartolas={"CLP": {"movimientos": [_cartola_row()]}})
 
         found = movements_mod._read_checking_movements(page, attempt=0)
+        assert found is not None
 
         assert page.chosen == "CLP"
         assert page.picked == 0
@@ -2453,6 +2473,7 @@ class TestDialogSteps:
         page = _FakeDialogPage(remembered=True, cartolas={"CLP": {"movimientos": [_cartola_row()]}})
 
         found = movements_mod._read_checking_movements(page, attempt=0)
+        assert found is not None
 
         assert page.reopen_clicks == 1
         assert [m.currency for m in found] == ["CLP"]
@@ -2466,6 +2487,7 @@ class TestDialogSteps:
         )
 
         found = movements_mod._read_checking_movements(page, attempt=0)
+        assert found is not None
 
         assert page.reopen_clicks == 1  # the first drive found the dialog open
         assert [m.fingerprint[1] for m in found] == ["2.500.000", "999.999"]
@@ -2473,7 +2495,7 @@ class TestDialogSteps:
     def test_the_usd_drive_after_the_clp_one_reopens_the_dialog(self):
         page = _FakeDialogPage(cartolas={"CLP": {"movimientos": [_cartola_row()]}})
 
-        assert len(movements_mod._read_checking_movements(page, attempt=0)) == 1
+        assert len(present(movements_mod._read_checking_movements(page, attempt=0))) == 1
         assert _read_usd_dialog(page) == []
         assert (page.reopen_clicks, page.chosen, page.picked) == (1, "USD", 0)
 
@@ -2505,7 +2527,7 @@ class TestDialogSteps:
     def test_a_clp_cartola_is_never_read_as_the_usd_one(self, caplog):
         """Aceptar answered only by the remembered CLP account's cartola."""
         page = _FakeDialogPage(cartolas={"CLP": {"movimientos": [_cartola_row()]}})
-        assert len(movements_mod._read_checking_movements(page, attempt=0)) == 1
+        assert len(present(movements_mod._read_checking_movements(page, attempt=0))) == 1
         page.accept_answers_remembered = True
 
         with caplog.at_level("INFO", logger=movements_mod.__name__):
@@ -2679,7 +2701,7 @@ class TestDialogSteps:
         page = _FakeDialogPage(
             payload_moneda=False, cartolas={"CLP": {"movimientos": [_cartola_row()]}}
         )
-        assert len(movements_mod._read_checking_movements(page, attempt=0)) == 1
+        assert len(present(movements_mod._read_checking_movements(page, attempt=0))) == 1
         page.accept_answers_remembered = True
 
         with caplog.at_level("INFO", logger=movements_mod.__name__):
@@ -2689,7 +2711,7 @@ class TestDialogSteps:
 
     def test_a_stale_cartola_costs_a_short_grace_not_the_budget(self):
         page = _FakeDialogPage(cartolas={"CLP": {"movimientos": [_cartola_row()]}})
-        assert len(movements_mod._read_checking_movements(page, attempt=0)) == 1
+        assert len(present(movements_mod._read_checking_movements(page, attempt=0))) == 1
         page.accept_answers_remembered = True
         started = _CLOCK.now
 
@@ -2707,6 +2729,7 @@ class TestDialogSteps:
 
         with caplog.at_level("WARNING", logger=movements_mod.__name__):
             found = movements_mod._read_checking_movements(page, attempt=0)
+            assert found is not None
 
         assert len(found) == 1
         assert "re-opened an account already read at radio 2 of 2" in caplog.text
@@ -2940,6 +2963,7 @@ class TestUsdCheckingSurface:
         page = _FakeDialogPage(cartolas={"USD": _usd_cartola([_usd_cartola_row()])})
 
         found = movements_mod._read_usd_checking_movements(page, attempt=0)
+        assert found is not None
 
         assert [(m.currency, m.amount) for m in found] == [("USD", Decimal("-1234.56"))]
 

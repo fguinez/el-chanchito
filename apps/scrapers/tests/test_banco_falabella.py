@@ -8,6 +8,7 @@ scraper legs run against a faked `fetch_session`.
 """
 
 import asyncio
+import dataclasses
 import os
 from datetime import date
 from decimal import Decimal
@@ -18,6 +19,14 @@ import pytest
 os.environ.setdefault("BANCO_FALABELLA_RUT", "00.000.000-0")
 os.environ.setdefault("BANCO_FALABELLA_PASSWORD", "synthetic-password")
 
+from product_model import (
+    CheckingAttributes,
+    CheckingMetrics,
+    CreditCardAttributes,
+    CreditCardMetrics,
+    LineOfCreditAttributes,
+    LineOfCreditMetrics,
+)
 from scrapers.backends import banco_falabella_web as web
 from scrapers.backends.banco_falabella_web import (
     BancoFalabellaLoginError,
@@ -34,6 +43,7 @@ from scrapers.institutions.banco_falabella import (
     checking_external_id_for,
     external_id_for,
 )
+from tests.narrowing import attributes_as, metrics_as, present
 
 # The dashboard product card innerText (synthetic). Each cupo amount is the line
 # BEFORE its label; the Avance "Monto disponible" line is a cash-advance figure
@@ -103,24 +113,22 @@ def _cc_row(
 
 
 def _checking(**overrides) -> RawCheckingBalance:
-    values = dict(
+    checking = RawCheckingBalance(
         account_number="00-000-00000-01",
         available=Decimal(999_999),
         accounting=Decimal(1_000_000),
     )
-    values.update(overrides)
-    return RawCheckingBalance(**values)
+    return dataclasses.replace(checking, **overrides)
 
 
 def _line(**overrides) -> RawLineBalance:
-    values = dict(
+    line = RawLineBalance(
         limit=Decimal(2_500_000),
         owed=Decimal(1_000_000),
         available=Decimal(999_999),
         daily_rate_pct=Decimal("1.23"),
     )
-    values.update(overrides)
-    return RawLineBalance(**values)
+    return dataclasses.replace(line, **overrides)
 
 
 def _row(
@@ -135,7 +143,7 @@ def _row(
 
 
 def _balance(**overrides) -> RawBalance:
-    values = dict(
+    balance = RawBalance(
         name="CMR Mastercard",
         last4="1234",
         brand="Mastercard",
@@ -143,8 +151,7 @@ def _balance(**overrides) -> RawBalance:
         owed=Decimal(999_999),
         available=Decimal(1_500_001),
     )
-    values.update(overrides)
-    return RawBalance(**values)
+    return dataclasses.replace(balance, **overrides)
 
 
 def _session(**overrides) -> FalabellaSession:
@@ -162,9 +169,8 @@ def _session(**overrides) -> FalabellaSession:
         ],
         "billed",
     )
-    values = dict(balance=_balance(), movements=movements, warnings=[])
-    values.update(overrides)
-    return FalabellaSession(**values)
+    session = FalabellaSession(balance=_balance(), movements=movements, warnings=[])
+    return dataclasses.replace(session, **overrides)
 
 
 class TestParseClp:
@@ -577,7 +583,7 @@ class TestReadBilled:
         monkeypatch.setattr(web, "_read_surface", lambda page, label, feed, previous: [_row()])
         page = _CardDetailPage([_STATEMENT_SELECT], _BILLED_TEXTS, late=2)
 
-        movements, statement = web._read_billed(page, None, [])
+        movements, statement = web._read_billed(page, web._MovementsFeed(), [])
 
         closing = date(2025, 3, 20)
         assert statement == RawStatement(
@@ -592,7 +598,7 @@ class TestReadBilled:
         monkeypatch.setattr(web, "_read_surface", lambda page, label, feed, previous: [_row()])
         page = _CardDetailPage([_PERSONA_SELECT], _BILLED_TEXTS)
 
-        movements, statement = web._read_billed(page, None, [])
+        movements, statement = web._read_billed(page, web._MovementsFeed(), [])
 
         assert statement.statement_date == date(2025, 3, 20)
         assert [m.statement_date for m in movements] == [date(2025, 3, 20)]
@@ -602,7 +608,7 @@ class TestReadBilled:
         monkeypatch.setattr(web, "_read_surface", lambda page, label, feed, previous: [_row()])
         page = _CardDetailPage([_PERSONA_SELECT], ["Pagar"])
 
-        movements, statement = web._read_billed(page, None, [])
+        movements, statement = web._read_billed(page, web._MovementsFeed(), [])
 
         assert statement == RawStatement()
         assert [(m.billed, m.statement_date) for m in movements] == [(True, None)]
@@ -613,7 +619,7 @@ class TestReadBilled:
         warnings = []
         page = _CardDetailPage([_STATEMENT_SELECT], _BILLED_TEXTS)
 
-        assert web._read_billed(page, None, warnings) == ([], RawStatement())
+        assert web._read_billed(page, web._MovementsFeed(), warnings) == ([], RawStatement())
         assert warnings == ["Banco Falabella: billed movements surface never loaded"]
 
 
@@ -644,8 +650,7 @@ class TestCardMovementsStatement:
 
         monkeypatch.setattr(web, "_open_card_detail", lambda page: True)
         monkeypatch.setattr(web, "_read_surface", read_surface)
-        feed = SimpleNamespace(mark=lambda: 0)
-        return web._read_card_movements(page, feed, [])
+        return web._read_card_movements(page, web._MovementsFeed(), [])
 
     def test_the_unbilled_tab_gives_the_next_closing(self, monkeypatch):
         movements, statement = self._read(monkeypatch, _UNBILLED_TEXTS)
@@ -665,9 +670,7 @@ class TestCardMovementsStatement:
         monkeypatch.setattr(web, "_open_card_detail", lambda page: False)
         warnings = []
 
-        result = web._read_card_movements(
-            _TabbedCardPage([]), SimpleNamespace(mark=lambda: 0), warnings
-        )
+        result = web._read_card_movements(_TabbedCardPage([]), web._MovementsFeed(), warnings)
 
         assert result == ([], RawStatement())
         assert warnings == ["Banco Falabella: could not open the card detail"]
@@ -845,15 +848,14 @@ class TestCheckingMovementsFromRows:
 
 
 def _cc_movement(**overrides) -> RawCheckingMovement:
-    values = dict(
+    movement = RawCheckingMovement(
         transaction_date=date(2025, 3, 15),
         description="TRANSFERENCIA SINTETICA",
         amount=Decimal(1_000_000),
         currency="CLP",
         balance=Decimal(2_500_000),
     )
-    values.update(overrides)
-    return RawCheckingMovement(**values)
+    return dataclasses.replace(movement, **overrides)
 
 
 class TestCheckingExternalId:
@@ -940,8 +942,8 @@ class TestReadOtherProducts:
 
         checking, line = web._read_other_products(page, warnings)
 
-        assert checking.available == Decimal(999_999)
-        assert line.available == Decimal(999_999)
+        assert present(checking).available == Decimal(999_999)
+        assert present(line).available == Decimal(999_999)
         assert page.waits == 1
         assert warnings == []
 
@@ -1140,11 +1142,11 @@ class TestReadSession:
 
         session = web.read_session(_SessionPage())
 
-        assert session.balance.available == Decimal(1_500_001)
+        assert present(session.balance).available == Decimal(1_500_001)
         assert session.movements == card_movements
         assert session.checking == _checking()
         assert session.checking_movements == []
-        assert session.line.daily_rate_pct == Decimal("1.23")
+        assert present(session.line).daily_rate_pct == Decimal("1.23")
         assert session.warnings == [
             "Banco Falabella: reading the checking account detail failed (RuntimeError)"
         ]
@@ -1171,16 +1173,24 @@ class TestReadSession:
         ]
 
 
+@dataclasses.dataclass
+class _FetchCalls:
+    """How often the faked `fetch_session` ran, and its `headless` per call."""
+
+    n: int = 0
+    headless: list[bool] = dataclasses.field(default_factory=list)
+
+
 class TestScraperLegs:
     def setup_method(self):
         self.scraper = BancoFalabellaScraper()
 
     def _install(self, monkeypatch, result=None, exc=None):
-        calls = {"n": 0, "headless": []}
+        calls = _FetchCalls()
 
         async def fake_fetch_session(rut, password, *, headless=True):
-            calls["n"] += 1
-            calls["headless"].append(headless)
+            calls.n += 1
+            calls.headless.append(headless)
             if exc is not None:
                 raise exc
             return result
@@ -1195,7 +1205,7 @@ class TestScraperLegs:
         transactions = asyncio.run(self.scraper.scrape_transactions())
         products = asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 1
+        assert calls.n == 1
         assert len(transactions) == 2
         assert len(products.products) == 1
 
@@ -1213,11 +1223,13 @@ class TestScraperLegs:
         )
         assert product.external_ref is None
         assert product.name == "CMR Mastercard"
-        assert product.metrics.available == 1_500_001
-        assert product.metrics.limit == 2_500_000
-        assert product.metrics.owed == 999_999
-        assert product.attributes.last4 == "1234"
-        assert product.attributes.brand == "Mastercard"
+        metrics = metrics_as(product, CreditCardMetrics)
+        attributes = attributes_as(product, CreditCardAttributes)
+        assert metrics.available == 1_500_001
+        assert metrics.limit == 2_500_000
+        assert metrics.owed == 999_999
+        assert attributes.last4 == "1234"
+        assert attributes.brand == "Mastercard"
 
     def test_transactions_land_on_the_card(self, monkeypatch):
         """Every transaction matches the singleton and is signed."""
@@ -1305,15 +1317,17 @@ class TestScraperLegs:
         asyncio.run(self.scraper.scrape_transactions())
         (card,) = asyncio.run(self.scraper.scrape_products()).products
 
-        assert card.metrics.statement_date == date(2025, 3, 20)
-        assert card.metrics.next_statement_date == date(2025, 4, 20)
-        assert card.metrics.payment_due_date == date(2025, 4, 5)
-        assert card.metrics.billed_amount == 1_000_000
-        assert card.metrics.minimum_payment == 999_999
-        assert (card.attributes.statement_day, card.attributes.due_day) == (20, 5)
+        metrics = metrics_as(card, CreditCardMetrics)
+        attributes = attributes_as(card, CreditCardAttributes)
+        assert metrics.statement_date == date(2025, 3, 20)
+        assert metrics.next_statement_date == date(2025, 4, 20)
+        assert metrics.payment_due_date == date(2025, 4, 5)
+        assert metrics.billed_amount == 1_000_000
+        assert metrics.minimum_payment == 999_999
+        assert (attributes.statement_day, attributes.due_day) == (20, 5)
         # The cupo figures and card identity are untouched.
-        assert card.metrics.available == 1_500_001
-        assert card.attributes.last4 == "1234"
+        assert metrics.available == 1_500_001
+        assert attributes.last4 == "1234"
 
     def test_a_partial_statement_fills_only_what_was_read(self, monkeypatch):
         statement = RawStatement(statement_date=date(2025, 3, 20))
@@ -1322,10 +1336,12 @@ class TestScraperLegs:
         asyncio.run(self.scraper.scrape_transactions())
         (card,) = asyncio.run(self.scraper.scrape_products()).products
 
-        assert card.metrics.statement_date == date(2025, 3, 20)
-        assert card.metrics.payment_due_date is None
-        assert card.metrics.billed_amount is None
-        assert (card.attributes.statement_day, card.attributes.due_day) == (20, None)
+        metrics = metrics_as(card, CreditCardMetrics)
+        attributes = attributes_as(card, CreditCardAttributes)
+        assert metrics.statement_date == date(2025, 3, 20)
+        assert metrics.payment_due_date is None
+        assert metrics.billed_amount is None
+        assert (attributes.statement_day, attributes.due_day) == (20, None)
 
     def test_no_statement_leaves_the_card_without_one(self, monkeypatch):
         self._install(monkeypatch, result=_session())
@@ -1333,9 +1349,11 @@ class TestScraperLegs:
         asyncio.run(self.scraper.scrape_transactions())
         (card,) = asyncio.run(self.scraper.scrape_products()).products
 
-        assert card.metrics.statement_date is None
-        assert card.metrics.billed_amount is None
-        assert (card.attributes.statement_day, card.attributes.due_day) == (None, None)
+        metrics = metrics_as(card, CreditCardMetrics)
+        attributes = attributes_as(card, CreditCardAttributes)
+        assert metrics.statement_date is None
+        assert metrics.billed_amount is None
+        assert (attributes.statement_day, attributes.due_day) == (None, None)
 
     def test_products_alone_drives_once(self, monkeypatch):
         """Called on its own, the products leg logs in itself."""
@@ -1343,7 +1361,7 @@ class TestScraperLegs:
 
         products = asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 1
+        assert calls.n == 1
         assert products.warnings == ["w"]
 
     def test_cache_resets_between_cycles(self, monkeypatch):
@@ -1354,7 +1372,7 @@ class TestScraperLegs:
             asyncio.run(self.scraper.scrape_transactions())
             asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 2
+        assert calls.n == 2
 
     def test_failed_login_not_retried_by_products(self, monkeypatch):
         """The products leg re-raises the cached error without a second login."""
@@ -1365,7 +1383,7 @@ class TestScraperLegs:
         with pytest.raises(BancoFalabellaLoginError):
             asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 1
+        assert calls.n == 1
 
     def test_partial_coverage_reaches_products_warnings(self, monkeypatch):
         """A surface that failed in the transactions drive surfaces as a warning."""
@@ -1409,9 +1427,11 @@ class TestScraperLegs:
 
         assert product.kind == "checking"
         assert product.name == "Cuenta Corriente"
-        assert product.metrics.balance == 999_999
-        assert product.metrics.accounting_balance == 1_000_000
-        assert product.attributes.account_number == "00-000-00000-01"
+        metrics = metrics_as(product, CheckingMetrics)
+        attributes = attributes_as(product, CheckingAttributes)
+        assert metrics.balance == 999_999
+        assert metrics.accounting_balance == 1_000_000
+        assert attributes.account_number == "00-000-00000-01"
 
     def test_line_product(self, monkeypatch):
         """The línea cupos map through and the daily rate stays as quoted."""
@@ -1421,13 +1441,15 @@ class TestScraperLegs:
 
         assert product.kind == "line_of_credit"
         assert product.name == "Línea de Crédito"
-        assert (product.metrics.available, product.metrics.limit, product.metrics.owed) == (
+        metrics = metrics_as(product, LineOfCreditMetrics)
+        attributes = attributes_as(product, LineOfCreditAttributes)
+        assert (metrics.available, metrics.limit, metrics.owed) == (
             999_999,
             2_500_000,
             1_000_000,
         )
-        assert product.attributes.daily_interest_rate_pct == 1.23
-        assert product.attributes.interest_rate_pct is None
+        assert attributes.daily_interest_rate_pct == 1.23
+        assert attributes.interest_rate_pct is None
 
     def test_line_without_its_rate_still_emits(self, monkeypatch):
         """A línea whose detail was not read keeps its balances; the rate is None."""
@@ -1435,8 +1457,10 @@ class TestScraperLegs:
 
         product = asyncio.run(self.scraper.scrape_products()).products[1]
 
-        assert product.metrics.available == 999_999
-        assert product.attributes.daily_interest_rate_pct is None
+        metrics = metrics_as(product, LineOfCreditMetrics)
+        attributes = attributes_as(product, LineOfCreditAttributes)
+        assert metrics.available == 999_999
+        assert attributes.daily_interest_rate_pct is None
 
     @pytest.mark.parametrize(
         "overrides",
@@ -1504,7 +1528,7 @@ class TestScraperLegs:
 
         asyncio.run(BancoFalabellaScraper().scrape_transactions())
 
-        assert calls["headless"] == [expected]
+        assert calls.headless == [expected]
 
 
 class _OkBox:
@@ -1643,16 +1667,17 @@ def _table(*rows):
 _NO_TABLE = {"found": False, "rows": []}
 
 
-class _ScriptedFeed:
+class _ScriptedFeed(web._MovementsFeed):
     """A movements feed whose load state is scripted per poll (the last one sticks)."""
 
-    def __init__(self, states):
+    def __init__(self, states: list[str | None]) -> None:
+        super().__init__()
         self.states = list(states)
 
-    def mark(self):
+    def mark(self) -> int:
         return 0
 
-    def state(self, since):
+    def state(self, since: int) -> str | None:
         return self.states.pop(0) if len(self.states) > 1 else self.states[0]
 
 
