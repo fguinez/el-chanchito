@@ -10,6 +10,7 @@ import os
 import threading
 import time
 from datetime import timedelta
+from typing import LiteralString, cast
 
 import psycopg
 import pytest
@@ -20,7 +21,7 @@ from credential_manager import (
     reset_key_file,
     rotate_key_file,
 )
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
 
 from db import credentials as db_credentials
 from db.credentials import KeyRingConflict, fetch_sealed_credentials, sync_key
@@ -35,6 +36,7 @@ from scrapers.credentials import (
 )
 from tests.conftest import MIGRATIONS_DIR, apply_migrations
 from tests.fakes_credentials import make_v1_key
+from tests.narrowing import present
 
 HOST, USER = "imap.gmail.com", "user@example.com"
 V1_SCHEME = "hpke-x25519-sha256-aes256gcm-v1"
@@ -114,7 +116,7 @@ def test_v049_turns_the_singleton_into_the_active_key(unmigrated_db):
     migration = next(MIGRATIONS_DIR.glob("V049__*.sql"))
     with psycopg.connect(unmigrated_db) as conn:
         # Idempotent: a second run changes nothing.
-        conn.execute(migration.read_text(encoding="utf-8"))
+        conn.execute(cast(LiteralString, migration.read_text(encoding="utf-8")))
         rows = conn.execute(
             "SELECT key_id, status, created_at::text, retired_at FROM credential_keys"
         ).fetchall()
@@ -127,7 +129,7 @@ def test_v049_turns_the_singleton_into_the_active_key(unmigrated_db):
             )
         }
         assert "id" not in columns and "updated_at" not in columns
-        (n,) = conn.execute("SELECT count(*) FROM institution_credentials").fetchone()
+        (n,) = present(conn.execute("SELECT count(*) FROM institution_credentials").fetchone())
         assert n == 1
 
 
@@ -149,7 +151,7 @@ def test_v050_ties_the_public_key_length_to_the_algorithm(unmigrated_db):
         " VALUES (%s, %s, %s, 'retired', now())"
     )
     with psycopg.connect(unmigrated_db, autocommit=True) as conn:
-        conn.execute(migration.read_text(encoding="utf-8"))  # idempotent
+        conn.execute(cast(LiteralString, migration.read_text(encoding="utf-8")))  # idempotent
         conn.execute(insert, (v2.key_id, v2.algorithm, v2.public_raw))
         for algorithm, public in [
             (v2.algorithm, v1.public_raw),
@@ -158,7 +160,7 @@ def test_v050_ties_the_public_key_length_to_the_algorithm(unmigrated_db):
         ]:
             with pytest.raises(psycopg.errors.CheckViolation):
                 conn.execute(insert, ("e" * 64, algorithm, public))
-        (n,) = conn.execute("SELECT count(*) FROM credential_keys").fetchone()
+        (n,) = present(conn.execute("SELECT count(*) FROM credential_keys").fetchone())
         assert n == 2
 
 
@@ -190,7 +192,7 @@ def test_v051_keeps_an_active_v1_key_and_its_rows(unmigrated_db):
     v1 = _publish_v1_before_v051(unmigrated_db)
     migration = next(MIGRATIONS_DIR.glob("V051__*.sql"))
     with psycopg.connect(unmigrated_db, autocommit=True) as conn:
-        conn.execute(migration.read_text(encoding="utf-8"))  # idempotent
+        conn.execute(cast(LiteralString, migration.read_text(encoding="utf-8")))  # idempotent
         # A v1 key that is already active stays active, and still takes rows.
         assert sync_key(v1, allow_takeover=False).outcome == "current"
         _insert(conn, v1, "skipo", "api_key", "synthetic-key")
@@ -228,9 +230,9 @@ def test_v051_lets_only_v2_keys_become_active(unmigrated_db):
                 "UPDATE credential_keys SET status = 'active', retired_at = NULL WHERE key_id = %s",
                 (v1.key_id,),
             )
-        (n,) = conn.execute(
-            "SELECT count(*) FROM credential_keys WHERE status = 'active'"
-        ).fetchone()
+        (n,) = present(
+            conn.execute("SELECT count(*) FROM credential_keys WHERE status = 'active'").fetchone()
+        )
         assert n == 0
 
 
@@ -246,7 +248,9 @@ def test_v051_keeps_the_active_v1_row_the_same_key(unmigrated_db, swap):
         "public_key": ("public_key = %s", (other.public_raw,)),
         "both": ("key_id = %s, public_key = %s", (other.key_id, other.public_raw)),
     }[swap]
-    with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as conn:
+    with psycopg.Connection[DictRow].connect(
+        unmigrated_db, autocommit=True, row_factory=dict_row
+    ) as conn:
         # The row's own key id moves with it, so drop the row sealed to it.
         conn.execute("DELETE FROM institution_credentials")
         with pytest.raises(psycopg.errors.CheckViolation):
@@ -260,9 +264,11 @@ def test_v051_keeps_the_active_v1_row_the_same_key(unmigrated_db, swap):
             (v1.key_id,),
         )
         db_credentials.record_rotation_failure(v1.key_id, "OperationalError")
-        row = conn.execute(
-            "SELECT key_id, public_key, status, rotation_error FROM credential_keys"
-        ).fetchone()
+        row = present(
+            conn.execute(
+                "SELECT key_id, public_key, status, rotation_error FROM credential_keys"
+            ).fetchone()
+        )
         assert (row["key_id"], bytes(row["public_key"]), row["status"]) == (
             v1.key_id,
             v1.public_raw,
@@ -278,7 +284,9 @@ def test_a_v1_key_is_refused_with_what_to_do_before_the_trigger(unmigrated_db):
     active row with a CredentialKeyError naming the fix, and change nothing."""
     v1 = _publish_v1_before_v051(unmigrated_db)
     other_v1 = make_v1_key()
-    with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as conn:
+    with psycopg.Connection[DictRow].connect(
+        unmigrated_db, autocommit=True, row_factory=dict_row
+    ) as conn:
         with pytest.raises(CredentialKeyError, match="nothing is lost") as refused:
             db_credentials.reset_active_key(other_v1)
         assert "Delete the key file and restart the scraper service" in str(refused.value)
@@ -436,7 +444,7 @@ def test_two_services_on_one_database_do_not_replace_each_other(db_conn, tmp_pat
     reports key_mismatch instead of orphaning the first one's credentials."""
     dev = _manager(tmp_path, "dev_key")
     assert dev.reload() is True
-    _insert(db_conn, dev.key, "skipo", "api_key", "synthetic-key")
+    _insert(db_conn, present(dev.key), "skipo", "api_key", "synthetic-key")
     assert dev.reload() is True
     assert dev.overlay.status()["SKIPO_API_KEY"]["stored"] is True
 
@@ -445,9 +453,9 @@ def test_two_services_on_one_database_do_not_replace_each_other(db_conn, tmp_pat
     status = up.status()
     assert status["state"] == "key_mismatch"
     assert status["key_mismatch"] is True
-    assert status["active_key_id"] == dev.key.key_id
+    assert status["active_key_id"] == present(dev.key).key_id
     assert up.settled.is_set()
-    assert _active(db_conn) == dev.key.key_id
+    assert _active(db_conn) == present(dev.key).key_id
 
     dev.tick()
     assert dev.status()["state"] == "ok"
@@ -456,10 +464,10 @@ def test_two_services_on_one_database_do_not_replace_each_other(db_conn, tmp_pat
 def test_reset_key_retires_the_lost_key_and_its_rows_need_reentry(db_conn, tmp_path):
     dev = _manager(tmp_path, "dev_key")
     dev.reload()
-    _insert(db_conn, dev.key, "skipo", "api_key", "synthetic-key")
+    _insert(db_conn, present(dev.key), "skipo", "api_key", "synthetic-key")
 
     key, retired, orphaned = reset_key_file(KeyFile(tmp_path / "up_key"), DatabaseKeyRing())
-    assert (retired, orphaned) == (dev.key.key_id, 1)
+    assert (retired, orphaned) == (present(dev.key).key_id, 1)
     assert _active(db_conn) == key.key_id
 
     up = _manager(tmp_path, "up_key")
@@ -477,7 +485,7 @@ def test_reset_key_retires_the_lost_key_and_its_rows_need_reentry(db_conn, tmp_p
 def test_rotation_reseals_every_row_and_shreds_the_old_key(db_conn, tmp_path):
     manager = _manager(tmp_path)
     manager.reload()
-    old = manager.key
+    old = present(manager.key)
     _insert(db_conn, old, "banchile", "password", "synthetic-password")
     _insert(db_conn, old, "email", "imap_host", HOST)
     _insert(db_conn, old, "email", "imap_user", USER)
@@ -514,7 +522,7 @@ def test_rotation_reseals_every_row_and_shreds_the_old_key(db_conn, tmp_path):
     assert not open_rows(old, rows).values
     # The running service picks the rotated key file up on its next sync.
     manager.tick()
-    assert manager.key.key_id == new.key_id
+    assert present(manager.key).key_id == new.key_id
     assert manager.status()["state"] == "ok"
 
 
@@ -526,7 +534,9 @@ def test_rotating_a_v1_key_moves_the_ring_and_rows_to_v2(unmigrated_db, tmp_path
     old = make_v1_key()
     key_file.replace(old)
     apply_migrations(unmigrated_db, before="V051")
-    with psycopg.connect(unmigrated_db, autocommit=True, row_factory=dict_row) as db_conn:
+    with psycopg.Connection[DictRow].connect(
+        unmigrated_db, autocommit=True, row_factory=dict_row
+    ) as db_conn:
         _publish_as_before_v2_only(db_conn, old)
         _insert(db_conn, old, "banchile", "password", "synthetic-password")
         _insert(db_conn, old, "email", "imap_host", HOST)
@@ -579,22 +589,22 @@ def test_rotation_refuses_a_key_file_that_is_not_active(db_conn, tmp_path):
 def test_crash_before_the_commit_rolls_back(db_conn, tmp_path):
     manager = _manager(tmp_path)
     manager.reload()
-    _insert(db_conn, manager.key, "skipo", "api_key", "synthetic-key")
-    old_id = manager.key.key_id
+    _insert(db_conn, present(manager.key), "skipo", "api_key", "synthetic-key")
+    old_id = present(manager.key).key_id
     # The process died after writing .next, before the transaction.
     manager.key_file.write_pending(generate_key())
 
     restarted = _manager(tmp_path, environ={})
     assert restarted.reload() is True
     assert not restarted.key_file.next_path.exists()
-    assert restarted.key.key_id == old_id == _active(db_conn)
+    assert present(restarted.key).key_id == old_id == _active(db_conn)
     assert restarted.overlay.status()["SKIPO_API_KEY"]["stored"] is True
 
 
 def test_crash_after_the_commit_finishes_the_rotation(db_conn, tmp_path):
     manager = _manager(tmp_path)
     manager.reload()
-    old = manager.key
+    old = present(manager.key)
     _insert(db_conn, old, "skipo", "api_key", "synthetic-key")
     new = generate_key()
     manager.key_file.write_pending(new)
@@ -603,9 +613,9 @@ def test_crash_after_the_commit_finishes_the_rotation(db_conn, tmp_path):
     # still holds the old key, every row is sealed to the new one.
 
     restarted = _manager(tmp_path, environ={})
-    assert restarted.key.key_id == old.key_id
+    assert present(restarted.key).key_id == old.key_id
     assert restarted.reload() is True
-    assert restarted.key.key_id == new.key_id
+    assert present(restarted.key).key_id == new.key_id
     assert KeyFile(tmp_path / "credentials_key").load().key_id == new.key_id
     assert not restarted.key_file.next_path.exists()
     assert restarted.overlay.status()["SKIPO_API_KEY"]["stored"] is True
@@ -614,7 +624,7 @@ def test_crash_after_the_commit_finishes_the_rotation(db_conn, tmp_path):
 def test_an_unconfirmed_commit_is_decided_by_the_ring(db_conn, tmp_path, monkeypatch):
     manager = _manager(tmp_path)
     manager.reload()
-    _insert(db_conn, manager.key, "skipo", "api_key", "synthetic-key")
+    _insert(db_conn, present(manager.key), "skipo", "api_key", "synthetic-key")
     real = db_credentials.rotate_key
 
     def commit_then_lose_the_connection(*args):
@@ -632,7 +642,7 @@ def test_a_save_in_flight_is_resealed_by_the_rotation(db_conn, tmp_path):
     for it, then re-seals the row it wrote."""
     manager = _manager(tmp_path)
     manager.reload()
-    old = manager.key
+    old = present(manager.key)
     web = psycopg.connect(os.environ["DATABASE_URL"])
     try:
         web.execute(
@@ -660,7 +670,7 @@ def test_a_save_during_a_rotation_never_lands_under_the_retired_key(db_conn, tmp
     nothing; the dashboard then re-seals to the new key."""
     manager = _manager(tmp_path)
     manager.reload()
-    old = manager.key
+    old = present(manager.key)
     inside, release = threading.Event(), threading.Event()
 
     def slow_reseal(rows, new):
@@ -703,9 +713,9 @@ def test_the_service_rotates_an_old_key_and_records_a_failure(db_conn, tmp_path,
     dashboard and retried later; a successful one clears it."""
     manager = _manager(tmp_path, max_age_days=90)
     manager.reload()
-    _insert(db_conn, manager.key, "skipo", "api_key", "synthetic-key")
+    _insert(db_conn, present(manager.key), "skipo", "api_key", "synthetic-key")
     manager.reload()
-    old_id = manager.key.key_id
+    old_id = present(manager.key).key_id
     assert manager.tick() is False  # young key: nothing to do
 
     db_conn.execute(
@@ -731,7 +741,7 @@ def test_the_service_rotates_an_old_key_and_records_a_failure(db_conn, tmp_path,
     manager._next_rotation_attempt = 0.0
     manager.tick()
     assert (
-        manager.key.key_id
+        present(manager.key).key_id
         != old_id
         == db_conn.execute(
             "SELECT key_id FROM credential_keys WHERE status = 'retired'"
