@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+# The uv cache mounts below need BuildKit (the default since Docker 23).
 FROM python:3.12-slim
 
 # uv installs the locked dependencies; pinned so image builds match uv.lock.

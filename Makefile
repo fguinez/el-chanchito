@@ -98,7 +98,7 @@ typecheck-web: ## Run TypeScript type checking on the dashboard
 	pnpm --filter @chanchito/web exec tsc --noEmit
 
 typecheck-py: require-uv ## Run ty on all Python code
-	uv run ty check
+	uv run --locked ty check
 
 lint: lint-web lint-py ## Run every linter (ESLint + Ruff)
 
@@ -106,12 +106,12 @@ lint-web: ## Run ESLint on the dashboard
 	pnpm --filter @chanchito/web lint
 
 lint-py: require-uv ## Run Ruff (lint + format check) on all Python code
-	uv run ruff check .
-	uv run ruff format --check .
+	uv run --locked ruff check .
+	uv run --locked ruff format --check .
 
 format-py: require-uv ## Apply Ruff fixes and format all Python code
-	uv run ruff check --fix .
-	uv run ruff format .
+	uv run --locked ruff check --fix .
+	uv run --locked ruff format .
 
 test: test-ts test-py ## Run all tests (TypeScript + Python)
 

@@ -1,5 +1,10 @@
 # Virtual uv workspace root: `uv sync` installs every member into the root .venv.
 # Holds the shared dev tooling and the ty config; Ruff's config stays in ruff.toml.
+[tool.uv]
+# Older uv releases may rewrite uv.lock differently; CI and the Docker image pin
+# 0.13.13. Run `uv self update` if this check fails.
+required-version = ">=0.11.17"
+
 [tool.uv.workspace]
 members = ["apps/scrapers", "packages/product-model"]
 
