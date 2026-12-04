@@ -10,8 +10,11 @@ import asyncio
 import os
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
+
+from product_model import VistaAttributes, VistaMetrics
 
 os.environ.setdefault("SANTANDER_RUT", "00.000.000-0")
 os.environ.setdefault("SANTANDER_PASSWORD", "synthetic-password")
@@ -666,6 +669,7 @@ class TestReadSession:
 
         result = web.read_session(self.page, self.capture, self.today)
 
+        assert result.account is not None
         assert result.account.balance == Decimal("2500000")
         assert [web.external_id_for(m) for m in result.movements] == ["san_mov_2026-07-15_1"]
         assert result.warnings == []
@@ -725,6 +729,7 @@ class TestReadSession:
 
         result = web.read_session(self.page, self.capture, self.today)
 
+        assert result.account is not None
         assert result.account.balance == Decimal("2500000")
         assert "disagree" in caplog.text
         assert "2500000" not in caplog.text and "999999" not in caplog.text
@@ -803,7 +808,7 @@ def _session_result(**overrides) -> SantanderSessionResult:
             ]
         )
     ).movements
-    values = {"account": account, "movements": movements, "warnings": []}
+    values: dict[str, Any] = {"account": account, "movements": movements, "warnings": []}
     values.update(overrides)
     return SantanderSessionResult(**values)
 
@@ -813,7 +818,7 @@ class TestScraperLegs:
         self.scraper = SantanderScraper()
 
     def _install(self, monkeypatch, result=None, exc=None):
-        calls = {"n": 0, "headless": []}
+        calls: dict[str, Any] = {"n": 0, "headless": []}
 
         async def fake_fetch_session(rut, password, *, headless=True):
             calls["n"] += 1
@@ -850,6 +855,8 @@ class TestScraperLegs:
         )
         assert product.external_ref is None
         assert product.name == "Cuenta Vista"
+        assert isinstance(product.attributes, VistaAttributes)
+        assert isinstance(product.metrics, VistaMetrics)
         assert product.attributes.account_number == "1"
         assert product.metrics.balance == 2500000.0
 
@@ -1050,7 +1057,7 @@ class _LoginPage(_PublicPage):
         self.iframe_text = self.IDLE_TEXT
         self.polls = 0
 
-    def locator(self, selector):
+    def locator(self, *args):
         return _IframeControl(self)
 
     def frame_locator(self, selector):

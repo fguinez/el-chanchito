@@ -28,7 +28,7 @@ from db.credentials import KeyRingConflict, sync_key
 from main import CredentialControl, ScraperSet
 from scrapers.credentials import KeyFile, OpenedCredentials, generate_key, load_key
 from tests.fakes_credentials import FakeRing
-from tests.test_credentials import SECRET, FakeScheduler, _row
+from tests.test_credentials import SECRET, FakeScheduler, _as_scheduler, _row, _scraper
 
 
 @pytest.fixture
@@ -272,9 +272,9 @@ def test_reload_with_the_database_down_builds_no_scraper(tmp_path, store, monkey
     manager = _manager(tmp_path, store, environ=os.environ)
     scheduler = FakeScheduler()
     scrapers = ScraperSet(
-        scheduler,
+        _as_scheduler(scheduler),
         None,
-        build=lambda: {"skipo": object()} if os.environ.get("SKIPO_API_KEY") else {},
+        build=lambda: {"skipo": _scraper(object())} if os.environ.get("SKIPO_API_KEY") else {},
     )
     control = CredentialControl(manager, scrapers)
     result = control.reload()

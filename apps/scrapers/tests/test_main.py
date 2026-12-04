@@ -9,6 +9,7 @@ payloads.
 
 import asyncio
 from datetime import date
+from typing import cast
 from unittest.mock import MagicMock
 
 import psycopg
@@ -454,7 +455,11 @@ class TestInFlightGuard:
     def test_the_next_run_goes_through_once_it_finished(self, finish):
         """The guard is released even when the run crashed."""
         scraper = _StubScraper(tx_exc=RuntimeError("boom"), prod_exc=RuntimeError("boom"))
-        main_mod.start_scraper_run.side_effect = ["run-1", RuntimeError("db down"), "run-3"]
+        cast(MagicMock, main_mod.start_scraper_run).side_effect = [
+            "run-1",
+            RuntimeError("db down"),
+            "run-3",
+        ]
 
         asyncio.run(run_scraper(scraper))
         with pytest.raises(RuntimeError, match="db down"):
@@ -544,14 +549,14 @@ class TestSupersededCleanup:
     def test_skipped_when_there_is_nothing_to_delete(self, finish):
         asyncio.run(run_scraper(_StubScraper()))
 
-        main_mod.delete_superseded_transactions.assert_not_called()
+        cast(MagicMock, main_mod.delete_superseded_transactions).assert_not_called()
 
     def test_skipped_when_the_transactions_leg_failed(self, finish):
         scraper = _StubScraper(tx_exc=RuntimeError("login failed"), superseded=[_TWIN])
 
         asyncio.run(run_scraper(scraper))
 
-        main_mod.delete_superseded_transactions.assert_not_called()
+        cast(MagicMock, main_mod.delete_superseded_transactions).assert_not_called()
 
     def test_a_cleanup_failure_is_a_warning(self, finish, monkeypatch):
         monkeypatch.setattr(
@@ -931,7 +936,7 @@ class TestExchangeRates:
 
         asyncio.run(run_scraper(scraper))
 
-        main_mod.upsert_exchange_rate.assert_called_once()
+        cast(MagicMock, main_mod.upsert_exchange_rate).assert_called_once()
         finish.assert_called_once_with(
             "run-1",
             "error",

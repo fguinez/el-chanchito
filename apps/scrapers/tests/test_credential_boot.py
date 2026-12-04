@@ -14,7 +14,7 @@ import main
 from main import ScraperSet
 from scrapers.credentials import OpenedCredentials
 from tests.fakes_credentials import FakeRing
-from tests.test_credentials import SECRET, FakeScheduler, _row
+from tests.test_credentials import SECRET, FakeScheduler, _as_scheduler, _row, _scraper
 
 
 @pytest.fixture
@@ -51,9 +51,9 @@ def test_first_scrape_waits_for_the_stored_credentials(tmp_path, store, monkeypa
     )
     manager.start()
     scraper_set = ScraperSet(
-        FakeScheduler(),
+        _as_scheduler(FakeScheduler()),
         None,
-        build=lambda: {"skipo": object()} if os.environ.get("SKIPO_API_KEY") else {},
+        build=lambda: {"skipo": _scraper(object())} if os.environ.get("SKIPO_API_KEY") else {},
     )
 
     async def scenario():
@@ -62,6 +62,7 @@ def test_first_scrape_waits_for_the_stored_credentials(tmp_path, store, monkeypa
         assert not ran and not task.done()
         store.fail = False
         store.activate(manager.key)
+        assert manager.key is not None
         store.rows = [_row(manager.key, "skipo", "api_key", SECRET)]
         manager.tick()
         await asyncio.wait_for(task, 2)
@@ -76,8 +77,8 @@ def test_first_scrape_waits_for_the_stored_credentials(tmp_path, store, monkeypa
 def test_first_rebuild_builds_without_resetting_state(monkeypatch):
     resets = []
     monkeypatch.setattr(main, "_reset_scraper_state", lambda slug, s: resets.append(slug))
-    scraper = object()
-    scrapers = ScraperSet(FakeScheduler(), None, build=lambda: {"skipo": scraper})
+    scraper = _scraper(object())
+    scrapers = ScraperSet(_as_scheduler(FakeScheduler()), None, build=lambda: {"skipo": scraper})
     assert scrapers.snapshot() == frozenset()
     assert scrapers.rebuild()["added"] == ["skipo"]
     assert scrapers.current() == {"skipo": scraper}

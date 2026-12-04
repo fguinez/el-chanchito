@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 
+from product_model import StockAttributes, StockMetrics
 from scrapers.backends import fintual_stocks
 from scrapers.backends.fintual_stocks import (
     WALLET_MOVEMENTS_QUERY,
@@ -654,6 +655,8 @@ class TestSoldOutProducts:
             "stock:1003",
         )
         assert product.name == "Initech Inc"
+        assert isinstance(product.attributes, StockAttributes)
+        assert isinstance(product.metrics, StockMetrics)
         assert product.attributes.ticker == "INITK"
         assert (product.metrics.nav, product.metrics.units) == (0.0, 0.0)
         assert (product.metrics.deposited, product.metrics.profit) == (-234.57, 234.57)
@@ -668,6 +671,7 @@ class TestSoldOutProducts:
 
         (product,) = sold_out_products(entries, frozenset())
 
+        assert isinstance(product.metrics, StockMetrics)
         assert (product.external_ref, product.metrics.nav) == ("stock:1001", 0.0)
         assert (product.metrics.deposited, product.metrics.profit) == (-234.57, 234.57)
         assert product.metrics.dividends is None  # none paid: left out
@@ -714,6 +718,7 @@ class TestSoldOutProducts:
         (product,) = sold_out_products(entries, frozenset())
 
         assert product.name == "GLBX"
+        assert isinstance(product.metrics, StockMetrics)
         assert (product.metrics.deposited, product.metrics.profit) == (-100.0, 100.0)
 
 

@@ -11,6 +11,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location(
     "product_model_generate", PACKAGE_ROOT / "scripts" / "generate.py"
 )
+assert _spec is not None and _spec.loader is not None
 generate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generate)
 

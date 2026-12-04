@@ -20,6 +20,7 @@ from product_model import (
     InvestmentMetrics,
     ProductMetrics,
     ProductRef,
+    SavingsMetrics,
     ScrapedExchangeRate,
     ScrapedPriceHistory,
     ScrapedProduct,
@@ -28,6 +29,7 @@ from product_model import (
     StockMetrics,
     TermDepositAttributes,
     TransactionLocation,
+    WalletMetrics,
 )
 
 METRICS_ADAPTER = TypeAdapter(ProductMetrics)
@@ -125,7 +127,7 @@ def test_attributes_valid_payload_accepted(kind):
 
     attributes = REGISTRY[kind].attributes_cls.model_validate(payload)
 
-    assert attributes.kind == kind
+    assert attributes.model_dump()["kind"] == kind
 
 
 @pytest.mark.parametrize("kind", PRODUCT_KINDS)
@@ -135,7 +137,7 @@ def test_metrics_valid_payload_accepted(kind):
 
     metrics = REGISTRY[kind].metrics_cls.model_validate(payload)
 
-    assert metrics.kind == kind
+    assert metrics.model_dump()["kind"] == kind
 
 
 @pytest.mark.parametrize("kind", PRODUCT_KINDS)
@@ -204,6 +206,8 @@ def test_yielding_balances_carry_a_rate_and_a_gain(kind, gain_field):
         {"kind": kind, "balance": 1_000_000, "annual_rate_pct": 4.5, gain_field: 999_999}
     )
     bare = METRICS_ADAPTER.validate_python({"kind": kind, "balance": 1_000_000})
+    assert isinstance(full, WalletMetrics | SavingsMetrics)
+    assert isinstance(bare, WalletMetrics | SavingsMetrics)
 
     assert (full.annual_rate_pct, getattr(full, gain_field)) == (4.5, 999_999)
     assert (bare.annual_rate_pct, getattr(bare, gain_field)) == (None, None)
@@ -325,6 +329,7 @@ def test_scraped_product_envelope_discriminates_payloads():
     )
 
     assert isinstance(product.attributes, CreditCardAttributes)
+    assert product.metrics is not None
     assert product.metrics.headline() == 3_600_000
     assert product.currency == "CLP"
     assert product.external_ref is None
@@ -371,6 +376,8 @@ def test_scraped_product_accepts_matching_payload_kinds():
         }
     )
 
+    assert product.attributes is not None
+    assert product.metrics is not None
     assert product.attributes.kind == "checking"
     assert product.metrics.kind == "checking"
 
@@ -411,7 +418,7 @@ def _stock_txn(**fields) -> ScrapedTransaction:
         "currency": "USD",
     }
     values.update(fields)
-    return ScrapedTransaction(**values)
+    return ScrapedTransaction.model_validate(values)
 
 
 class TestTransactionProductRef:
@@ -572,11 +579,15 @@ class TestTransactionLocation:
         ).location
 
         assert location == TransactionLocation(name="Tienda Ficticia", city="CIUDAD FICTICIA")
+        assert location is not None
         assert location.country is None
 
     def test_text_is_not_recased(self):
         """Stored as the source spells it, like descriptions."""
-        assert _located_txn({"city": "CIUDAD FICTICIA"}).location.city == "CIUDAD FICTICIA"
+        location = _located_txn({"city": "CIUDAD FICTICIA"}).location
+
+        assert location is not None
+        assert location.city == "CIUDAD FICTICIA"
 
     def test_an_all_blank_location_collapses_to_none(self):
         assert _located_txn({"city": "", "country": " "}).location is None
@@ -584,6 +595,7 @@ class TestTransactionLocation:
     def test_coordinates_round_to_the_stored_scale(self):
         location = _located_txn({"latitude": -33.0000004, "longitude": -70.0}).location
 
+        assert location is not None
         assert location.latitude == -33.0
         assert location.longitude == -70.0
 
@@ -628,6 +640,7 @@ class TestCreditCardStatement:
 
         metrics = METRICS_ADAPTER.validate_python(payload)
 
+        assert isinstance(metrics, CreditCardMetrics)
         assert metrics.statement_date == date(2026, 1, 15)
         assert metrics.next_statement_date == date(2026, 2, 15)
         assert metrics.payment_due_date == date(2026, 1, 30)
@@ -678,7 +691,7 @@ def _card_txn(**fields) -> ScrapedTransaction:
         "external_id": "bch_ref_00000000000",
     }
     values.update(fields)
-    return ScrapedTransaction(**values)
+    return ScrapedTransaction.model_validate(values)
 
 
 class TestTransactionBillingStatus:
@@ -744,7 +757,7 @@ def _usd_rate(**fields) -> ScrapedExchangeRate:
         "reported_as_of": "2026-01-01",
     }
     values.update(fields)
-    return ScrapedExchangeRate(**values)
+    return ScrapedExchangeRate.model_validate(values)
 
 
 class TestScrapedExchangeRate:
@@ -831,7 +844,7 @@ def _price_history(**fields) -> ScrapedPriceHistory:
         ],
     }
     values.update(fields)
-    return ScrapedPriceHistory(**values)
+    return ScrapedPriceHistory.model_validate(values)
 
 
 class TestScrapedPriceHistory:
@@ -909,7 +922,7 @@ class TestScrapedPriceHistory:
         point = DailyPrice(date="2026-01-02", price=100.0)
 
         with pytest.raises(ValidationError):
-            point.price = Decimal("250.5")
+            point.price = Decimal("250.5")  # ty: ignore[invalid-assignment]  # deliberate invalid input
 
     def test_the_generated_json_schema_exports_it(self):
         schema_path = (

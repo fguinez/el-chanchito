@@ -3,11 +3,14 @@
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from threading import Thread
+from typing import cast
 
 import pytest
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 import main
 from main import (
@@ -36,6 +39,11 @@ class FakeScheduler:
 
     def get_job(self, job_id):
         return self.jobs.get(job_id)
+
+
+def _as_scheduler(fake: FakeScheduler) -> AsyncIOScheduler:
+    """The fake stands in for the APScheduler the server is typed against."""
+    return cast(AsyncIOScheduler, fake)
 
 
 def _serve(scheduler, scraper_keys, heartbeat):
@@ -221,8 +229,10 @@ def cooldown_server(tmp_path, monkeypatch):
     monkeypatch.setattr(banchile_web, "_last_login_attempt", None)
     keys = {"banchile", "buda", "fintual"}
     scheduler = FakeScheduler(sorted(keys))
-    cooldowns = {"banchile": lambda: banchile_web.login_cooldown_retry_after(now=clock())}
-    handler = _make_control_handler(scheduler, keys, Heartbeat(), cooldowns)
+    cooldowns: dict[str, Callable[[], float | None]] = {
+        "banchile": lambda: banchile_web.login_cooldown_retry_after(now=clock())
+    }
+    handler = _make_control_handler(_as_scheduler(scheduler), keys, Heartbeat(), cooldowns)
     with _serving(handler) as base:
         yield scheduler, base, clock, FakeBanChile(clock, session_file, monkeypatch)
 
@@ -323,7 +333,9 @@ def start_server(monkeypatch):
     monkeypatch.setenv("SCRAPER_CONTROL_PORT", "0")
 
     def start():
-        server = _start_control_server(FakeScheduler(["buda"]), {"buda"}, Heartbeat())
+        server = _start_control_server(
+            _as_scheduler(FakeScheduler(["buda"])), {"buda"}, Heartbeat()
+        )
         servers.append(server)
         return server
 
@@ -371,7 +383,7 @@ class TestControlServerBindHost:
         monkeypatch.setenv("SCRAPER_CONTROL_PORT", "8080")
         monkeypatch.setenv("SCRAPER_CONTROL_HOST", "0.0.0.0")
 
-        _start_control_server(FakeScheduler(["buda"]), {"buda"}, Heartbeat())
+        _start_control_server(_as_scheduler(FakeScheduler(["buda"])), {"buda"}, Heartbeat())
 
         assert bound == [("0.0.0.0", 8080)]
 
@@ -380,6 +392,8 @@ class TestControlServerBindHost:
         monkeypatch.delenv("SCRAPER_CONTROL_PORT", raising=False)
         monkeypatch.setenv("SCRAPER_CONTROL_HOST", "0.0.0.0")
 
-        server = _start_control_server(FakeScheduler(["buda"]), {"buda"}, Heartbeat())
+        server = _start_control_server(
+            _as_scheduler(FakeScheduler(["buda"])), {"buda"}, Heartbeat()
+        )
 
         assert server is None

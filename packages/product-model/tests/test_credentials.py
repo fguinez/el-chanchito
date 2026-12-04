@@ -1,6 +1,7 @@
 """The credential registry is consistent and covers every credential shape."""
 
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -46,6 +47,7 @@ def test_patterns_and_defaults_agree():
 
 def test_banco_falabella_clave_is_six_digits():
     clave = next(f for f in CREDENTIALS_BY_SLUG["banco_falabella"].fields if f.key == "password")
+    assert clave.pattern is not None
     assert re.fullmatch(clave.pattern, "123456")
     assert not re.fullmatch(clave.pattern, "12345")
     assert not re.fullmatch(clave.pattern, "1234567")
@@ -95,25 +97,11 @@ def test_max_length_fits_the_sealed_column(monkeypatch):
         label_es="Too long",
         logo_slug="skipo",
         scraper_slugs=(),
-        fields=(
-            type(spec.fields[0])(
-                **{
-                    **_field_kwargs(spec.fields[0]),
-                    "env_var": "TOO_LONG",
-                    "max_length": MAX_FIELD_LENGTH + 1,
-                }
-            ),
-        ),
+        fields=(replace(spec.fields[0], env_var="TOO_LONG", max_length=MAX_FIELD_LENGTH + 1),),
     )
     monkeypatch.setattr(credentials_module, "CREDENTIAL_SPECS", (*CREDENTIAL_SPECS, too_long))
     with pytest.raises(CredentialSpecError):
         credentials_module.validate_credential_specs()
-
-
-def _field_kwargs(f):
-    from dataclasses import fields
-
-    return {x.name: getattr(f, x.name) for x in fields(f)}
 
 
 def test_imap_password_binds_its_destination():
