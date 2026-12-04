@@ -2068,8 +2068,11 @@ app.
 
 The web app is tested with vitest (`make test-ts`); each Python package runs
 its own pytest suite (`make test-py`: `apps/scrapers/tests`, then
-`packages/product-model/tests`), with the test tooling in
-`apps/scrapers/requirements-dev.txt`. Most scraper tests drive parsers and
+`packages/product-model/tests`, then `scripts/tests`), with the test tooling
+in the `dev` dependency group of the root `pyproject.toml`. The Python side is a
+uv workspace (members `apps/scrapers` and `packages/product-model`, one
+`uv.lock`, one `.venv` at the repo root); ty (`make typecheck-py`, configured
+in `[tool.ty]` of the root `pyproject.toml`) type-checks every Python tree. Most scraper tests drive parsers and
 the writer's decisions through fakes. `test_writer_db.py` runs the real
 writer SQL instead: `apps/scrapers/tests/conftest.py` builds a
 `chanchito_test_tpl_*` template database once per session from every
@@ -2083,12 +2086,15 @@ disposable one: unset, the DB tests skip; set but unreachable, they fail.
 `POSTGRES_TEST_PORT`).
 
 CI (`.github/workflows/ci.yml`, GitHub Actions) runs on every pull request and
-push to `main`. The lint and test jobs: `web` (`make typecheck`,
-`make lint-web`, `make test-ts`), `python-lint` (`ruff check` and
-`ruff format --check` over every Python tree, configured by the root
-`ruff.toml` and pinned in `apps/scrapers/requirements-dev.txt`) and `python`
-(`make install-py`, then `make test-py` against a `postgres:16-alpine` service,
-so the DB tests run rather than skip). None downloads a Playwright browser; no
+push to `main`. The lint and test jobs: `web` (`make typecheck-web`,
+`make lint-web`, `make test-ts`), `python-lint` (`ruff check`,
+`ruff format --check` and `ty check` over every Python tree; Ruff is configured
+by the root `ruff.toml`, ty by the root `pyproject.toml`, and both are pinned in
+its `dev` group), `python` (`uv sync --locked`, then `make test-py` against a
+`postgres:16-alpine` service, so the DB tests run rather than skip) and
+`python-cross-platform` (the same suites, DB tests deselected, natively on macOS
+and Windows). The Python jobs install through `astral-sh/setup-uv` from
+`uv.lock`. None downloads a Playwright browser; no
 test launches one.
 
 ## Tech Stack
@@ -2168,9 +2174,7 @@ el-chanchito/
 │       ├── main.py                   # Entry point + scheduler + control endpoint
 │       ├── credential_manager.py     # Key + overlay lifecycle for the stored credentials
 │       ├── credentials_admin.py      # make credentials-status / -rotate / -reset-key
-│       ├── requirements.txt
-│       ├── requirements-dev.txt     # + pytest
-│       ├── pyproject.toml           # pytest config only
+│       ├── pyproject.toml           # uv workspace member: runtime deps + pytest config
 │       └── Dockerfile
 │
 ├── packages/
@@ -2186,6 +2190,9 @@ el-chanchito/
 ├── scripts/                          # dev.sh (make dev), secret_store.py + load-secrets.sh (secret store)
 ├── docs/screenshots/                 # README screenshot (synthetic data)
 ├── docker-compose.yml               # + postgres-test (profile `test`) for DB tests
+├── pyproject.toml                    # uv workspace root: dev tools (pytest, ruff, ty) + ty config
+├── uv.lock                           # locked Python dependencies (uv sync --locked)
+├── ruff.toml                         # Ruff config for every Python tree
 ├── Makefile
 ├── README.md
 ├── USAGE.md

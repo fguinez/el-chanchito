@@ -21,12 +21,12 @@ El Chanchito (“the piggy bank”) is a self-hosted personal finance tracker. P
 
 ## Quickstart
 
-Requires Node.js 24+ with pnpm 11 (`corepack enable`), Python 3.12+ and Docker; see [USAGE.md](USAGE.md#prerequisites).
+Requires Node.js 24+ with pnpm 11 (`corepack enable`), [uv](https://docs.astral.sh/uv/getting-started/installation/) (it provides Python 3.12) and Docker; see [USAGE.md](USAGE.md#prerequisites).
 
 ```bash
 git clone https://github.com/fguinez/el-chanchito.git
 cd el-chanchito
-make install           # Node deps + Python venv + Playwright Chromium
+make install           # Node deps + Python deps (uv sync) + Playwright Chromium
 cp .env.example .env
 make dev               # PostgreSQL (port 5435) + migrations + scrapers + dashboard at http://localhost:3000
 ```
@@ -75,14 +75,14 @@ A scraper is enabled only when its credentials are present (Mercado Pago, which 
 ```bash
 make test        # all tests: vitest (web) + pytest (scrapers, product-model)
 make test-db     # the Python tests plus the DB tests, on a throwaway Postgres
-make typecheck   # tsc --noEmit
+make typecheck   # tsc --noEmit (web) + ty check (Python)
 make lint        # eslint (web) + ruff check and format check (Python)
 make format-py   # apply ruff fixes and formatting to all Python code
 make product-model-generate  # regen TS/JSON artifacts after editing the registry
 make up          # full stack in Docker (postgres + web + scrapers)
 ```
 
-`make install` puts the Python test tooling (`apps/scrapers/requirements-dev.txt`) in `.venv`; `make install-deps` installs the same Node and Python dependencies without downloading the Playwright browser.
+The Python side is a [uv](https://docs.astral.sh/uv/) workspace (root `pyproject.toml` over `apps/scrapers` and `packages/product-model`, locked in `uv.lock`). `make install` runs `uv sync`, which puts the runtime deps and the dev tooling (pytest, [Ruff](https://docs.astral.sh/ruff/), the [ty](https://docs.astral.sh/ty/) type checker) in `.venv` at the repo root; `make install-deps` installs the same Node and Python dependencies without downloading the Playwright browser. Add a Python dependency with `uv add --package chanchito-scrapers <pkg>` (or `uv add --dev <pkg>` for tooling) so `uv.lock` stays in sync; `make typecheck-py` runs ty alone.
 
 ## Project structure
 
@@ -98,6 +98,7 @@ el-chanchito/
 ├── scripts/            # dev.sh (make dev), secret_store.py + load-secrets.sh (secrets → env)
 ├── docs/screenshots/   # README screenshot (synthetic data)
 ├── docker-compose.yml  # postgres + web + scrapers (+ postgres-test for DB tests)
+├── pyproject.toml      # uv workspace root (Python dev tools, ty config) + uv.lock
 ├── Makefile            # every common task (`make help`)
 ├── USAGE.md
 └── ARCHITECTURE.md

@@ -34,10 +34,9 @@ shapes with synthetic fixtures. Never sign in to someone's account on your own.
    for an official SDK.
 2. **Existing integrations.**
    - `fintself` (the OSS library for Chilean institutions): does it cover this
-     institution? Which technique does it use? A copy may already sit in
-     `.venv/lib/python*/site-packages/fintself/scrapers/cl/` (left over, not
-     a declared dependency). Otherwise download the sdist into a fresh
-     scratch directory. Either way, read it, don't run it.
+     institution? Which technique does it use? It is not a declared
+     dependency (and `uv sync` removes any stray copy from `.venv`), so
+     download the sdist into a fresh scratch directory. Read it, don't run it.
    - Other OSS clients (GitHub projects in the "open banking Chile" space)
      often intercept the same SPA XHRs you would, and name the endpoints.
    - GitHub code search: `"<institution domain>" scraper`, `"<domain>/api"`.

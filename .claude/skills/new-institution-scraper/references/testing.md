@@ -117,15 +117,16 @@ gitignored `local/` directory.
 ## Running
 
 ```bash
-make install-py     # once: .venv + requirements-dev.txt (pytest, ruff)
+make install-py     # once: uv sync (runtime deps + pytest, ruff, ty in .venv)
 make test-py        # scrapers + product-model suites; DB tests skip locally
 make test-db        # same, against a throwaway tmpfs Postgres (port 5436)
 cd apps/scrapers && ../../.venv/bin/python -m pytest tests/test_<slug>.py -v
 ```
 
-CI also runs Ruff (`ruff.toml` at the repo root): run `make lint-py`
-before pushing, or `make format-py` to apply its fixes. There is no mypy
-configuration; still write type hints in the style of the existing modules.
+CI also runs Ruff (`ruff.toml` at the repo root) and the ty type checker
+(`[tool.ty]` in the root `pyproject.toml`): run `make lint-py` and
+`make typecheck-py` before pushing, or `make format-py` to apply Ruff's fixes.
+Write type hints in the style of the existing modules.
 
 ## Live verification (outside the test suite)
 
