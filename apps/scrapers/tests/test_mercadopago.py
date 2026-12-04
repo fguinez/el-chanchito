@@ -16,6 +16,7 @@ sintética".
 
 import asyncio
 import contextlib
+import dataclasses
 import inspect
 import json
 import logging
@@ -23,6 +24,7 @@ import sqlite3
 import sys
 import threading
 import types
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -33,6 +35,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 import main as main_mod
 from db.writer import TransactionWriteResult, VanishedProductsResult
+from product_model import SavingsMetrics, WalletMetrics
 from scrapers import sign_in_marker
 from scrapers.backends import mercadopago_web as web
 from scrapers.backends import real_chrome
@@ -50,6 +53,7 @@ from scrapers.backends.mercadopago_web import (
 from scrapers.backends.real_chrome import TargetSummary
 from scrapers.institutions import mercadopago as mp_mod
 from scrapers.institutions.mercadopago import MercadoPagoScraper
+from tests.narrowing import metrics_as, present
 
 POT_ID = "00000000-0000-0000-0000-000000000001"
 POT_ID_2 = "00000000-0000-0000-0000-000000000002"
@@ -122,7 +126,7 @@ def _pot(pot_id=POT_ID, name="Reserva sintética", raw=1_000_000, currency="CLP"
     }
 
 
-def _pots_props(pots: list, status="success", rate="1.0", is_invested=True) -> dict:
+def _pots_props(pots: object, status="success", rate="1.0", is_invested=True) -> dict:
     return {
         "hub": {
             "result": {
@@ -842,6 +846,7 @@ class _FakeTab:
     def wait_for_function(self, script, arg=None, timeout=None):
         self.scripts.append(script)
         self.timeouts.append(timeout)
+        assert arg is not None
         surface, number = arg["surface"], arg["pageNumber"]
         self.calls.append((surface, number) if surface == "movements" else surface)
         result = self.responses.get((surface, number), self.responses.get(surface))
@@ -1145,6 +1150,7 @@ class TestReadAccount:
 
         def failing_copy(script, arg=None, timeout=None):
             handle = fetch(script, arg=arg, timeout=timeout)
+            assert arg is not None
             if arg["surface"] == "pots":
                 handle.json_value = _raise(RuntimeError("synthetic"))
             handles.append(handle)
@@ -1390,8 +1396,11 @@ class _Tab:
 
 
 class _Browser:
+    # Installed only by the tests that watch for it.
+    close: Callable[[], None]
+
     def __init__(self, *urls, jar=None):
-        tabs = [_Tab(url, jar) for url in urls]
+        tabs: list[_Tab | _DriverTab] = [_Tab(url, jar) for url in urls]
         self.contexts = [type("Context", (), {"pages": tabs})()]
 
 
@@ -1525,7 +1534,7 @@ class _Connections:
             self.started_at.append(self.clock.now)
         if isinstance(entry, Exception):
             if self.slow:
-                self.clock.sleep(wait_s)
+                present(self.clock).sleep(wait_s)
             raise entry
         self.opened += 1
         self.open_now += 1
@@ -1855,16 +1864,27 @@ class _FakeDriver:
         return self.connect()
 
 
+@dataclasses.dataclass
+class _DriverState:
+    """What the fake `sync_playwright` connects to, and the driver process it reports."""
+
+    connect: Callable[[], object] = lambda: "browser"
+    proc: "_DriverProc | None" = None
+
+
 @pytest.fixture
 def driver_log(monkeypatch):
     """Install a fake `playwright.sync_api`; no driver process is started."""
     log: list = []
-    state = {"connect": lambda: "browser", "proc": None}
+    state = _DriverState()
     module = types.ModuleType("playwright.sync_api")
-    module.sync_playwright = lambda: _FakeDriver(log, lambda: state["connect"](), state["proc"])
-    module.Error = PlaywrightError
+    # Through the namespace: ModuleType declares none of these names.
+    vars(module).update(
+        sync_playwright=lambda: _FakeDriver(log, lambda: state.connect(), state.proc),
+        Error=PlaywrightError,
+    )
     package = types.ModuleType("playwright")
-    package.sync_api = module
+    vars(package).update(sync_api=module)
     monkeypatch.setitem(sys.modules, "playwright", package)
     monkeypatch.setitem(sys.modules, "playwright.sync_api", module)
     log_and_state = (log, state)
@@ -1881,7 +1901,7 @@ class TestCdpConnection:
                 "Call log: - <ws connecting> synthetic-cookie"
             )
 
-        state["connect"] = refuse
+        state.connect = refuse
 
     def test_the_driver_is_started_connected_once_and_stopped(self, driver_log):
         """One attempt with the whole wait as its timeout; the driver always stops."""
@@ -2008,7 +2028,7 @@ class _Chrome:
         self.on_disk = True
         self.disk_checks: list[float] = []
         self.proc = _FakeProc()
-        self.outcome = MercadoPagoAccount(balance=2_500_000)
+        self.outcome: MercadoPagoAccount | Exception = MercadoPagoAccount(balance=2_500_000)
         profile = tmp_path / "profile"
         if profile_exists:
             profile.mkdir()
@@ -2925,6 +2945,7 @@ class _DriverTab:
 
     def wait_for_function(self, script, arg=None, timeout=None):
         self.proc.call("wait_for_function")
+        assert arg is not None
         surface, number = arg["surface"], arg["pageNumber"]
         key = (surface, number) if surface == "movements" else surface
         self.calls.append(key)
@@ -2945,8 +2966,8 @@ class TestReuseWatchdog:
         browser = _Browser()
         browser.contexts[0].pages.append(tab)
         browser.close = lambda: log.append("browser.close")
-        state["proc"] = proc
-        state["connect"] = lambda: browser
+        state.proc = proc
+        state.connect = lambda: browser
         _Looks(monkeypatch, PORTAL)
         return log, proc, tab
 
@@ -3052,8 +3073,8 @@ class TestReuseWatchdog:
         """A watchdog that fires between attaches ends the drive before another driver."""
         _Chrome(monkeypatch, tmp_path, fake_drive=False)
         log, state = driver_log
-        state["proc"] = _DriverProc()
-        state["connect"] = lambda: _Browser(STALE)
+        state.proc = _DriverProc()
+        state.connect = lambda: _Browser(STALE)
         looks = _Looks(monkeypatch, PORTAL)
 
         def look(cdp_url, matches, **kwargs):
@@ -3067,7 +3088,7 @@ class TestReuseWatchdog:
             web._drive_reuse("http://localhost:9333", 1)
 
         assert log == ["start", ("connect", web.REUSE_TAB_WAIT_S * 1000), "stop"]
-        assert state["proc"].killed.is_set() is False  # no driver was live to kill
+        assert present(state.proc).killed.is_set() is False  # no driver was live to kill
 
     def test_a_kill_during_the_connect_ends_the_drive_as_a_timeout(
         self, clock, monkeypatch, tmp_path, timers, driver_log
@@ -3076,14 +3097,14 @@ class TestReuseWatchdog:
         reported as missing: the drive ends as the timeout it is."""
         _Chrome(monkeypatch, tmp_path, fake_drive=False)
         log, state = driver_log
-        proc = state["proc"] = _DriverProc()
+        proc = state.proc = _DriverProc()
         _Looks(monkeypatch, PORTAL, NO_TAB)
 
         def connect():
             timers[0].fire()
             proc.call("connect_over_cdp")
 
-        state["connect"] = connect
+        state.connect = connect
 
         with pytest.raises(MercadoPagoWebError, match="did not finish in time"):
             web._drive_reuse("http://localhost:9333", 1)
@@ -3791,13 +3812,13 @@ def _movement(
 
 
 def _account(**overrides) -> MercadoPagoAccount:
-    fields = {
-        "balance": 2_500_000,
-        "pots": [
+    account = MercadoPagoAccount(
+        balance=2_500_000,
+        pots=[
             Pot(id=POT_ID, name="Reserva sintética", amount=1_000_000),
             Pot(id=POT_ID_2, name="Reserva sintética 2", amount=999_999),
         ],
-        "movements": [
+        movements=[
             _movement(),
             _movement(
                 movement_id=MOVEMENT_ID_2,
@@ -3813,18 +3834,25 @@ def _account(**overrides) -> MercadoPagoAccount:
                 description="Rentabilidad",
             ),
         ],
-    }
-    fields.update(overrides)
-    return MercadoPagoAccount(**fields)
+    )
+    return dataclasses.replace(account, **overrides)
 
 
-def _install(monkeypatch, account=None, exc=None) -> dict:
+@dataclasses.dataclass
+class _DriveCalls:
+    """How often the faked backend drove, and the `movement_pages` of each drive."""
+
+    n: int = 0
+    movement_pages: list[int] = dataclasses.field(default_factory=list)
+
+
+def _install(monkeypatch, account=None, exc=None) -> _DriveCalls:
     """Replace the backend facade; count the drives and record their arguments."""
-    calls = {"n": 0, "movement_pages": []}
+    calls = _DriveCalls()
 
     async def fake_scrape_account(cdp_url=None, movement_pages=1):
-        calls["n"] += 1
-        calls["movement_pages"].append(movement_pages)
+        calls.n += 1
+        calls.movement_pages.append(movement_pages)
         if exc is not None:
             raise exc
         return account
@@ -3896,7 +3924,7 @@ class TestLegs:
         transactions = asyncio.run(self.scraper.scrape_transactions())
         result = asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 1
+        assert calls.n == 1
         assert len(transactions) == 3
         assert len(result.products) == 3
 
@@ -3906,7 +3934,7 @@ class TestLegs:
 
         result = asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 1
+        assert calls.n == 1
         assert len(result.products) == 3
 
     def test_a_failed_drive_is_re_raised_not_retried(self, monkeypatch):
@@ -3919,7 +3947,7 @@ class TestLegs:
         with pytest.raises(MercadoPagoSessionError) as info:
             asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 1
+        assert calls.n == 1
         assert info.value is error
 
     def test_each_cycle_drives_again(self, monkeypatch):
@@ -3930,7 +3958,7 @@ class TestLegs:
             asyncio.run(self.scraper.scrape_transactions())
             asyncio.run(self.scraper.scrape_products())
 
-        assert calls["n"] == 2
+        assert calls.n == 2
 
     def test_a_new_cycle_reads_the_new_figures(self, monkeypatch):
         """Nothing of the previous cycle's result survives into the next."""
@@ -3942,7 +3970,7 @@ class TestLegs:
         asyncio.run(self.scraper.scrape_transactions())
         result = asyncio.run(self.scraper.scrape_products())
 
-        assert [product.metrics.balance for product in result.products] == [1_000_000]
+        assert [metrics_as(p, WalletMetrics).balance for p in result.products] == [1_000_000]
 
     def test_an_old_error_does_not_outlive_its_cycle(self, monkeypatch):
         """A cycle that fails does not poison the next one."""
@@ -3968,7 +3996,7 @@ class TestLegs:
             "CLP",
             None,
         )
-        assert wallet.metrics.balance == 2_500_000
+        assert metrics_as(wallet, WalletMetrics).balance == 2_500_000
 
     def test_each_pot_is_a_savings_product_with_its_ref(self, monkeypatch):
         """One product per pot, named after it, told apart by external_ref."""
@@ -3976,7 +4004,10 @@ class TestLegs:
 
         pots = asyncio.run(self.scraper.scrape_products()).products[1:]
 
-        assert [(p.kind, p.currency, p.external_ref, p.name, p.metrics.balance) for p in pots] == [
+        assert [
+            (p.kind, p.currency, p.external_ref, p.name, metrics_as(p, SavingsMetrics).balance)
+            for p in pots
+        ] == [
             ("savings", "CLP", f"mp_pot_{POT_ID}", "Reserva sintética", 1_000_000),
             ("savings", "CLP", f"mp_pot_{POT_ID_2}", "Reserva sintética 2", 999_999),
         ]
@@ -3991,8 +4022,10 @@ class TestLegs:
 
         wallet, pot = asyncio.run(self.scraper.scrape_products()).products
 
-        assert (wallet.metrics.annual_rate_pct, wallet.metrics.profit_12m) == (1.0, 999_999)
-        assert (pot.metrics.annual_rate_pct, pot.metrics.profit) == (4.5, None)
+        wallet_metrics = metrics_as(wallet, WalletMetrics)
+        pot_metrics = metrics_as(pot, SavingsMetrics)
+        assert (wallet_metrics.annual_rate_pct, wallet_metrics.profit_12m) == (1.0, 999_999)
+        assert (pot_metrics.annual_rate_pct, pot_metrics.profit) == (4.5, None)
 
     def test_missing_yield_leaves_the_metrics_empty(self, monkeypatch):
         """No rate or gain on the pages: the metrics stay None, never zero."""
@@ -4000,8 +4033,10 @@ class TestLegs:
 
         wallet, *pots = asyncio.run(self.scraper.scrape_products()).products
 
-        assert (wallet.metrics.annual_rate_pct, wallet.metrics.profit_12m) == (None, None)
-        assert {(p.metrics.annual_rate_pct, p.metrics.profit) for p in pots} == {(None, None)}
+        wallet_metrics = metrics_as(wallet, WalletMetrics)
+        pot_metrics = [metrics_as(p, SavingsMetrics) for p in pots]
+        assert (wallet_metrics.annual_rate_pct, wallet_metrics.profit_12m) == (None, None)
+        assert {(m.annual_rate_pct, m.profit) for m in pot_metrics} == {(None, None)}
 
     def test_no_savings_product_is_ever_ref_less(self, monkeypatch):
         """A ref-less savings product would be a roll-up the writer retires."""
@@ -4026,6 +4061,7 @@ class TestLegs:
 
         (scope,) = asyncio.run(self.scraper.scrape_products()).vanished_product_scopes
 
+        assert isinstance(scope.closed_metrics, SavingsMetrics)
         assert (
             scope.institution,
             scope.product_kind,
@@ -4154,7 +4190,7 @@ class TestMovementPages:
 
         asyncio.run(MercadoPagoScraper().scrape_transactions())
 
-        assert calls["movement_pages"] == [expected]
+        assert calls.movement_pages == [expected]
 
     @pytest.mark.parametrize("value", ["synthetic", "-1", "1.5"])
     def test_a_bad_value_falls_back_to_the_default(self, monkeypatch, caplog, value):
