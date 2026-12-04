@@ -51,6 +51,7 @@ from scrapers.institutions.banchile import (
     legacy_external_id_for,
     with_statements,
 )
+from tests.narrowing import attributes_as, metrics_as
 
 ACCOUNT = "00-000-00000-01"
 CARD_LAST4 = "1234"
@@ -108,15 +109,15 @@ def _card(currency="CLP", last4=CARD_LAST4, available=1000000):
 
 def _statement(currency="CLP", **overrides):
     """A synthetic statement summary; every date and figure is invented."""
-    fields = {
-        "statement_date": date(2026, 8, 5),
-        "next_statement_date": date(2026, 9, 4),
-        "payment_due_date": date(2026, 8, 19),
-        "billed_amount": 999999.0 if currency == "CLP" else 1234.56,
-        "minimum_payment": 99999.0 if currency == "CLP" else None,
-    }
-    fields.update(overrides)
-    return BanChileStatement(currency=currency, **fields)
+    statement = BanChileStatement(
+        currency=currency,
+        statement_date=date(2026, 8, 5),
+        next_statement_date=date(2026, 9, 4),
+        payment_due_date=date(2026, 8, 19),
+        billed_amount=999999.0 if currency == "CLP" else 1234.56,
+        minimum_payment=99999.0 if currency == "CLP" else None,
+    )
+    return replace(statement, **overrides)
 
 
 def _billed_row(
@@ -611,9 +612,10 @@ class TestScrapeProducts:
 
         (card,) = asyncio.run(self.scraper.scrape_products()).products
 
-        assert card.metrics.statement_date is None
-        assert card.metrics.billed_amount is None
-        assert card.attributes.statement_day is None
+        metrics = metrics_as(card, CreditCardMetrics)
+        assert metrics.statement_date is None
+        assert metrics.billed_amount is None
+        assert attributes_as(card, CreditCardAttributes).statement_day is None
 
 
 class TestStatementsReachTheCards:
@@ -628,22 +630,25 @@ class TestStatementsReachTheCards:
 
         clp, usd = with_statements(products, statements)
 
-        assert clp.metrics.statement_date == date(2026, 8, 5)
-        assert clp.metrics.next_statement_date == date(2026, 9, 4)
-        assert clp.metrics.payment_due_date == date(2026, 8, 19)
-        assert clp.metrics.billed_amount == 999999
-        assert clp.metrics.minimum_payment == 99999
-        assert usd.metrics.statement_date == date(2026, 8, 6)
-        assert usd.metrics.billed_amount == 1234.56
-        assert usd.metrics.minimum_payment is None
+        clp_metrics = metrics_as(clp, CreditCardMetrics)
+        usd_metrics = metrics_as(usd, CreditCardMetrics)
+        assert clp_metrics.statement_date == date(2026, 8, 5)
+        assert clp_metrics.next_statement_date == date(2026, 9, 4)
+        assert clp_metrics.payment_due_date == date(2026, 8, 19)
+        assert clp_metrics.billed_amount == 999999
+        assert clp_metrics.minimum_payment == 99999
+        assert usd_metrics.statement_date == date(2026, 8, 6)
+        assert usd_metrics.billed_amount == 1234.56
+        assert usd_metrics.minimum_payment is None
 
     def test_the_cupo_figures_and_last4_survive(self):
         (card,) = with_statements([_card()], [_statement()])
 
-        assert card.metrics.available == 1000000
-        assert card.metrics.limit == 2500000
-        assert card.metrics.owed == 999999
-        assert card.attributes.last4 == CARD_LAST4
+        metrics = metrics_as(card, CreditCardMetrics)
+        assert metrics.available == 1000000
+        assert metrics.limit == 2500000
+        assert metrics.owed == 999999
+        assert attributes_as(card, CreditCardAttributes).last4 == CARD_LAST4
 
     def test_the_statement_and_due_days_come_from_its_dates(self):
         (card,) = with_statements(
@@ -655,18 +660,21 @@ class TestStatementsReachTheCards:
                 )
             ],
         )
-        assert (card.attributes.statement_day, card.attributes.due_day) == (31, 14)
+        attributes = attributes_as(card, CreditCardAttributes)
+        assert (attributes.statement_day, attributes.due_day) == (31, 14)
 
     def test_no_due_date_leaves_the_due_day_alone(self):
         """None, which the writer's attribute merge reads as "keep the stored one"."""
         (card,) = with_statements([_card()], [_statement(payment_due_date=None)])
-        assert (card.attributes.statement_day, card.attributes.due_day) == (5, None)
+        attributes = attributes_as(card, CreditCardAttributes)
+        assert (attributes.statement_day, attributes.due_day) == (5, None)
 
     def test_a_card_without_attributes_gains_the_days(self):
         bare = _card().model_copy(update={"attributes": None})
         (card,) = with_statements([bare], [_statement()])
-        assert card.attributes.statement_day == 5
-        assert card.attributes.last4 is None
+        attributes = attributes_as(card, CreditCardAttributes)
+        assert attributes.statement_day == 5
+        assert attributes.last4 is None
 
     def test_other_products_are_untouched(self):
         linea = ScrapedProduct(
@@ -699,8 +707,8 @@ class TestStatementsReachTheCards:
         asyncio.run(scraper.scrape_transactions())
         (card,) = asyncio.run(scraper.scrape_products()).products
 
-        assert card.metrics.statement_date == date(2026, 8, 5)
-        assert card.attributes.statement_day == 5
+        assert metrics_as(card, CreditCardMetrics).statement_date == date(2026, 8, 5)
+        assert attributes_as(card, CreditCardAttributes).statement_day == 5
 
 
 class TestLoginCooldownSkip:
