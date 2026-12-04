@@ -38,6 +38,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -202,6 +203,7 @@ def launch_chrome(
     # Chrome gets its own process group so `terminate_chrome` can tear down the
     # whole tree (renderers, GPU, zygote): a new session (one killpg) on POSIX,
     # a new process group (taskkill /T) on Windows, which has no killpg.
+    group: dict[str, Any]
     if is_windows():
         group = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)}
     else:
@@ -754,6 +756,8 @@ def read_proc_status(pid: int, proc_root: Path = Path("/proc")) -> ProcessStatus
 def read_ps_status(pid: int) -> ProcessStatus | None:
     """macOS: state and parent from `ps`; None if unreadable."""
     line = _run_ps(pid, "ppid=,stat=")
+    if line is None:
+        return None
     try:
         ppid, state = line.split()[:2]
         return ProcessStatus(ppid=int(ppid), state=state)

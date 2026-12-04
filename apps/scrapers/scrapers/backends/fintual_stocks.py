@@ -618,7 +618,7 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
     """
     transactions: list[ScrapedTransaction] = []
     for entry in entries:
-        common = dict(
+        common: dict[str, Any] = dict(
             institution="fintual",
             currency=STOCKS_CURRENCY,
             description=entry.description,
@@ -635,11 +635,13 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
             )
         )
         stock_amount = entry.stock_amount
-        if stock_amount is not None:
+        # A stock amount implies an asset with an id (`LedgerEntry.stock_amount`).
+        asset_id = entry.asset.id if entry.asset else None
+        if stock_amount is not None and asset_id is not None:
             transactions.append(
                 ScrapedTransaction(
                     product_kind="stock",
-                    product_external_ref=stock_ref(entry.asset.id),
+                    product_external_ref=stock_ref(asset_id),
                     amount=stock_amount,
                     external_id=f"fintual_stock_{entry.type.tag}_{entry.source_id}",
                     internal_transfer=entry.type.stock_internal,
@@ -672,11 +674,13 @@ def _stock_totals(entries: list[LedgerEntry]) -> dict[str, _StockTotals]:
     """The totals of every stock the ledger mirrors a movement on, by asset id."""
     totals: dict[str, _StockTotals] = {}
     for entry in entries:
-        if entry.stock_amount is None:
+        asset = entry.asset
+        # A stock amount implies an asset with an id (`LedgerEntry.stock_amount`).
+        if entry.stock_amount is None or asset is None or asset.id is None:
             continue
-        stock = totals.setdefault(entry.asset.id, _StockTotals())
-        stock.symbol = stock.symbol or entry.asset.symbol
-        stock.name = stock.name or entry.asset.name
+        stock = totals.setdefault(asset.id, _StockTotals())
+        stock.symbol = stock.symbol or asset.symbol
+        stock.name = stock.name or asset.name
         if entry.type is BUY:
             stock.buys += entry.amount
         elif entry.type is DIVIDEND:

@@ -400,7 +400,8 @@ def billing_metrics(
     """
     latest = max(
         (s for s in statements if s.issued_on or s.period_end),
-        key=lambda s: s.issued_on or s.period_end,
+        # The filter above keeps only statements with one of the two dates.
+        key=lambda s: s.issued_on or s.period_end or datetime.date.min,
         default=None,
     )
     if latest is not None and current is not None and current.billing_date is not None:
