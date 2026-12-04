@@ -1,0 +1,49 @@
+# Virtual uv workspace root: `uv sync` installs every member into the root .venv.
+# Holds the shared dev tooling and the ty config; Ruff's config stays in ruff.toml.
+[tool.uv]
+# Older uv releases may rewrite uv.lock differently; CI and the Docker image pin
+# 0.13.13. Run `uv self update` if this check fails.
+required-version = ">=0.11.17"
+
+[tool.uv.workspace]
+members = ["apps/scrapers", "packages/product-model"]
+
+[dependency-groups]
+# Test and lint tooling. The scrapers Docker image installs runtime deps only
+# (`uv sync --no-dev`); `make install` / `make install-py` install this group.
+dev = [
+    "pytest>=9,<10",
+    # Linter and formatter; pinned so local runs and CI agree (config: /ruff.toml).
+    "ruff==0.17.6",
+    # Type checker; pinned exactly because new releases add or retune rules.
+    "ty==1.1.0",
+    # Host-side secret store (scripts/secret_store.py): the Linux Secret Service
+    # (GNOME Keyring, KWallet) through one API. Not a scraper runtime dep because
+    # the Docker image never reads a keyring; Compose passes secrets as env vars.
+    "keyring>=25,<26",
+]
+
+[tool.ty.environment]
+python-version = "3.12"
+# Import roots: the scraper service runs from apps/scrapers (`scrapers`, `db`,
+# `main`), the shared package from packages/product-model, and the host
+# scripts and their tests import each other from scripts/.
+root = ["apps/scrapers", "packages/product-model", "scripts"]
+
+[tool.ty.src]
+exclude = [
+    "local/",
+    "**/local/",
+    "debug_output/",
+    "**/debug_output/",
+    "**/node_modules/",
+    "apps/web/",
+    # Scaffolds for new scrapers: they import the placeholder module
+    # `scrapers.institutions.acme`, which exists only once copied and renamed.
+    ".claude/skills/*/templates/",
+]
+
+[tool.ty.analysis]
+# Linux-only keyring backend (scripts/secret_store.py): resolves on Linux CI,
+# missing on macOS.
+allowed-unresolved-imports = ["secretstorage"]

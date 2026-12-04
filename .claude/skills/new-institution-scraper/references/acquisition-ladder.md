@@ -138,14 +138,13 @@ cover the products you need, or onboarding requires a regulated entity.
 
 **Adopt only if** the library's own technique ranks no lower than what you
 could build yourself, it is actively maintained (recent releases, issues
-answered), it can be pinned in `requirements.txt`, and it covers the legs you
+answered), it can be pinned in `apps/scrapers/pyproject.toml`, and it covers the legs you
 need. A library that drives Playwright is a rung-6 scraper you don't control.
 Classify it at rung 6, not rung 2.
 
 **Always** read its source even if you don't adopt it: it is the cheapest
-recon there is (endpoint paths, login steps, selectors, id fields). A
-leftover `fintself` may already be installed in `.venv`; see
-`reconnaissance.md`. Credit it
+recon there is (endpoint paths, login steps, selectors, id fields); see
+`reconnaissance.md` for where to get `fintself`'s source. Credit it
 in the module docstring with a full URL when it informed the design.
 
 **Shape.** A thin adapter in `institutions/<slug>.py` that maps the library's

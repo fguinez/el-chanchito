@@ -72,7 +72,10 @@ Set `BANCO_FALABELLA_HEADLESS=0` to watch the browser while debugging.
 import hashlib
 import logging
 import os
+from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
+from functools import partial
 
 from product_model import (
     CheckingAttributes,
@@ -175,6 +178,13 @@ def _optional_int(value) -> int | None:
     return int(value) if value is not None else None
 
 
+def _required_int(value: Decimal | None, field: str) -> int:
+    """`int(value)` for a figure the caller requires to be parsed."""
+    if value is None:
+        raise TypeError(f"no parsed {field}")  # what int(None) raised before
+    return int(value)
+
+
 def balance_to_product(
     balance: RawBalance, statement: RawStatement | None = None
 ) -> ScrapedProduct:
@@ -202,7 +212,7 @@ def balance_to_product(
             due_day=due.day if due is not None else None,
         ),
         metrics=CreditCardMetrics(
-            available=int(balance.available),
+            available=_required_int(balance.available, "card available"),
             limit=_optional_int(balance.limit),
             owed=_optional_int(balance.owed),
             reported_as_of=None,
@@ -230,7 +240,7 @@ def checking_to_product(checking: RawCheckingBalance) -> ScrapedProduct:
         name=CHECKING_NAME,
         attributes=CheckingAttributes(account_number=checking.account_number),
         metrics=CheckingMetrics(
-            balance=int(checking.available),
+            balance=_required_int(checking.available, "checking available"),
             accounting_balance=_optional_int(checking.accounting),
         ),
     )
@@ -256,7 +266,7 @@ def line_to_product(line: RawLineBalance) -> ScrapedProduct:
             ),
         ),
         metrics=LineOfCreditMetrics(
-            available=int(line.available),
+            available=_required_int(line.available, "line available"),
             limit=_optional_int(line.limit),
             owed=_optional_int(line.owed),
         ),
@@ -347,7 +357,7 @@ class BancoFalabellaScraper(BaseScraper):
         try:
             result = await fetch_session(self.rut, self.password, headless=self.headless)
         except ImportError as exc:
-            logger.exception("Playwright not installed. Run: pip install -r requirements.txt")
+            logger.exception("Playwright not installed. Run: make install-py")
             self._error = exc
             raise
         except Exception as exc:
@@ -368,12 +378,12 @@ class BancoFalabellaScraper(BaseScraper):
         result = await self._drive_once()
         converted: list[ScrapedTransaction] = []
         failed = 0
-        converters = [(self._movement_to_transaction, m) for m in result.movements] + [
-            (self._checking_movement_to_transaction, m) for m in result.checking_movements
-        ]
-        for convert, movement in converters:
+        converters: list[Callable[[], ScrapedTransaction]] = [
+            partial(self._movement_to_transaction, m) for m in result.movements
+        ] + [partial(self._checking_movement_to_transaction, m) for m in result.checking_movements]
+        for convert in converters:
             try:
-                converted.append(convert(movement))
+                converted.append(convert())
             except Exception:
                 failed += 1
         transactions = one_per_key_billed_first(converted)

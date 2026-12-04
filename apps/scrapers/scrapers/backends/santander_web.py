@@ -324,7 +324,9 @@ SKIP_ZERO = "zero"
 SKIP_SIGN_MISMATCH = "sign_mismatch"
 
 
-def parse_movement(row: Any, currency: str = "CLP") -> tuple[SantanderMovement | None, str | None]:
+def parse_movement(
+    row: Any, currency: str = "CLP"
+) -> tuple[SantanderMovement, None] | tuple[None, str]:
     """One raw movement, or None and the reason it must be skipped.
 
     Returns `(movement, None)` or `(None, reason)`. The sign comes from the
@@ -411,11 +413,11 @@ def parse_movements(payload: Any, currency: str = "CLP") -> ParsedMovements:
     movements: list[SantanderMovement] = []
     counts = {SKIP_INVALID: 0, SKIP_ZERO: 0, SKIP_SIGN_MISMATCH: 0}
     for row in rows:
-        movement, reason = parse_movement(row, currency)
-        if movement is not None:
-            movements.append(movement)
+        parsed = parse_movement(row, currency)
+        if parsed[0] is not None:
+            movements.append(parsed[0])
         else:
-            counts[reason] += 1
+            counts[parsed[1]] += 1
     return ParsedMovements(
         movements=movements,
         skipped=counts[SKIP_INVALID],

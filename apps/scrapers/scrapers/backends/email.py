@@ -169,7 +169,8 @@ def _get_body(msg: email.message.Message) -> str:
         if ctype not in ("text/plain", "text/html"):
             continue
         payload = part.get_payload(decode=True)
-        if not payload:
+        # decode=True gives bytes for a leaf part (None for a multipart one).
+        if not isinstance(payload, bytes) or not payload:
             continue
         charset = part.get_content_charset() or "utf-8"
         decoded = payload.decode(charset, errors="replace")

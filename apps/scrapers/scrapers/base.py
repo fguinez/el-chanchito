@@ -13,6 +13,7 @@ from datetime import date
 
 from product_model import (
     BaseMetrics,
+    BillingStatus,
     DailyPrice,
     ProductRef,
     ScrapedExchangeRate,
@@ -41,7 +42,7 @@ __all__ = [
 
 # A scraper's "read in the billed view" flag -> `ScrapedTransaction.billing_status`
 # (None, an unknown view, maps to no status).
-BILLING_STATUS_BY_FLAG = {True: "billed", False: "unbilled"}
+BILLING_STATUS_BY_FLAG: dict[bool | None, BillingStatus] = {True: "billed", False: "unbilled"}
 
 
 def one_per_key_billed_first(

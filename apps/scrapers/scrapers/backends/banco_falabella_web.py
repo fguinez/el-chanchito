@@ -610,10 +610,15 @@ def checking_movements_from_rows(rows: list[list[str]]) -> list[RawCheckingMovem
         # A "$ 0" in the unused column means no amount there, like a blank.
         cargo = parse_clp(row[2]) or None
         abono = parse_clp(row[3]) or None
-        if transaction_date is None or (cargo is None) == (abono is None):
+        if abono is not None and cargo is None:
+            amount = abs(abono)
+        elif cargo is not None and abono is None:
+            amount = -abs(cargo)
+        else:
+            amount = None
+        if transaction_date is None or amount is None:
             skipped += 1
             continue
-        amount = abs(abono) if abono is not None else -abs(cargo)
         movements.append(
             RawCheckingMovement(
                 transaction_date=transaction_date,

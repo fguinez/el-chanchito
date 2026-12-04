@@ -1,6 +1,49 @@
-# Test configuration only: the scraper service is not a packaged project (its
-# deps live in requirements*.txt). pytest picks this up for any path under
-# apps/scrapers, so `pytest apps/scrapers/tests` also works from the repo root.
+# The scraper service: an app, not a packaged library (`[tool.uv] package =
+# false`), so uv installs its dependencies into the workspace .venv but never
+# builds or installs the service itself. It runs from this directory.
+[project]
+name = "chanchito-scrapers"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "psycopg[binary]>=3.1,<4",
+    # 3.2 added the pool `check` callback db/connection.py relies on.
+    "psycopg-pool>=3.2,<4",
+    "python-dotenv>=1.0,<2",
+    "apscheduler>=3.10,<4",
+    "httpx>=0.27,<1",
+    # Banco de Chile, Tarjeta Lider Bci and MercadoPago all drive Chromium
+    # through Playwright, so it's a first-class runtime dep (the Dockerfile and
+    # `make install` also run `playwright install chromium`). The "chromium"
+    # full-binary channel banchile_web relies on needs Playwright >= 1.49; 1.64
+    # is the first whose sync calls raise, instead of spinning forever, once the
+    # driver has died.
+    "playwright>=1.64,<2",
+    "pydantic>=2.7,<3",
+    # Opens the scraper credentials the dashboard seals (HPKE, RFC 9180; see
+    # scrapers/credentials.py). 47 added hazmat.primitives.hpke; 50.0.2 is the
+    # release this was built and tested against.
+    "cryptography>=50.0.2,<52",
+    # Pure-Python PDF text extraction: the Tarjeta Lider Bci statements
+    # (estado de cuenta) are only served as PDFs.
+    "pypdf>=6.21.4,<7",
+    # zoneinfo reads the OS time zone database, which Windows doesn't ship;
+    # without this, ZoneInfo("America/Santiago") fails at import there. Linux
+    # and macOS (and the Docker image) use the system one.
+    "tzdata>=2024.1; sys_platform == 'win32'",
+    # Shared per-kind product payloads + ingest envelopes, installed editable
+    # from the workspace so scraper imports track the package source.
+    "chanchito-product-model",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+chanchito-product-model = { workspace = true }
+
+# pytest picks this up for any path under apps/scrapers, so
+# `pytest apps/scrapers/tests` also works from the repo root.
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

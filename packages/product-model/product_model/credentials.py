@@ -11,8 +11,9 @@ and no API ever returns a stored value: a spec only describes the form.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import Any
 
 
 class CredentialFieldKind(StrEnum):
@@ -129,16 +130,11 @@ def _rut(env_var: str) -> CredentialField:
     )
 
 
-def _clave(env_var: str, **overrides) -> CredentialField:
-    return CredentialField(
-        **{
-            "key": "password",
-            "label_es": "Clave",
-            "env_var": env_var,
-            "kind": CredentialFieldKind.SECRET,
-            **overrides,
-        }
+def _clave(env_var: str, **overrides: Any) -> CredentialField:
+    password = CredentialField(
+        key="password", label_es="Clave", env_var=env_var, kind=CredentialFieldKind.SECRET
     )
+    return replace(password, **overrides)
 
 
 CREDENTIAL_SPECS: tuple[InstitutionCredentials, ...] = (

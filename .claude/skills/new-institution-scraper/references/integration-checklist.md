@@ -34,9 +34,11 @@ commit `6bd9cc3` is the most complete precedent of a whole new scraper: run
 - [ ] If you introduce a new `method` value, update the docstrings that
       enumerate them: `BaseScraper` in `scrapers/base.py` and
       `start_scraper_run` in `db/writer.py`.
-- [ ] New runtime dependency? Add it to `apps/scrapers/requirements.txt` with
-      a bounded range and a comment saying who needs it. If it needs system
-      packages, update `apps/scrapers/Dockerfile` too.
+- [ ] New runtime dependency? Add it with
+      `uv add --package chanchito-scrapers "<pkg>>=X,<Y"` (a bounded range),
+      add a comment above it in `apps/scrapers/pyproject.toml` saying who needs
+      it, and commit the updated `uv.lock`. If it needs system packages, update
+      `apps/scrapers/Dockerfile` too.
 
 ## 2. Service registration
 
@@ -215,7 +217,8 @@ See `testing.md` for the content. Files:
 
 ## 10. Final gates
 
-- [ ] `make lint-py` passes (CI runs the same Ruff checks).
+- [ ] `make lint-py` and `make typecheck-py` pass (CI runs the same Ruff
+      and ty checks).
 - [ ] `make test-py` passes. Run `make test-db` too if you touched the writer
       or a migration. CI runs both suites against a real Postgres.
 - [ ] If you touched the web (the logo included) or the product model's TS

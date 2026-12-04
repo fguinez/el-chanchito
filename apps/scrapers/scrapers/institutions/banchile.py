@@ -34,7 +34,7 @@ import os
 import re
 from datetime import date
 
-from product_model import CreditCardAttributes, CreditCardMetrics
+from product_model import BillingStatus, CreditCardAttributes, CreditCardMetrics
 from scrapers.backends.banchile_movements import (
     CLP_CARD_SURFACES,
     BanChileMovement,
@@ -182,7 +182,7 @@ def _fingerprint_id(parts: tuple[str, ...]) -> str:
     return f"bch_fp_{hashlib.md5(raw.encode()).hexdigest()[:16]}"
 
 
-def billing_of(movement: BanChileMovement) -> tuple[str | None, date | None]:
+def billing_of(movement: BanChileMovement) -> tuple[BillingStatus | None, date | None]:
     """A movement's (billing_status, statement_date), from the leg it came from.
 
     The unbilled card leg is "unbilled"; the billed one is "billed" with its

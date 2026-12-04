@@ -15,6 +15,7 @@ import stat
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
@@ -1017,7 +1018,7 @@ class TestLoadSession:
     def test_a_cache_hit_needs_the_refresh_token(self, session_file, cookies, hit):
         """Only the refresh token keeps a session alive past a few minutes."""
         _write_session_v2(session_file, **cookies)
-        client = SimpleNamespace(cookies=httpx.Cookies())
+        client = cast(httpx.AsyncClient, SimpleNamespace(cookies=httpx.Cookies()))
 
         loaded = FintualScraper()._load_session(client)
 
@@ -1034,7 +1035,7 @@ class TestLoadSession:
             synthetic_device="synthetic-1",
             **{"stocks-pricing_service_jwt": "synthetic"},
         )
-        client = SimpleNamespace(cookies=httpx.Cookies())
+        client = cast(httpx.AsyncClient, SimpleNamespace(cookies=httpx.Cookies()))
 
         FintualScraper()._load_session(client)
 
@@ -1046,7 +1047,7 @@ class TestLoadSession:
     def test_the_original_format_loads_onto_fintual_cl(self, session_file):
         """A name -> value file from before attributes were kept still loads."""
         _write_session(session_file, auth_refresh_token="synthetic-refresh-1")
-        client = SimpleNamespace(cookies=httpx.Cookies())
+        client = cast(httpx.AsyncClient, SimpleNamespace(cookies=httpx.Cookies()))
 
         loaded = FintualScraper()._load_session(client)
 
@@ -1096,7 +1097,7 @@ class TestSessionFile:
                 scraper = FintualScraper()
                 scraper._load_session(client)
                 await scraper._refresh_session(client)
-            reloaded = SimpleNamespace(cookies=httpx.Cookies())
+            reloaded = cast(httpx.AsyncClient, SimpleNamespace(cookies=httpx.Cookies()))
             scraper._load_session(reloaded)
             return reloaded
 
@@ -1627,7 +1628,9 @@ class _FintualStocks:
         path = request.url.path
         if path == "/gql/":
             body = json.loads(request.content)
-            operation = re.match(r"query (\w+)", body["query"]).group(1)
+            match = re.match(r"query (\w+)", body["query"])
+            assert match is not None
+            operation = match.group(1)
             self.operations.append(operation)
             return self._canned(operation) or self._graphql(operation, body["variables"])
         canned = self._canned(path)

@@ -34,7 +34,7 @@ EXPECTED_KINDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _spec(*columns: ColumnSpec, family: str = "cash") -> FamilySpec:
+def _spec(*columns: ColumnSpec, family: ProductFamily = "cash") -> FamilySpec:
     return FamilySpec(family=family, label_es="Prueba", columns=columns)
 
 

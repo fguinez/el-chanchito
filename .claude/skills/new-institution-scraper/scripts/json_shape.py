@@ -127,17 +127,18 @@ def _describe(shape: Shape) -> str:
 
 def _merge(shapes: list[Shape]) -> Shape:
     """One shape for several samples: dicts merge keys (`?` = not always present)."""
-    if shapes and all(isinstance(s, dict) for s in shapes):
+    dicts = [s for s in shapes if isinstance(s, dict)]
+    if shapes and len(dicts) == len(shapes):
         keys: dict[str, list[Shape]] = {}
-        for shape in shapes:
-            for key, value in shape.items():  # type: ignore[union-attr]
+        for shape in dicts:
+            for key, value in shape.items():
                 keys.setdefault(key, []).append(value)
         return {
             (key if len(values) == len(shapes) else f"{key}?"): _merge(values)
             for key, values in keys.items()
         }
-    if shapes and all(isinstance(s, ListShape) for s in shapes):
-        lists: list[ListShape] = shapes  # type: ignore[assignment]
+    lists = [s for s in shapes if isinstance(s, ListShape)]
+    if shapes and len(lists) == len(shapes):
         items = [s.item for s in lists if s.item is not None]
         return ListShape(
             min(s.shortest for s in lists),

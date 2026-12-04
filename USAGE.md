@@ -8,8 +8,10 @@
   scripts unless the package is listed under `allowBuilds` in
   `pnpm-workspace.yaml`, and refuses versions published less than a day ago
   (`minimumReleaseAge`).
-- **Python** >= 3.12 as `python3` (the shared `packages/product-model` requires
-  it; `make install` builds `.venv` from whatever `python3` is on your PATH)
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**: it manages
+  the Python side (a workspace locked in `uv.lock`). `make install` runs
+  `uv sync`, which builds `.venv` at the repo root on Python 3.12 (pinned in
+  `.python-version`; uv downloads it if your system lacks it)
 - **Docker** + **Docker Compose**
 - **make** and a POSIX shell for the make targets and `scripts/*.sh` (on Windows,
   use WSL2; see "Supported platforms")
@@ -66,7 +68,7 @@ make secrets-init
 make up
 ```
 
-`make up` works with the system `python3` (no `.venv` needed for the secret
+`make up` works with the system `python3` (no `.venv` or uv needed for the secret
 store); `make install` is only needed to run the scrapers or tests outside Docker.
 The first `make up` builds both images on the Pi, which takes a while. The
 Next.js build is the memory-hungry step: on a 4 GB Pi, stop other services or add
@@ -80,7 +82,7 @@ Postgres and the scraper control endpoint stay on loopback.
 ## Quick Start
 
 ```bash
-# 1. Clone and install (Node deps, Python venv, Playwright Chromium)
+# 1. Clone and install (Node deps, Python deps via uv, Playwright Chromium)
 git clone https://github.com/fguinez/el-chanchito.git
 cd el-chanchito
 make install

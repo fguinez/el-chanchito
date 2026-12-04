@@ -6,12 +6,16 @@ CLP/USD amounts); no real portal capture appears here.
 
 import asyncio
 import os
+import subprocess
 import time
 from datetime import date
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
+
+from product_model import CreditCardAttributes, CreditCardMetrics
 
 os.environ.setdefault("LIDER_BCI_RUT", "00000000-0")
 os.environ.setdefault("LIDER_BCI_PASSWORD", "test")
@@ -181,12 +185,14 @@ class TestCardProducts:
         assert [p.currency for p in products] == ["CLP", "USD"]
         clp = products[0]
         assert clp.kind == "credit_card"
+        assert isinstance(clp.metrics, CreditCardMetrics)
         assert clp.metrics.available == 1500000.0
         assert clp.metrics.limit == 2500000.0
         assert clp.metrics.owed == 1000000.0
 
     def test_last4_and_brand_attributes(self):
         clp = web.card_products_from_text(SALDOS_TEXT)[0]
+        assert isinstance(clp.attributes, CreditCardAttributes)
         assert clp.attributes.last4 == "1234"
         assert clp.attributes.brand == "Lider Bci Tradicional"
 
@@ -666,10 +672,12 @@ class TestRealChromeWiring:
 
         monkeypatch.setattr(web.real_chrome, "connect_over_cdp", exited)
 
-        with pytest.raises(web.BciLiderSessionError) as info:
-            web._connect_cdp(object(), "http://localhost:9222", deadline=123.0, process="proc")
+        proc = cast(subprocess.Popen, object())
 
-        assert passed == ["proc"]
+        with pytest.raises(web.BciLiderSessionError) as info:
+            web._connect_cdp(object(), "http://localhost:9222", deadline=123.0, process=proc)
+
+        assert passed == [proc]
         assert "Lider profile" in str(info.value)
 
     def test_sign_in_chrome_that_exits_is_a_lider_web_error_with_the_profile_hint(
@@ -1242,6 +1250,7 @@ def _run_account_js(user, rut):
     import subprocess
 
     node = shutil.which("node")
+    assert node is not None
     canonical = web.session_account.normalize(rut).replace("-", "")
     script = (
         f"globalThis.sessionStorage = {{getItem: () => {json.dumps(user)}}};\n"

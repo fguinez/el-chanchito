@@ -29,8 +29,10 @@ def _no_load_dotenv(*args, **kwargs) -> bool:
     return False
 
 
-dotenv.load_dotenv = _no_load_dotenv
-dotenv.main.load_dotenv = _no_load_dotenv
+# Through the module namespaces: a type checker rightly refuses rebinding a
+# module's function attribute to a different function.
+vars(dotenv)["load_dotenv"] = _no_load_dotenv
+vars(dotenv.main)["load_dotenv"] = _no_load_dotenv
 os.environ.pop("DATABASE_URL", None)
 # Nothing in the suite may create or read the checkout's real credentials key.
 import tempfile  # noqa: E402
@@ -43,7 +45,7 @@ import psycopg  # noqa: E402
 import pytest  # noqa: E402
 from psycopg import sql  # noqa: E402
 from psycopg.conninfo import make_conninfo  # noqa: E402
-from psycopg.rows import dict_row  # noqa: E402
+from psycopg.rows import DictRow, dict_row  # noqa: E402
 
 from db import connection  # noqa: E402
 
@@ -107,7 +109,8 @@ def apply_migrations(dsn: str, before: str | None = None) -> None:
             if path.name in applied:
                 continue
             with conn.transaction():
-                conn.execute(path.read_text(encoding="utf-8"))
+                # Bytes, not str: a migration file is not a LiteralString.
+                conn.execute(path.read_bytes())
                 conn.execute("INSERT INTO _migrations (name) VALUES (%s)", (path.name,))
 
 
@@ -158,7 +161,9 @@ def db_conn(_template_db, monkeypatch):
     try:
         connection.close_pool()
         monkeypatch.setenv("DATABASE_URL", test_dsn)
-        with psycopg.connect(test_dsn, autocommit=True, row_factory=dict_row) as conn:
+        with psycopg.Connection[DictRow].connect(
+            test_dsn, autocommit=True, row_factory=dict_row
+        ) as conn:
             yield conn
     finally:
         connection.close_pool()

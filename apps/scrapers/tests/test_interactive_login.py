@@ -6,9 +6,12 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 from http.server import ThreadingHTTPServer
+from typing import cast
 
 import pytest
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 import main
 from interactive_login import (
@@ -20,7 +23,7 @@ from interactive_login import (
     build_providers,
 )
 from main import Heartbeat, _make_control_handler
-from scrapers.base import SignInRequired
+from scrapers.base import BaseScraper, SignInRequired
 
 
 class Spawner:
@@ -56,7 +59,16 @@ def _code_provider(received: list[str]):
     return LoginProvider("code", run)
 
 
-def _browser_provider(error: Exception | None = None, started: threading.Event | None = None):
+@dataclass
+class _BrowserProvider(LoginProvider):
+    """A browser provider whose sign-in blocks until the test sets `release`."""
+
+    release: threading.Event = field(default_factory=threading.Event)
+
+
+def _browser_provider(
+    error: Exception | None = None, started: threading.Event | None = None
+) -> _BrowserProvider:
     release = threading.Event()
 
     def run(_):
@@ -66,9 +78,7 @@ def _browser_provider(error: Exception | None = None, started: threading.Event |
         if error:
             raise error
 
-    provider = LoginProvider("browser", run)
-    provider.release = release  # type: ignore[attr-defined]
-    return provider
+    return _BrowserProvider("browser", run, release)
 
 
 @pytest.fixture
@@ -255,6 +265,10 @@ def test_build_providers(monkeypatch, env, keys, expected):
     assert {slug: p.method for slug, p in providers.items()} == expected
 
 
+# The /login routes never reach the scheduler, so the handler gets none.
+_NO_SCHEDULER = cast(AsyncIOScheduler, None)
+
+
 @pytest.fixture
 def login_server(trigger):
     received: list[str] = []
@@ -263,7 +277,7 @@ def login_server(trigger):
         trigger,
         RunGuard(),
     )
-    handler = _make_control_handler(None, set(), Heartbeat(), logins=logins)
+    handler = _make_control_handler(_NO_SCHEDULER, set(), Heartbeat(), logins=logins)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield logins, received, f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -328,7 +342,7 @@ def test_login_routes_refuse_browsers_and_unlabelled_posts(
 
 def test_login_routes_are_404_without_logins():
     """A control server built without sign-ins has no /login routes."""
-    handler = _make_control_handler(None, set(), Heartbeat())
+    handler = _make_control_handler(_NO_SCHEDULER, set(), Heartbeat())
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
@@ -340,7 +354,7 @@ def test_login_routes_are_404_without_logins():
 
 def test_run_is_skipped_while_a_sign_in_holds_the_institution(monkeypatch):
     """A scheduled run of an institution being signed in to records nothing."""
-    started: list[str] = []
+    started: list[tuple[str, ...]] = []
     monkeypatch.setattr(main, "start_scraper_run", lambda *a: started.append(a) or 1)
     main._RUN_GUARD.claim("fintual", "login")
 
@@ -350,7 +364,7 @@ def test_run_is_skipped_while_a_sign_in_holds_the_institution(monkeypatch):
         method = "api"
 
     try:
-        asyncio.run(main.run_scraper(Scraper()))
+        asyncio.run(main.run_scraper(cast(BaseScraper, Scraper())))
     finally:
         main._RUN_GUARD.release("fintual")
 

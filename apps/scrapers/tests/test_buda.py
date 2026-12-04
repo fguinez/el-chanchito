@@ -15,6 +15,8 @@ from datetime import date
 import httpx
 import pytest
 
+from product_model import CryptoMetrics
+
 os.environ.setdefault("BUDA_API_KEY", "test_key")
 os.environ.setdefault("BUDA_API_SECRET", "test_secret")
 
@@ -122,6 +124,7 @@ class TestParseMovement:
     def test_clp_deposit(self):
         """A CLP deposit becomes a positive CLP transaction on the crypto product."""
         txn = _parse_movement(_movement(1001, "2500000.0"), "deposits")
+        assert txn is not None
 
         assert txn.amount == 2_500_000
         assert txn.currency == "CLP"
@@ -134,6 +137,7 @@ class TestParseMovement:
     def test_clp_withdrawal_is_negative(self):
         """A CLP withdrawal is recorded as an outflow."""
         txn = _parse_movement(_movement(1002, "1000000.0"), "withdrawals")
+        assert txn is not None
 
         assert txn.amount == -1_000_000
         assert txn.description == "Buda withdrawal CLP"
@@ -153,6 +157,7 @@ class TestParseMovement:
     def test_fractional_clp_rounds_instead_of_truncating(self):
         """A sub-peso fraction rounds half up rather than being cut off."""
         txn = _parse_movement(_movement(1004, "999999.5"), "deposits")
+        assert txn is not None
 
         assert txn.amount == 1_000_000
 
@@ -165,6 +170,7 @@ class TestParseMovement:
         }
 
         txn = _parse_movement(item, "deposits")
+        assert txn is not None
 
         assert txn.amount == 999_999
         assert txn.currency == "CLP"
@@ -187,7 +193,10 @@ class TestParseMovement:
         """Confirmed, pending and unmarked movements keep being imported."""
         item = {**_movement(1012, "1000000.0"), "state": state}
 
-        assert _parse_movement(item, "deposits").amount == 1_000_000
+        txn = _parse_movement(item, "deposits")
+
+        assert txn is not None
+        assert txn.amount == 1_000_000
 
     @pytest.mark.parametrize(
         "item",
@@ -372,6 +381,9 @@ class TestScrapeProducts:
         products = asyncio.run(scraper.scrape_products()).products
         txn = asyncio.run(scraper.scrape_transactions())[0]
 
-        identities = {(p.kind, p.currency): p.metrics.units for p in products}
+        identities = {}
+        for p in products:
+            assert isinstance(p.metrics, CryptoMetrics)
+            identities[(p.kind, p.currency)] = p.metrics.units
         assert identities == {("crypto", "CLP"): 2_500_000.0, ("crypto", "BTC"): 0.5}
         assert (txn.product_kind, txn.currency) == ("crypto", "CLP")

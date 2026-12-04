@@ -36,10 +36,11 @@ import re
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from product_model import (
     CheckingMetrics,
@@ -48,6 +49,7 @@ from product_model import (
     InvestmentAttributes,
     InvestmentMetrics,
     LineOfCreditMetrics,
+    ProductKind,
     TermDepositAttributes,
     TermDepositMetrics,
 )
@@ -221,7 +223,7 @@ _AMT = r"([\d.]{1,15}(?:,\d{1,2})?)"
 # families so a USD figure ("Disponible\nUSD 0,00") is skipped. Depósitos a plazo
 # and fondos mutuos aren't on this dashboard; they're read per holding from their
 # own listing routes instead (see the inversiones per-holding section below).
-_PRODUCT_ROWS: list[tuple[str, "re.Pattern[str]"]] = [
+_PRODUCT_ROWS: list[tuple[ProductKind, "re.Pattern[str]"]] = [
     ("checking", re.compile(r"cuenta\s+corriente.{0,60}?disponible\s*\$\s?" + _AMT, re.I | re.S)),
     (
         "credit_card",
@@ -1032,11 +1034,13 @@ def build_depositos_products(
     covers_all = bool(cards) and len(complete) == len(cards) and all_complete
     if strict or (final and covers_all):
         products = [_deposito_product(aside) for aside in complete]
-        for product in products:
+        for aside, product in zip(complete, products, strict=True):
+            # `_deposito_product` builds TermDepositMetrics from this aside.
+            metrics = cast(TermDepositMetrics, product.metrics)
             logger.info(
                 "BanChile term_deposit …%s balance: $%s CLP",
-                product.external_ref[-4:],
-                f"{product.metrics.balance:,}",
+                aside["numero"][-4:],
+                f"{metrics.balance:,}",
             )
         return products
     if not final:
@@ -1969,7 +1973,7 @@ def _refuse_a_certain_login() -> None:
 
 
 @contextmanager
-def _authenticated_session(browser, rut: str, password: str) -> Iterator:
+def _authenticated_session(browser, rut: str, password: str) -> Generator:
     """Yield a logged-in portal page, reusing the cached session when it is live.
 
     Shared by `_scrape_sync` and `banchile_movements._session_sync`. Any cache

@@ -5,6 +5,7 @@ are exercised directly, and `balances_from_page` is driven with a fake page
 whose body locator returns canned page text.
 """
 
+import dataclasses
 import datetime
 import json
 import logging
@@ -19,7 +20,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from product_model import CheckingMetrics, CreditCardMetrics
+from product_model import (
+    CheckingMetrics,
+    CreditCardAttributes,
+    CreditCardMetrics,
+    InvestmentAttributes,
+    InvestmentMetrics,
+    RevolvingCreditMetrics,
+    TermDepositAttributes,
+    TermDepositMetrics,
+)
 from scrapers import session_account
 from scrapers.backends import banchile_web as banchile_web_mod
 from scrapers.backends.banchile_web import (
@@ -57,6 +67,7 @@ from scrapers.backends.banchile_web import (
     parse_clp,
 )
 from scrapers.base import ScrapedProduct
+from tests.narrowing import attributes_as, metrics_as, present
 
 
 class TestParseClp:
@@ -341,7 +352,7 @@ class TestBalancesFromPage:
         # and is deliberately NOT emitted — the card is sourced from its detail
         # page. Depósitos/fondos aren't on the dashboard at all (inversiones page).
         balances = balances_from_page(_fake_page(REAL_DASHBOARD))
-        assert [(b.kind, b.currency, b.metrics.balance) for b in balances] == [
+        assert [(b.kind, b.currency, metrics_as(b, CheckingMetrics).balance) for b in balances] == [
             ("checking", "CLP", 2500000),
             ("checking", "USD", 0.0),
         ]
@@ -365,7 +376,7 @@ class TestUsdChecking:
     def test_usd_cuenta_corriente_emitted_from_dashboard(self):
         text = "Cuenta Corriente\n00-000\nDisponible\nUSD 1.234,56\n"
         balances = balances_from_page(_fake_page(text))
-        assert [(b.kind, b.currency, b.metrics.balance) for b in balances] == [
+        assert [(b.kind, b.currency, metrics_as(b, CheckingMetrics).balance) for b in balances] == [
             ("checking", "USD", 1234.56)
         ]
 
@@ -379,7 +390,7 @@ class TestUsdChecking:
             "Cuenta Corriente\n22-222\nDisponible\nUSD 500,00\n"
         )
         balances = balances_from_page(_fake_page(text))
-        assert [(b.kind, b.currency, b.metrics.balance) for b in balances] == [
+        assert [(b.kind, b.currency, metrics_as(b, CheckingMetrics).balance) for b in balances] == [
             ("checking", "CLP", 2000000),
             ("checking", "USD", 500.0),
         ]
@@ -388,27 +399,28 @@ class TestUsdChecking:
         assert _usd_checking_from_text("Saldo Disponible $1.000.000") is None
 
 
+def _revolving(product: ScrapedProduct) -> tuple[float | None, float | None, float | None]:
+    """A card's or línea's (available, limit, owed)."""
+    metrics = metrics_as(product, RevolvingCreditMetrics)
+    return metrics.available, metrics.limit, metrics.owed
+
+
 class TestCardBalancesFromText:
     def test_emits_clp_and_usd_with_limits_and_owed(self):
         balances = card_balances_from_text(CARD_DETAIL)
-        assert [
-            (b.kind, b.currency, b.metrics.available, b.metrics.limit, b.metrics.owed)
-            for b in balances
-        ] == [
+        assert [(b.kind, b.currency, *_revolving(b)) for b in balances] == [
             ("credit_card", "CLP", 3600000.0, 4000000.0, 400000.0),
             ("credit_card", "USD", 1950.0, 2000.0, 50.0),
         ]
         assert all(b.institution == "banchile" for b in balances)
         # One shared plastic: both currency slices carry the same masked tail.
-        assert [b.attributes.last4 for b in balances] == ["0000", "0000"]
+        assert [attributes_as(b, CreditCardAttributes).last4 for b in balances] == ["0000", "0000"]
 
     def test_missing_utilizado_degrades_gracefully(self):
         # A relabeled/absent "Utilizado" must not cost the available/límite:
         # owed just stays None (net worth falls back to límite − available).
         balances = card_balances_from_text(CARD_DETAIL.replace("Utilizado", "Ocupado"))
-        assert [
-            (b.currency, b.metrics.available, b.metrics.limit, b.metrics.owed) for b in balances
-        ] == [
+        assert [(b.currency, *_revolving(b)) for b in balances] == [
             ("CLP", 3600000.0, 4000000.0, None),
             ("USD", 1950.0, 2000.0, None),
         ]
@@ -464,20 +476,18 @@ class TestLineaBalances:
             "Monto autorizado\n$ 100.000\nSaldo disponible\n$ 80.000\nMonto utilizado\n$ 20.000\n"
         )
         balances = linea_balances_from_text(text)
-        assert [
-            (b.kind, b.currency, b.metrics.available, b.metrics.limit, b.metrics.owed)
-            for b in balances
-        ] == [("line_of_credit", "CLP", 80000.0, 100000.0, 20000.0)]
+        assert [(b.kind, b.currency, *_revolving(b)) for b in balances] == [
+            ("line_of_credit", "CLP", 80000.0, 100000.0, 20000.0)
+        ]
 
     def test_emits_without_utilizado_owed_none(self):
         # "Monto utilizado" missing -> the línea still emits with its available
         # and límite; owed stays None (net worth falls back to límite − available).
         text = "Monto autorizado\n$ 100.000\nSaldo disponible\n$ 80.000\n"
         balances = linea_balances_from_text(text)
-        assert [
-            (b.kind, b.currency, b.metrics.available, b.metrics.limit, b.metrics.owed)
-            for b in balances
-        ] == [("line_of_credit", "CLP", 80000.0, 100000.0, None)]
+        assert [(b.kind, b.currency, *_revolving(b)) for b in balances] == [
+            ("line_of_credit", "CLP", 80000.0, 100000.0, None)
+        ]
 
     def test_no_cupo_means_no_emission(self):
         # Without the authorized cupo, storing "available" would be counted as
@@ -1076,7 +1086,7 @@ class TestDepositoAside:
     def test_tasa_periodo_not_confused_with_tasa_base(self):
         # The aside prints "Tasa base (360 días)" right above "Tasa período";
         # only the período rate feeds interest_rate_pct.
-        assert deposito_aside_from_text(DEPOSITO_ASIDE_1)["tasa_periodo_pct"] == 0.45
+        assert present(deposito_aside_from_text(DEPOSITO_ASIDE_1))["tasa_periodo_pct"] == 0.45
 
     def test_each_missing_label_yields_none(self):
         # Corrupt one label at a time (existing-fixture style): the field goes
@@ -1095,8 +1105,10 @@ class TestDepositoAside:
         for label, field in cases.items():
             # Corrupt the label only where it leads its own line, so replacing
             # "Plazo" cannot also clobber the "...a Plazo" aside anchor.
-            aside = deposito_aside_from_text(
-                DEPOSITO_ASIDE_1.replace(f"\n{label}", "\nEtiqueta Desconocida")
+            aside = present(
+                deposito_aside_from_text(
+                    DEPOSITO_ASIDE_1.replace(f"\n{label}", "\nEtiqueta Desconocida")
+                )
             )
             assert aside[field] is None, label
             for other_field in set(cases.values()) - {field}:
@@ -1105,7 +1117,9 @@ class TestDepositoAside:
     def test_last_aside_block_wins(self):
         # If aside text accumulates in body.innerText, only the freshest
         # (last) block must be read.
-        aside = deposito_aside_from_text(DEPOSITOS_LISTADO + DEPOSITO_ASIDE_1 + DEPOSITO_ASIDE_2)
+        aside = present(
+            deposito_aside_from_text(DEPOSITOS_LISTADO + DEPOSITO_ASIDE_1 + DEPOSITO_ASIDE_2)
+        )
         assert aside["numero"] == "00000000000000002"
         assert aside["monto_inicial"] == 1000000
 
@@ -1117,9 +1131,9 @@ class TestDepositoAside:
 
 def _deposito_asides():
     return [
-        deposito_aside_from_text(DEPOSITO_ASIDE_1),
-        deposito_aside_from_text(DEPOSITO_ASIDE_2),
-        deposito_aside_from_text(DEPOSITO_ASIDE_3),
+        present(deposito_aside_from_text(DEPOSITO_ASIDE_1)),
+        present(deposito_aside_from_text(DEPOSITO_ASIDE_2)),
+        present(deposito_aside_from_text(DEPOSITO_ASIDE_3)),
     ]
 
 
@@ -1127,14 +1141,15 @@ class TestBuildDepositosProducts:
     def test_happy_path_builds_typed_products(self):
         products = build_depositos_products(DEPOSITOS_LISTADO, _deposito_asides(), 0)
         assert [
-            (p.kind, p.currency, p.external_ref, p.name, p.metrics.balance) for p in products
+            (p.kind, p.currency, p.external_ref, p.name, metrics_as(p, TermDepositMetrics).balance)
+            for p in products
         ] == [
             ("term_deposit", "CLP", "00000000000000001", "Depósito a Plazo 0001", 2500000),
             ("term_deposit", "CLP", "00000000000000002", "Depósito a Plazo 0002", 1000000),
             ("term_deposit", "CLP", "00000000000000003", "Depósito a Plazo 0003", 999999),
         ]
         assert all(p.institution == "banchile" for p in products)
-        first = products[0].attributes
+        first = attributes_as(products[0], TermDepositAttributes)
         assert first.principal == 2500000
         assert first.maturity_value == 2600000
         assert first.maturity_date == datetime.date(2026, 8, 1)
@@ -1148,8 +1163,12 @@ class TestBuildDepositosProducts:
         # page total equals the sum of Monto Inicial, so balance = principal.
         # The future "Monto a recibir" must never be the balance.
         products = build_depositos_products(DEPOSITOS_LISTADO, _deposito_asides(), 0)
-        assert [p.metrics.balance for p in products] == [2500000, 1000000, 999999]
-        assert 2600000 not in {p.metrics.balance for p in products}
+        assert [metrics_as(p, TermDepositMetrics).balance for p in products] == [
+            2500000,
+            1000000,
+            999999,
+        ]
+        assert 2600000 not in {metrics_as(p, TermDepositMetrics).balance for p in products}
 
     def test_missing_aside_fails_non_final_attempt(self):
         # Only 2 asides for 3 cards (Cantidad 3): retryable, so [].
@@ -1176,9 +1195,10 @@ class TestBuildDepositosProducts:
         # undercount net worth, so the final attempt falls back to the roll-up
         # that preserves the exact total.
         products = build_depositos_products(DEPOSITOS_LISTADO, _deposito_asides()[:2], 2)
-        assert [(p.kind, p.external_ref, p.name, p.metrics.balance) for p in products] == [
-            ("term_deposit", None, None, 4499999)
-        ]
+        assert [
+            (p.kind, p.external_ref, p.name, metrics_as(p, TermDepositMetrics).balance)
+            for p in products
+        ] == [("term_deposit", None, None, 4499999)]
 
     def test_final_attempt_full_coverage_without_cantidad_emits_per_holding(self):
         # The relaxation the final attempt DOES allow: Cantidad didn't parse,
@@ -1199,16 +1219,18 @@ class TestBuildDepositosProducts:
         asides = _deposito_asides()
         asides[1]["monto_inicial"] = None
         products = build_depositos_products(DEPOSITOS_LISTADO, asides, 2)
-        assert [(p.kind, p.external_ref, p.name, p.metrics.balance) for p in products] == [
-            ("term_deposit", None, None, 4499999)
-        ]
+        assert [
+            (p.kind, p.external_ref, p.name, metrics_as(p, TermDepositMetrics).balance)
+            for p in products
+        ] == [("term_deposit", None, None, 4499999)]
 
     def test_final_attempt_no_asides_falls_back_to_rollup(self):
         # The legacy summed shape: no external_ref, no name, header total.
         products = build_depositos_products(DEPOSITOS_LISTADO, [], 2)
-        assert [(p.kind, p.external_ref, p.name, p.metrics.balance) for p in products] == [
-            ("term_deposit", None, None, 4499999)
-        ]
+        assert [
+            (p.kind, p.external_ref, p.name, metrics_as(p, TermDepositMetrics).balance)
+            for p in products
+        ] == [("term_deposit", None, None, 4499999)]
 
     def test_never_mixes_rollup_and_per_holding(self):
         # Whatever the input, the result is either all-ref'd or one None-ref.
@@ -1276,7 +1298,7 @@ class TestFondoAside:
         }
 
     def test_last_aside_block_wins(self):
-        aside = fondo_aside_from_text(FONDOS_LISTADO + FONDO_ASIDE_A + FONDO_ASIDE_B)
+        aside = present(fondo_aside_from_text(FONDOS_LISTADO + FONDO_ASIDE_A + FONDO_ASIDE_B))
         assert aside["fund_name"] == "Banchile Fondo Sintético B"
         assert aside["var_daily_pct"] == -0.5678
 
@@ -1286,7 +1308,7 @@ class TestFondoAside:
         assert fondo_aside_from_text(FONDOS_LISTADO) is None
 
     def test_missing_fields_yield_none(self):
-        aside = fondo_aside_from_text("Acerca del fondo\nBanchile Fondo Sintético A\n")
+        aside = present(fondo_aside_from_text("Acerca del fondo\nBanchile Fondo Sintético A\n"))
         assert aside["fund_name"] == "Banchile Fondo Sintético A"
         assert aside["serie"] is None
         assert aside["var_daily_pct"] is None
@@ -1300,9 +1322,9 @@ class TestFondoAside:
 
 def _fondo_asides():
     return [
-        fondo_aside_from_text(FONDO_ASIDE_A),
-        fondo_aside_from_text(FONDO_ASIDE_B),
-        fondo_aside_from_text(FONDO_ASIDE_C),
+        present(fondo_aside_from_text(FONDO_ASIDE_A)),
+        present(fondo_aside_from_text(FONDO_ASIDE_B)),
+        present(fondo_aside_from_text(FONDO_ASIDE_C)),
     ]
 
 
@@ -1325,12 +1347,12 @@ class TestBuildFondosProducts:
             ("investment", "CLP", "Banchile Fondo Sintético C|L", "Banchile Fondo Sintético C"),
         ]
         assert all(p.institution == "banchile" for p in products)
-        assert [p.attributes.fund_name for p in products] == [
+        assert [attributes_as(p, InvestmentAttributes).fund_name for p in products] == [
             "Banchile Fondo Sintético A",
             "Banchile Fondo Sintético B",
             "Banchile Fondo Sintético C",
         ]
-        a, b, c = (p.metrics for p in products)
+        a, b, c = (metrics_as(p, InvestmentMetrics) for p in products)
         assert (a.nav, a.deposited, a.profit) == (1099999, 1000000, 99999)
         assert (a.var_daily_pct, a.var_30d_pct, a.var_ytd_pct) == (-0.1234, 1.2345, 12.34)
         assert (b.nav, b.deposited, b.profit) == (450000, 500000, -50000)
@@ -1341,24 +1363,25 @@ class TestBuildFondosProducts:
         # The aside shows a "hoy" saldo that can differ from the card's; the
         # card's "Mi saldo" wins so all funds share one freshness basis.
         products = build_fondos_products(FONDOS_LISTADO, _fondo_asides(), 0)
-        assert products[0].metrics.nav == 1099999  # card figure, not 1099998
+        assert metrics_as(products[0], InvestmentMetrics).nav == 1099999  # card figure, not 1099998
 
     def test_missing_asides_leave_vars_none(self):
         products = build_fondos_products(FONDOS_LISTADO, [], 0)
         assert len(products) == 3
         for p in products:
-            assert p.metrics.var_daily_pct is None
-            assert p.metrics.var_30d_pct is None
-            assert p.metrics.var_ytd_pct is None
+            metrics = metrics_as(p, InvestmentMetrics)
+            assert metrics.var_daily_pct is None
+            assert metrics.var_30d_pct is None
+            assert metrics.var_ytd_pct is None
         # nav/deposited/profit still come from the cards.
-        assert products[0].metrics.nav == 1099999
+        assert metrics_as(products[0], InvestmentMetrics).nav == 1099999
 
     def test_mismatched_aside_is_ignored(self):
         # An aside whose name+serie matches no card must not enrich anything.
-        aside = fondo_aside_from_text(FONDO_ASIDE_A)
+        aside = present(fondo_aside_from_text(FONDO_ASIDE_A))
         aside["serie"] = "Otra"
         products = build_fondos_products(FONDOS_LISTADO, [aside], 0)
-        assert products[0].metrics.var_daily_pct is None
+        assert metrics_as(products[0], InvestmentMetrics).var_daily_pct is None
 
     def test_sum_mismatch_fails_non_final_attempt(self):
         listado = FONDOS_LISTADO.replace("$ 1.800.000", "$ 9.999.999")
@@ -1379,9 +1402,9 @@ class TestBuildFondosProducts:
         # legacy summed shape (no external_ref/name) is emitted.
         listado = FONDOS_LISTADO.split("MIS FONDOS MUTUOS")[0]
         products = build_fondos_products(listado, [], 2)
-        assert [(p.kind, p.external_ref, p.name, p.metrics.nav) for p in products] == [
-            ("investment", None, None, 1800000)
-        ]
+        assert [
+            (p.kind, p.external_ref, p.name, metrics_as(p, InvestmentMetrics).nav) for p in products
+        ] == [("investment", None, None, 1800000)]
 
     def test_no_cards_fails_non_final_attempt(self):
         listado = FONDOS_LISTADO.split("MIS FONDOS MUTUOS")[0]
@@ -1394,7 +1417,7 @@ class TestBuildFondosProducts:
         for p in products:
             assert "APELLIDO" not in (p.external_ref or "")
             assert "APELLIDO" not in (p.name or "")
-            assert "APELLIDO" not in (p.attributes.fund_name or "")
+            assert "APELLIDO" not in (attributes_as(p, InvestmentAttributes).fund_name or "")
 
     def test_total_failure_returns_empty(self):
         assert build_fondos_products("nada por aquí", [], 2) == []
@@ -1423,8 +1446,9 @@ class TestMergeBalances:
         extra = [self._card("CLP", 3600000.0, 4000000.0)]
         merged = _merge_balances(base, extra)
         assert len(merged) == 1
-        assert merged[0].metrics.available == 3600000.0
-        assert merged[0].metrics.limit == 4000000.0
+        merged_card = metrics_as(merged[0], CreditCardMetrics)
+        assert merged_card.available == 3600000.0
+        assert merged_card.limit == 4000000.0
 
     def test_keeps_distinct_products_and_appends(self):
         base = [
@@ -1450,8 +1474,6 @@ class TestMergeBalances:
         # Same (kind, currency) but distinct external_refs: all must survive a
         # merge, and only the ref that reappears is superseded.
         def deposit(ref, balance):
-            from product_model import TermDepositMetrics
-
             return ScrapedProduct(
                 institution="banchile",
                 kind="term_deposit",
@@ -1463,7 +1485,7 @@ class TestMergeBalances:
         base = [deposit("00000000000000001", 2500000), deposit("00000000000000002", 1000000)]
         extra = [deposit("00000000000000002", 999999)]
         merged = _merge_balances(base, extra)
-        assert [(b.external_ref, b.metrics.balance) for b in merged] == [
+        assert [(b.external_ref, metrics_as(b, TermDepositMetrics).balance) for b in merged] == [
             ("00000000000000001", 2500000),
             ("00000000000000002", 999999),
         ]
@@ -1475,6 +1497,21 @@ class TestMergeBalances:
 LINEA_DETAIL = (
     "Monto autorizado\n$ 100.000\nSaldo disponible\n$ 80.000\nMonto utilizado\n$ 20.000\n"
 )
+
+
+@dataclasses.dataclass
+class _PortalState:
+    """The fake portal's SPA route and the aside texts appended to its page."""
+
+    route: str = "home"
+    asides: list[str] = dataclasses.field(default_factory=list)
+    fondos_visits: int = 0
+
+    def open_card(self) -> None:
+        self.route = "card"
+
+    def close_aside(self) -> None:
+        self.asides = []
 
 
 def _fake_portal_page(fondos_texts=None):
@@ -1498,31 +1535,32 @@ def _fake_portal_page(fondos_texts=None):
     page.url = (
         "https://portalpersonas.bancochile.cl/mibancochile-web/front/persona/index.html#/home"
     )
-    state = {"route": "home", "asides": [], "fondos_visits": 0}
+    state = _PortalState()
     deposito_asides = (DEPOSITO_ASIDE_1, DEPOSITO_ASIDE_2, DEPOSITO_ASIDE_3)
     fondo_asides = (FONDO_ASIDE_A, FONDO_ASIDE_B, FONDO_ASIDE_C)
 
     def base_text():
-        if state["route"] == "fondos":
+        if state.route == "fondos":
             if fondos_texts:
-                return fondos_texts[min(state["fondos_visits"] - 1, len(fondos_texts) - 1)]
+                return fondos_texts[min(state.fondos_visits - 1, len(fondos_texts) - 1)]
             return FONDOS_LISTADO
         return {
             "home": REAL_DASHBOARD,
             "card": CARD_DETAIL,
             "linea": LINEA_DETAIL,
             "depósitos": DEPOSITOS_LISTADO,
-        }[state["route"]]
+        }[state.route]
 
-    def route(js, arg=None, timeout=None):  # hash assignment (SPA navigation)
-        state["asides"] = []
+    def route(js, arg: str | None = None, timeout=None):  # hash assignment (SPA navigation)
+        assert arg is not None
+        state.asides = []
         if "linea" in arg:
-            state["route"] = "linea"
+            state.route = "linea"
         elif "depositos-a-plazo" in arg:
-            state["route"] = "depósitos"
+            state.route = "depósitos"
         elif "fondos-mutuos" in arg:
-            state["route"] = "fondos"
-            state["fondos_visits"] += 1
+            state.route = "fondos"
+            state.fondos_visits += 1
         return True
 
     def _detail_button(route, index):
@@ -1530,7 +1568,7 @@ def _fake_portal_page(fondos_texts=None):
         aside_text = (deposito_asides if route == "depósitos" else fondo_asides)[index]
 
         def click():
-            state["asides"].append(aside_text)
+            state.asides.append(aside_text)
 
         button.click.side_effect = click
         return button
@@ -1540,16 +1578,16 @@ def _fake_portal_page(fondos_texts=None):
     }
 
     card_link = MagicMock()
-    card_link.click.side_effect = lambda: state.update(route="card")
+    card_link.click.side_effect = state.open_card
     close_button = MagicMock()
-    close_button.click.side_effect = lambda: state.update(asides=[])
+    close_button.click.side_effect = state.close_aside
 
     def locator(selector):
         loc = MagicMock()
         if selector == "body":  # the page text every poll reads
-            loc.inner_text.side_effect = lambda **kwargs: base_text() + "".join(state["asides"])
+            loc.inner_text.side_effect = lambda **kwargs: base_text() + "".join(state.asides)
         elif "ver-detalle" in selector or "Ver detalle" in selector:
-            buttons = detail_buttons.get(state["route"], [])
+            buttons = detail_buttons.get(state.route, [])
 
             def nth(index):
                 if index < len(buttons):
@@ -1566,8 +1604,8 @@ def _fake_portal_page(fondos_texts=None):
         return loc
 
     def goto(url, **kwargs):
-        state["route"] = "home"
-        state["asides"] = []
+        state.route = "home"
+        state.asides = []
 
     page.wait_for_function.side_effect = route
     page.locator.side_effect = locator
@@ -1628,13 +1666,18 @@ class TestSurfaceRetries:
         result = _read_all_surfaces(page)
 
         deposits = [b for b in result.products if b.kind == "term_deposit"]
-        assert [b.metrics.balance for b in deposits] == [2500000, 1000000, 999999]
-        assert deposits[0].attributes.principal == 2500000
-        assert deposits[0].attributes.maturity_value == 2600000
+        assert [metrics_as(b, TermDepositMetrics).balance for b in deposits] == [
+            2500000,
+            1000000,
+            999999,
+        ]
+        first_deposit = attributes_as(deposits[0], TermDepositAttributes)
+        assert first_deposit.principal == 2500000
+        assert first_deposit.maturity_value == 2600000
         funds = [b for b in result.products if b.kind == "investment"]
-        assert [b.metrics.nav for b in funds] == [1099999, 450000, 250001]
-        assert funds[0].metrics.var_daily_pct == -0.1234
-        assert funds[1].metrics.var_ytd_pct == -5.67
+        assert [metrics_as(b, InvestmentMetrics).nav for b in funds] == [1099999, 450000, 250001]
+        assert metrics_as(funds[0], InvestmentMetrics).var_daily_pct == -0.1234
+        assert metrics_as(funds[1], InvestmentMetrics).var_ytd_pct == -5.67
 
     def test_asides_that_accumulate_without_closing_still_parse(self):
         """If the close control is gone (and Escape does nothing), aside text
@@ -1659,9 +1702,7 @@ class TestSurfaceRetries:
 
         assert result.failed_surfaces == ()
         cards = [b for b in result.products if b.kind == "credit_card"]
-        assert [
-            (b.currency, b.metrics.available, b.metrics.limit, b.metrics.owed) for b in cards
-        ] == [
+        assert [(b.currency, *_revolving(b)) for b in cards] == [
             ("CLP", 3600000.0, 4000000.0, 400000.0),
             ("USD", 1950.0, 2000.0, 50.0),
         ]
@@ -1744,9 +1785,9 @@ class TestSurfaceRetries:
 
         assert result.failed_surfaces == ()
         deposits = [b for b in result.products if b.kind == "term_deposit"]
-        assert [(b.external_ref, b.name, b.metrics.balance) for b in deposits] == [
-            (None, None, 4499999)
-        ]
+        assert [
+            (b.external_ref, b.name, metrics_as(b, TermDepositMetrics).balance) for b in deposits
+        ] == [(None, None, 4499999)]
         # Two retries before the fallback engaged (plus none for other surfaces).
         assert page.goto.call_count == 2
         assert [c.args[0] for c in page.wait_for_timeout.call_args_list] == [2000, 4000]
@@ -1767,7 +1808,9 @@ class TestSurfaceRetries:
         deposits = [b for b in result.products if b.kind == "term_deposit"]
         # Partial coverage (deposit #2's aside never opens) can't be attributed,
         # so the final attempt emits the roll-up total, not a lossy subset.
-        assert [(b.external_ref, b.metrics.balance) for b in deposits] == [(None, 4499999)]
+        assert [(b.external_ref, metrics_as(b, TermDepositMetrics).balance) for b in deposits] == [
+            (None, 4499999)
+        ]
 
 
 # --- Session cache (issue #28) -------------------------------------------------
@@ -2266,7 +2309,7 @@ class TestLoginCooldownRetryAfter:
     def test_default_now_shares_the_attempts_time_base(self, session_file, login, attempted_ago):
         attempted_ago(0)
 
-        assert 0 < login_cooldown_retry_after() <= 600
+        assert 0 < present(login_cooldown_retry_after()) <= 600
 
 
 @contextmanager

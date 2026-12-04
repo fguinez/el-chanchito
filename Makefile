@@ -1,5 +1,5 @@
 .PHONY: help install install-deps install-py dev dev-web build db-up db-down db-migrate db-reset db-shell \
-       scrapers-once scrapers-start scrapers-test credentials-status credentials-rotate credentials-reset-key fintual-login bci-lider-login mercadopago-login up down logs clean typecheck lint lint-web lint-py format-py \
+       scrapers-once scrapers-start scrapers-test credentials-status credentials-rotate credentials-reset-key fintual-login bci-lider-login mercadopago-login up down logs clean typecheck typecheck-web typecheck-py lint lint-web lint-py format-py require-uv \
        test test-ts test-py test-db test-db-up test-db-down product-model-generate
 
 # ─── Help ────────────────────────────────────────────────────────────────────
@@ -10,18 +10,19 @@ help: ## Show this help
 
 # ─── Setup ───────────────────────────────────────────────────────────────────
 
+# The Python side runs on uv (deps, venv, tools); fail early with a hint when
+# it is missing instead of a bare "command not found".
+require-uv:
+	@command -v uv >/dev/null 2>&1 || { echo "uv is not installed; see https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 1; }
+
 install: install-deps ## Install all dependencies (Node + Python + Playwright browser)
 	.venv/bin/playwright install chromium
 
 install-deps: install-py ## Install Node + Python dependencies, without the Playwright browser
 	pnpm install
 
-install-py: ## Create .venv and install the scraper runtime + test dependencies
-	python3 -m venv .venv
-	# pip resolves the `-e ../../packages/product-model` line relative to its
-	# working directory, so install from apps/scrapers (the Dockerfile does the
-	# same via WORKDIR).
-	cd apps/scrapers && ../../.venv/bin/pip install -r requirements-dev.txt
+install-py: require-uv ## Sync .venv from uv.lock: scraper runtime, product-model and dev tools (pytest, ruff, ty)
+	uv sync --locked
 
 env: ## Create .env from .env.example
 	@test -f .env || (cp .env.example .env && echo "Created .env — edit it with your credentials")
@@ -91,23 +92,26 @@ dev-web: ## Start only the Next.js dev server (assumes postgres is already up)
 build: ## Build the dashboard for production
 	pnpm --filter @chanchito/web build
 
-typecheck: ## Run TypeScript type checking
+typecheck: typecheck-web typecheck-py ## Run every type checker (tsc + ty)
+
+typecheck-web: ## Run TypeScript type checking on the dashboard
 	pnpm --filter @chanchito/web exec tsc --noEmit
+
+typecheck-py: require-uv ## Run ty on all Python code
+	uv run --locked ty check
 
 lint: lint-web lint-py ## Run every linter (ESLint + Ruff)
 
 lint-web: ## Run ESLint on the dashboard
 	pnpm --filter @chanchito/web lint
 
-RUFF = $(if $(wildcard .venv/bin/ruff),.venv/bin/ruff,ruff)
+lint-py: require-uv ## Run Ruff (lint + format check) on all Python code
+	uv run --locked ruff check .
+	uv run --locked ruff format --check .
 
-lint-py: ## Run Ruff (lint + format check) on all Python code
-	$(RUFF) check .
-	$(RUFF) format --check .
-
-format-py: ## Apply Ruff fixes and format all Python code
-	$(RUFF) check --fix .
-	$(RUFF) format .
+format-py: require-uv ## Apply Ruff fixes and format all Python code
+	uv run --locked ruff check --fix .
+	uv run --locked ruff format .
 
 test: test-ts test-py ## Run all tests (TypeScript + Python)
 

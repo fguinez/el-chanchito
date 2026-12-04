@@ -551,6 +551,7 @@ class SkipoScraper(BaseScraper):
                 p.currency
                 for p in products
                 if p.kind == CRYPTO_KIND
+                and isinstance(p.metrics, CryptoMetrics)
                 and (p.metrics.units or p.metrics.frozen or p.metrics.pending)
             ]
             rates, missing = await self._coin_rates(client, held)

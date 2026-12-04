@@ -1278,7 +1278,7 @@ def _drive_over_cdp(
 def _require_playwright() -> None:
     """Fail before opening a Chrome window on a broken deploy."""
     if importlib.util.find_spec("playwright") is None:
-        raise ImportError("playwright is not installed. Run: pip install -r requirements.txt")
+        raise ImportError("playwright is not installed. Run: make install-py")
 
 
 def _launch(port: int, *, offscreen: bool):

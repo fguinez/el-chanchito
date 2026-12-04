@@ -12,6 +12,7 @@ import dataclasses
 import email
 import email.message
 import hashlib
+import imaplib
 import logging
 import os
 import ssl
@@ -21,11 +22,13 @@ import threading
 from datetime import UTC, date, datetime
 from email.message import EmailMessage
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from scrapers.backends import email as email_mod
 from scrapers.backends.email import (
+    EmailPattern,
     ImapSession,
     _decode_header_value,
     _domain_matches,
@@ -41,6 +44,7 @@ from scrapers.backends.email import (
     fetch_transactions_for_pattern,
     parse_transaction,
 )
+from scrapers.base import ScrapedTransaction
 from scrapers.institutions.mach import PATTERN as MACH_PATTERN
 from scrapers.institutions.tenpo import PATTERN as TENPO_PATTERN
 
@@ -61,6 +65,15 @@ def build(from_addr: str, subject: str, body: str, **headers: str) -> email.mess
     msg["Message-ID"] = headers.get("message_id", "<synthetic-inline@example.com>")
     msg.set_content(body)
     return email.message_from_bytes(msg.as_bytes())
+
+
+def parsed(
+    msg: email.message.Message, pattern: EmailPattern, internal_date: datetime | None = None
+) -> ScrapedTransaction:
+    """`parse_transaction` for a mail that must yield a transaction."""
+    tx = parse_transaction(msg, pattern, internal_date)
+    assert tx is not None
+    return tx
 
 
 class TestToClp:
@@ -283,7 +296,7 @@ class TestParseTransaction:
     )
     def test_fixture(self, fixture, pattern, amount, merchant, tx_date):
         """Income and refunds come out positive, purchases and transfers out negative."""
-        tx = parse_transaction(load(fixture), pattern)
+        tx = parsed(load(fixture), pattern)
 
         assert (tx.amount, tx.description, tx.transaction_date) == (
             amount,
@@ -308,7 +321,7 @@ class TestParseTransaction:
         preheader's decoy figure are ignored, and entities decode first."""
         msg = load("tenpo_purchase_html.eml")
 
-        tx = parse_transaction(msg, TENPO_PATTERN)
+        tx = parsed(msg, TENPO_PATTERN)
 
         assert not msg.is_multipart()
         assert msg.get_content_type() == "text/html"
@@ -354,13 +367,13 @@ class TestParseTransaction:
             "Monto: $ 1.000.000",
         )
 
-        assert parse_transaction(msg, MACH_PATTERN).amount == 1_000_000
+        assert parsed(msg, MACH_PATTERN).amount == 1_000_000
 
     def test_merchant_falls_back_to_the_subject(self):
         """Without a recognisable merchant, the subject beats "Desconocido"."""
         msg = build("Tenpo <notificaciones@tenpo.cl>", "Compra aprobada", "Monto: $ 999.999")
 
-        assert parse_transaction(msg, TENPO_PATTERN).description == "TENPO - Compra aprobada"
+        assert parsed(msg, TENPO_PATTERN).description == "TENPO - Compra aprobada"
 
 
 class TestTransactionDate:
@@ -374,7 +387,7 @@ class TestTransactionDate:
         raw = (FIXTURES / "mach_bad_date.eml").read_bytes().replace(b"not a date", header)
         arrival = datetime(2026, 9, 19, 2, 30, tzinfo=UTC)
 
-        tx = parse_transaction(email.message_from_bytes(raw), MACH_PATTERN, arrival)
+        tx = parsed(email.message_from_bytes(raw), MACH_PATTERN, arrival)
 
         assert tx.transaction_date == date(2026, 9, 18)
 
@@ -386,7 +399,7 @@ class TestTransactionDate:
             .replace(b"not a date", b"Sun, 20 Sep 2026 12:00:00 -0300 (Hora de Chile \xe9)")
         )
 
-        tx = parse_transaction(email.message_from_bytes(raw), MACH_PATTERN)
+        tx = parsed(email.message_from_bytes(raw), MACH_PATTERN)
 
         assert tx.transaction_date == date(2026, 9, 20)
 
@@ -394,7 +407,7 @@ class TestTransactionDate:
         """With neither date available the email is dated today, loudly."""
         monkeypatch.setattr(email_mod, "_today", lambda: date(2026, 9, 1))
 
-        tx = parse_transaction(load("mach_bad_date.eml"), MACH_PATTERN)
+        tx = parsed(load("mach_bad_date.eml"), MACH_PATTERN)
 
         assert tx.transaction_date == date(2026, 9, 1)
         assert "dating it today" in caplog.text
@@ -405,7 +418,7 @@ class TestExternalId:
         """Rows stored before this change keep deduplicating."""
         digest = hashlib.sha1(b"<synthetic-mach-purchase@example.com>").hexdigest()[:8]
 
-        tx = parse_transaction(load("mach_purchase.eml"), MACH_PATTERN)
+        tx = parsed(load("mach_purchase.eml"), MACH_PATTERN)
 
         assert tx.external_id == f"email_mach_{digest}"
 
@@ -417,8 +430,8 @@ class TestExternalId:
         empty = f"email_tenpo_{hashlib.sha1(b'').hexdigest()[:8]}"
 
         keys = {
-            parse_transaction(first, TENPO_PATTERN).external_id,
-            parse_transaction(second, TENPO_PATTERN).external_id,
+            parsed(first, TENPO_PATTERN).external_id,
+            parsed(second, TENPO_PATTERN).external_id,
         }
 
         assert len(keys) == 2 and empty not in keys
@@ -437,8 +450,8 @@ class TestExternalId:
             "    print(parse_transaction(msg, pattern).external_id)\n"
         )
         expected = [
-            parse_transaction(load("mach_purchase.eml"), MACH_PATTERN).external_id,
-            parse_transaction(load("tenpo_no_message_id.eml"), TENPO_PATTERN).external_id,
+            parsed(load("mach_purchase.eml"), MACH_PATTERN).external_id,
+            parsed(load("tenpo_no_message_id.eml"), TENPO_PATTERN).external_id,
         ]
 
         result = subprocess.run(
@@ -500,7 +513,7 @@ def imap(monkeypatch):
     def install(names: list[str], **kwargs) -> FakeMail:
         mail = FakeMail(names, **kwargs)
         session = ImapSession("imap.example.com", "usuario@example.com", "not-a-secret")
-        session._mail = mail
+        session._mail = cast(imaplib.IMAP4_SSL, mail)
         monkeypatch.setattr(email_mod, "_SESSION", session)
         return mail
 

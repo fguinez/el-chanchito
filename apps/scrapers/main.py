@@ -11,8 +11,10 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast
 
 from dotenv import load_dotenv
 
@@ -520,9 +522,20 @@ def _trigger_job(scheduler: AsyncIOScheduler, slug: str) -> bool:
     return True
 
 
+def _keys_reader(
+    scraper_keys: "AbstractSet[str] | Callable[[], frozenset[str]]",
+) -> Callable[[], frozenset[str]]:
+    """A callable returns an immutable snapshot (ScraperSet.snapshot); a plain
+    set is copied, so no request iterates a set another thread edits."""
+    if isinstance(scraper_keys, AbstractSet):
+        keys = scraper_keys
+        return lambda: frozenset(keys)
+    return scraper_keys
+
+
 def _make_control_handler(
     scheduler: AsyncIOScheduler,
-    scraper_keys: "set[str] | Callable[[], frozenset[str]]",
+    scraper_keys: "AbstractSet[str] | Callable[[], frozenset[str]]",
     heartbeat: Heartbeat,
     cooldowns: dict[str, Callable[[], float | None]] | None = None,
     logins: InteractiveLogins | None = None,
@@ -565,9 +578,7 @@ def _make_control_handler(
     match, without touching a run in flight.
     """
     cooldowns = cooldowns or {}
-    # A callable returns an immutable snapshot (ScraperSet.snapshot); a plain
-    # set is copied, so no request iterates a set another thread edits.
-    current_keys = scraper_keys if callable(scraper_keys) else lambda: frozenset(scraper_keys)
+    current_keys = _keys_reader(scraper_keys)
 
     def seconds_left(slug: str) -> int:
         retry_after = cooldowns.get(slug)
@@ -714,16 +725,17 @@ def _make_control_handler(
             else:
                 self._send(404, {"error": "not found"})
 
-        def log_message(self, fmt: str, *args) -> None:
+        # `format` matches the base signature, which callers may pass by keyword.
+        def log_message(self, format: str, *args) -> None:
             # Route the default stderr access log through our logger (debug).
-            logger.debug("control: " + fmt, *args)
+            logger.debug("control: " + format, *args)
 
     return ControlHandler
 
 
 def _start_control_server(
     scheduler: AsyncIOScheduler,
-    scraper_keys: "set[str] | Callable[[], frozenset[str]]",
+    scraper_keys: "AbstractSet[str] | Callable[[], frozenset[str]]",
     heartbeat: Heartbeat,
     credentials: "CredentialControl | None" = None,
 ) -> ThreadingHTTPServer | None:
@@ -739,7 +751,7 @@ def _start_control_server(
         return None
 
     host = os.environ.get("SCRAPER_CONTROL_HOST") or "127.0.0.1"
-    current_keys = scraper_keys if callable(scraper_keys) else lambda: frozenset(scraper_keys)
+    current_keys = _keys_reader(scraper_keys)
     logins = InteractiveLogins(
         lambda: build_providers(current_keys()),
         lambda slug: _trigger_job(scheduler, slug),
@@ -874,7 +886,7 @@ def _reset_scraper_state(slug: str, scraper: BaseScraper) -> None:
     on the old credentials is caught too."""
     try:
         if slug == "fintual":
-            scraper._login_failed_file.unlink(missing_ok=True)
+            cast("FintualScraper", scraper)._login_failed_file.unlink(missing_ok=True)
         elif slug == "tenpo":
             reset_email_session()
     except OSError as exc:
