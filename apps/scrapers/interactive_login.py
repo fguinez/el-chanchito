@@ -122,7 +122,11 @@ class InteractiveLogins:
         code_timeout: float = CODE_TIMEOUT_SECONDS,
         spawn: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
-        self._get_providers = providers if callable(providers) else lambda: providers
+        if isinstance(providers, dict):
+            fixed = providers
+            self._get_providers: Callable[[], dict[str, LoginProvider]] = lambda: fixed
+        else:
+            self._get_providers = providers
         self._trigger = trigger
         self._guard = guard
         self._code_timeout = code_timeout
