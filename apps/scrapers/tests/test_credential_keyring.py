@@ -9,12 +9,14 @@ Every value is synthetic and every key is generated per test.
 import json
 import os
 from datetime import timedelta
+from typing import cast
 
 import credentials_admin
 import psycopg
 import pytest
 from credential_manager import (
     CredentialManager,
+    DatabaseKeyRing,
     RotationError,
     RotationPending,
     max_age_days_from_env,
@@ -247,7 +249,9 @@ def test_a_reset_with_nothing_retired_still_names_unreadable_rows(tmp_path, monk
     key = _other_key()
     monkeypatch.setattr(credentials_admin, "_poke_service", lambda: None)
     monkeypatch.setattr(credentials_admin, "reset_key_file", lambda key_file, ring: (key, None, 2))
-    assert credentials_admin._reset(KeyFile(tmp_path / "k"), object(), assume_yes=True) == 0
+    # reset_key_file is stubbed, so the ring is never touched.
+    ring = cast(DatabaseKeyRing, object())
+    assert credentials_admin._reset(KeyFile(tmp_path / "k"), ring, assume_yes=True) == 0
     assert "2 stored credential(s) must be entered again" in capsys.readouterr().out
 
 
@@ -260,6 +264,7 @@ def test_status_names_the_scheme_of_each_key(tmp_path, store, capsys):
     out = capsys.readouterr().out
     assert f"{local.key_id[:12]}, {V2.scheme}" in out
     assert f"Algorithm:  {V2.algorithm} ({V2.scheme})" in out
+    assert local.seed is not None
     assert local.seed.hex() not in out and local.public_raw.hex() not in out
 
     store.activate(_other_key())

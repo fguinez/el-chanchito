@@ -142,6 +142,7 @@ def test_v2_key_file_is_owner_only_pkcs8_with_the_seed(tmp_path):
     pem = path.read_bytes()
     assert pem.startswith(b"-----BEGIN PRIVATE KEY-----\n")
     body = b"".join(pem.splitlines()[1:-1])
+    assert key.seed is not None
     assert base64.b64decode(body) == XWING_PKCS8_PREFIX + key.seed
     reloaded = load_key(path)
     assert (reloaded.kind, reloaded.key_id) == (V2, key.key_id)
@@ -300,6 +301,7 @@ def test_rotating_a_v1_key_file_switches_the_key_and_its_rows_to_v2(tmp_path):
     result = rotate_key_file(key_file, ring)
     assert (result.resealed, result.skipped) == (2, 0)
     assert result.new_key.kind is V2
+    assert ring.active is not None
     assert ring.active.key_id == result.new_key.key_id
     assert {(r.key_id, r.scheme) for r in ring.rows} == {(result.new_key.key_id, V2.scheme)}
     on_disk = load_key(key_file.path)

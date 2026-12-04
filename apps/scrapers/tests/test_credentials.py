@@ -18,9 +18,11 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from credential_manager import CredentialManager
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -28,6 +30,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 import main
 from main import CredentialControl, Heartbeat, ScraperSet, _make_control_handler
+from scrapers.base import BaseScraper
 from scrapers.credentials import (
     V1,
     CredentialKey,
@@ -342,22 +345,32 @@ class FakeScheduler:
         return self.jobs.get(job_id)
 
 
+def _as_scheduler(fake: FakeScheduler) -> AsyncIOScheduler:
+    """The fake stands in for the APScheduler the service is typed against."""
+    return cast(AsyncIOScheduler, fake)
+
+
+def _scraper(fake: object) -> BaseScraper:
+    """A placeholder or fake standing in for a real scraper instance."""
+    return cast(BaseScraper, fake)
+
+
 def test_scraper_set_adds_drops_and_rebuilds(monkeypatch):
     for name in main._credential_env_vars("buda") + main._credential_env_vars("skipo"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SKIPO_API_KEY", "synthetic-key")
-    built: dict[str, object] = {}
+    built: dict[str, BaseScraper] = {}
 
     def build():
         built.clear()
         if os.environ.get("SKIPO_API_KEY"):
-            built["skipo"] = object()
+            built["skipo"] = _scraper(object())
         if os.environ.get("BUDA_API_KEY") and os.environ.get("BUDA_API_SECRET"):
-            built["buda"] = object()
+            built["buda"] = _scraper(object())
         return dict(built)
 
     scheduler = FakeScheduler()
-    scrapers = ScraperSet(scheduler, build(), build=build)
+    scrapers = ScraperSet(_as_scheduler(scheduler), build(), build=build)
     first_skipo = scheduler.jobs["skipo"].args[0]
     assert scrapers.keys == {"skipo"}
 
@@ -385,14 +398,14 @@ def test_a_change_applied_mid_build_is_picked_up_by_the_next_rebuild(monkeypatch
     racing = {"on": False}
 
     def build():
-        instance = object()
+        instance = _scraper(object())
         if racing["on"]:
             racing["on"] = False
             monkeypatch.setenv("SKIPO_API_KEY", "synthetic-new-key")
         return {"skipo": instance}
 
     scheduler = FakeScheduler()
-    scrapers = ScraperSet(scheduler, None if first else build(), build=build)
+    scrapers = ScraperSet(_as_scheduler(scheduler), None if first else build(), build=build)
     racing["on"] = True
     scrapers.rebuild()
     stale = scheduler.jobs["skipo"].args[0]
@@ -405,7 +418,11 @@ def test_tenpo_credential_change_resets_the_imap_session(monkeypatch):
     resets = []
     monkeypatch.setattr(main, "reset_email_session", lambda: resets.append(1))
     monkeypatch.setenv("EMAIL_IMAP_PASSWORD", "synthetic-old")
-    scrapers = ScraperSet(FakeScheduler(), {"tenpo": object()}, build=lambda: {"tenpo": object()})
+    scrapers = ScraperSet(
+        _as_scheduler(FakeScheduler()),
+        {"tenpo": _scraper(object())},
+        build=lambda: {"tenpo": _scraper(object())},
+    )
     monkeypatch.setenv("EMAIL_IMAP_PASSWORD", "synthetic-new")
     assert scrapers.rebuild()["updated"] == ["tenpo"]
     assert resets == [1]
@@ -419,11 +436,14 @@ def control(tmp_path, store, monkeypatch):
     scheduler = FakeScheduler()
 
     def build():
-        return {"skipo": object()} if os.environ.get("SKIPO_API_KEY") else {}
+        return {"skipo": _scraper(object())} if os.environ.get("SKIPO_API_KEY") else {}
 
-    scrapers = ScraperSet(scheduler, build(), build=build)
+    scrapers = ScraperSet(_as_scheduler(scheduler), build(), build=build)
     handler = _make_control_handler(
-        scheduler, scrapers.snapshot, Heartbeat(), credentials=CredentialControl(manager, scrapers)
+        _as_scheduler(scheduler),
+        scrapers.snapshot,
+        Heartbeat(),
+        credentials=CredentialControl(manager, scrapers),
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     Thread(target=httpd.serve_forever, daemon=True).start()
@@ -505,7 +525,7 @@ def test_credentials_endpoints_refuse_browser_requests(control, method, path, he
 
 
 def test_credentials_endpoints_404_without_a_manager():
-    handler = _make_control_handler(FakeScheduler(), set(), Heartbeat())
+    handler = _make_control_handler(_as_scheduler(FakeScheduler()), set(), Heartbeat())
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -664,9 +684,9 @@ def test_fintual_change_clears_the_login_failed_marker(tmp_path, monkeypatch):
     monkeypatch.setenv("FINTUAL_EMAIL", "user@example.com")
     monkeypatch.setenv("FINTUAL_PASSWORD", "synthetic-old")
     scrapers = ScraperSet(
-        FakeScheduler(),
-        {"fintual": FakeFintual(tmp_path)},
-        build=lambda: {"fintual": FakeFintual(tmp_path)},
+        _as_scheduler(FakeScheduler()),
+        {"fintual": _scraper(FakeFintual(tmp_path))},
+        build=lambda: {"fintual": _scraper(FakeFintual(tmp_path))},
     )
     fake = FakeFintual(tmp_path)
     fake._login_failed_file.write_text("x")
@@ -687,9 +707,9 @@ class TestFintualKeepaliveJob:
     def _scheduler(self, tmp_path):
         scheduler = FakeScheduler()
         ScraperSet(
-            scheduler,
-            {"fintual": FakeFintual(tmp_path)},
-            build=lambda: {"fintual": FakeFintual(tmp_path)},
+            _as_scheduler(scheduler),
+            {"fintual": _scraper(FakeFintual(tmp_path))},
+            build=lambda: {"fintual": _scraper(FakeFintual(tmp_path))},
         )
         return scheduler
 
@@ -726,17 +746,23 @@ class TestFintualKeepaliveJob:
     def test_it_is_not_scheduled_without_fintual(self):
         scheduler = FakeScheduler()
 
-        ScraperSet(scheduler, {"skipo": object()}, build=lambda: {"skipo": object()})
+        ScraperSet(
+            _as_scheduler(scheduler),
+            {"skipo": _scraper(object())},
+            build=lambda: {"skipo": _scraper(object())},
+        )
 
         assert main.FINTUAL_KEEPALIVE_JOB not in scheduler.jobs
 
     def test_it_leaves_with_fintual(self, monkeypatch, tmp_path):
         scheduler = FakeScheduler()
         scrapers = ScraperSet(
-            scheduler,
-            {"fintual": FakeFintual(tmp_path)},
+            _as_scheduler(scheduler),
+            {"fintual": _scraper(FakeFintual(tmp_path))},
             build=lambda: (
-                {"fintual": FakeFintual(tmp_path)} if os.environ.get("FINTUAL_EMAIL") else {}
+                {"fintual": _scraper(FakeFintual(tmp_path))}
+                if os.environ.get("FINTUAL_EMAIL")
+                else {}
             ),
         )
         monkeypatch.delenv("FINTUAL_EMAIL")
@@ -750,7 +776,7 @@ class TestFintualKeepaliveJob:
         scraper = SimpleNamespace(keepalive=AsyncMock())
         scheduler.add_job(None, None, [scraper], "fintual")
 
-        asyncio.run(main._fintual_keepalive(scheduler))
+        asyncio.run(main._fintual_keepalive(_as_scheduler(scheduler)))
 
         scraper.keepalive.assert_awaited_once()
 
@@ -762,7 +788,7 @@ class TestFintualKeepaliveJob:
         assert main._RUN_GUARD.claim("fintual", holder)
 
         try:
-            asyncio.run(main._fintual_keepalive(scheduler))
+            asyncio.run(main._fintual_keepalive(_as_scheduler(scheduler)))
         finally:
             main._RUN_GUARD.release("fintual")
 
@@ -799,7 +825,7 @@ def test_refresh_never_triggers_internal_jobs():
     scheduler = FakeScheduler()
     scheduler.add_job(None, None, [], "credentials")
     scheduler.add_job(None, None, [], "heartbeat")
-    handler = _make_control_handler(scheduler, frozenset(), Heartbeat())
+    handler = _make_control_handler(_as_scheduler(scheduler), set(), Heartbeat())
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -812,8 +838,10 @@ def test_refresh_never_triggers_internal_jobs():
 
 def test_snapshot_is_immutable_and_swapped(monkeypatch):
     monkeypatch.setenv("SKIPO_API_KEY", "synthetic-key")
-    present = {"skipo": object()}
-    scrapers = ScraperSet(FakeScheduler(), dict(present), build=lambda: dict(present))
+    present = {"skipo": _scraper(object())}
+    scrapers = ScraperSet(
+        _as_scheduler(FakeScheduler()), dict(present), build=lambda: dict(present)
+    )
     before = scrapers.snapshot()
     assert isinstance(before, frozenset)
     present.clear()
