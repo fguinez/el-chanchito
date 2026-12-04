@@ -37,3 +37,8 @@ exclude = [
     # `scrapers.institutions.acme`, which exists only once copied and renamed.
     ".claude/skills/*/templates/",
 ]
+
+[tool.ty.analysis]
+# Linux-only keyring backend (scripts/secret_store.py): resolves on Linux CI,
+# missing on macOS.
+allowed-unresolved-imports = ["secretstorage"]
