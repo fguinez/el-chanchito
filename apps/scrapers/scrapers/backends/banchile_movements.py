@@ -90,6 +90,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Literal
 
 from scrapers.backends.banchile_fx import read_exchange_rate_surface
 from scrapers.backends.banchile_web import (
@@ -1577,7 +1578,7 @@ class _JsonCapture:
             logger.debug("BanChile: could not attach a %s listener", self.fragment)
         return self
 
-    def __exit__(self, *exc) -> bool:
+    def __exit__(self, *exc) -> Literal[False]:
         for event, handler in (
             ("request", self._on_request),
             ("response", self._on_response),
