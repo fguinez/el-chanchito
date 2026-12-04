@@ -3,7 +3,9 @@ identifier here is synthetic."""
 
 import os
 import stat
+from typing import cast
 
+import httpx
 import pytest
 
 from scrapers import session_account
@@ -152,7 +154,7 @@ def test_fintual_discards_another_accounts_session(tmp_path, monkeypatch):
         def set(self, *args, **kwargs):
             raise AssertionError("another account's cookies were loaded")
 
-    assert scraper._load_session(Client()) is False
+    assert scraper._load_session(cast(httpx.AsyncClient, Client())) is False
     assert not path.exists()
     assert not session_account.marker_path(path).exists()
 

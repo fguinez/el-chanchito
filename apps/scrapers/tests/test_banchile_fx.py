@@ -63,7 +63,7 @@ class _FakeFxPage:
     def __init__(self, *results, url=_PORTAL_HOME):
         self.url = url
         self.results = list(results)
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict | None]] = []
         self.timeouts: list[int] = []
         self.gotos: list[str] = []
 
@@ -201,6 +201,7 @@ class TestParseRate:
 class TestExchangeRateFromResult:
     def test_builds_the_usd_card_rate(self):
         rate = exchange_rate_from_result(_ok(rate=999.99, date="01/01/2026"))
+        assert rate is not None
 
         assert rate.institution == "banchile"
         assert (rate.base_currency, rate.quote_currency) == ("USD", "CLP")
@@ -212,6 +213,7 @@ class TestExchangeRateFromResult:
     @pytest.mark.parametrize("date", [None, "", "sin fecha", "31/02/2026", 20260101])
     def test_a_missing_or_bad_date_leaves_reported_as_of_empty(self, date):
         rate = exchange_rate_from_result(_ok(date=date))
+        assert rate is not None
 
         assert rate.rate == Decimal("950.0")
         assert rate.reported_as_of is None
@@ -248,6 +250,7 @@ class TestExchangeRateFromResult:
 
     def test_only_the_rate_and_its_date_are_read(self):
         rate = exchange_rate_from_result(_ok(**_PRIVATE))
+        assert rate is not None
 
         dumped = rate.model_dump_json()
         for value in _PRIVATE.values():
@@ -293,9 +296,14 @@ class TestSurface:
         rates, failed = read_exchange_rate_surface(page)
 
         assert failed == ()
-        assert [(r.product.kind, r.product.currency, r.rate) for r in rates] == [
-            ("credit_card", "USD", Decimal("950.0"))
-        ]
+        assert len(rates) == 1
+        rate = rates[0]
+        assert rate.product is not None
+        assert (rate.product.kind, rate.product.currency, rate.rate) == (
+            "credit_card",
+            "USD",
+            Decimal("950.0"),
+        )
         assert len(page.calls) == 1
 
     def test_a_flaky_first_attempt_is_retried(self):

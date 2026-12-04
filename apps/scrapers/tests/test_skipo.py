@@ -14,9 +14,12 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from product_model import CryptoMetrics, WalletMetrics
+
 os.environ.setdefault("SKIPO_API_KEY", "skp_live_synthetic-key")
 
 from scrapers import retry
+from scrapers.base import ScrapedProduct
 from scrapers.institutions import skipo as skipo_mod
 from scrapers.institutions.skipo import (
     SkipoApiError,
@@ -276,20 +279,30 @@ class TestAssetClasses:
         assert classes == {"BTC": "CRYPTO"}
 
 
+def _wallet(product: ScrapedProduct) -> WalletMetrics:
+    assert isinstance(product.metrics, WalletMetrics)
+    return product.metrics
+
+
+def _crypto(product: ScrapedProduct) -> CryptoMetrics:
+    assert isinstance(product.metrics, CryptoMetrics)
+    return product.metrics
+
+
 class TestParseBalances:
     def test_clp_is_the_singleton_wallet(self):
         """The CLP row becomes one CLP wallet with no external_ref, in whole pesos."""
         products, warnings = _parse_balances([_balance("CLP", balance="2500000.5")], _CLASSES)
 
         assert [(p.kind, p.currency, p.external_ref) for p in products] == [("wallet", "CLP", None)]
-        assert products[0].metrics.balance == 2500001
+        assert _wallet(products[0]).balance == 2500001
         assert warnings == []
 
     def test_empty_clp_wallet_is_still_reported(self):
         """A zero CLP balance is an observation, so a drained wallet stops showing its old balance."""
         products, _ = _parse_balances([_balance("CLP", balance="0")], _CLASSES)
 
-        assert [(p.kind, p.metrics.balance) for p in products] == [("wallet", 0)]
+        assert [(p.kind, _wallet(p).balance) for p in products] == [("wallet", 0)]
 
     @pytest.mark.parametrize(
         ("symbol",),
@@ -304,23 +317,26 @@ class TestParseBalances:
         assert [(p.kind, p.currency, p.external_ref) for p in products] == [
             ("crypto", symbol, None)
         ]
-        assert products[0].metrics.units == pytest.approx(0.12345678)
-        assert products[0].metrics.frozen == pytest.approx(0.5)
-        assert products[0].metrics.pending is None
+        metrics = _crypto(products[0])
+        assert metrics.units == pytest.approx(0.12345678)
+        assert metrics.frozen == pytest.approx(0.5)
+        assert metrics.pending is None
         assert warnings == []
 
     def test_frozen_only_coin_is_held(self):
         """A coin with nothing available but units frozen in an order is still a holding."""
         products, _ = _parse_balances([_balance("ETH", frozen="0.12345678")], _CLASSES)
 
-        assert [(p.currency, p.metrics.units) for p in products] == [("ETH", 0.0)]
+        assert [(p.currency, _crypto(p).units) for p in products] == [("ETH", 0.0)]
 
     def test_sold_out_coin_reports_zero_units(self):
         """A coin at zero is still reported, so a sold-out holding stops counting."""
         products, warnings = _parse_balances([_balance("BTC")], _CLASSES)
 
-        assert [(p.kind, p.currency, p.metrics.units) for p in products] == [("crypto", "BTC", 0.0)]
-        assert (products[0].metrics.frozen, products[0].metrics.pending) == (None, None)
+        assert [(p.kind, p.currency, _crypto(p).units) for p in products] == [
+            ("crypto", "BTC", 0.0)
+        ]
+        assert (_crypto(products[0]).frozen, _crypto(products[0]).pending) == (None, None)
         assert warnings == []
 
     @pytest.mark.parametrize(
