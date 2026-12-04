@@ -71,12 +71,15 @@ def with_db_retry[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
     never reaches the retry.
     """
 
+    # A Callable need not carry __name__; every decorated function does.
+    label = getattr(fn, "__name__", repr(fn))
+
     @functools.wraps(fn)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
         return retry_sync(
             lambda: fn(*args, **kwargs),
             is_transient=is_transient_db_error,
-            label=fn.__name__,
+            label=label,
             attempts=DB_ATTEMPTS,
         )
 

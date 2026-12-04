@@ -809,10 +809,10 @@ def _write_transaction(
     product_id: str,
     claimed: set,
     incoming_ids: set[str],
-) -> tuple[str, str | None]:
+) -> tuple[str, object]:
     """Store one scraped transaction and say what became of it.
 
-    Returns the outcome and the stored row it claims, if any. The outcome is
+    Returns the outcome and the stored row id it claims (None if none). The outcome is
     "inserted" for a new row, "stored" when its key already holds a row
     (found, adopted, or taken by a concurrent insert) and "kept" when a stored
     row with a bank id keeps the movement out (see `_claim_decision`). A
@@ -1065,8 +1065,9 @@ def write_transactions(transactions: list[ScrapedTransaction]) -> TransactionWri
                     raise
                 logger.exception("Failed to resolve the product for: %s", txn.external_id)
                 continue
-            if products[key] is not None:
-                incoming.setdefault(products[key], set()).add(txn.external_id)
+            resolved = products[key]
+            if resolved is not None:
+                incoming.setdefault(resolved, set()).add(txn.external_id)
 
         claimed: set = set()
         for txn in transactions:

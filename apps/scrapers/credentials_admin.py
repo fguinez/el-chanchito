@@ -75,10 +75,8 @@ def _status(key_file: KeyFile, ring: DatabaseKeyRing) -> int:
         local_key = None
     local = local_key.key_id if local_key else None
     active = ring.active_key()
-    print(
-        f"Key file:   {key_file.path} "
-        f"({f'{local[:12]}, {local_key.scheme}' if local_key else 'missing'})"
-    )
+    local_label = f"{local_key.key_id[:12]}, {local_key.scheme}" if local_key else "missing"
+    print(f"Key file:   {key_file.path} ({local_label})")
     if key_file.next_path.exists():
         print(
             f"Pending:    {key_file.next_path} (an interrupted rotation; the service resolves it)"
