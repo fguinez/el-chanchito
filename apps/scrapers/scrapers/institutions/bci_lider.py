@@ -142,7 +142,7 @@ class BciLiderScraper(BaseScraper):
             result = await scrape_card(rut=self.rut, password=self.password)
         except ImportError as exc:
             # A missing runtime dep is a broken deployment, not a clean run.
-            logger.exception("Playwright not installed. Run: pip install -r requirements.txt")
+            logger.exception("Playwright not installed. Run: make install-py")
             self._error = exc
             raise
         except BciLiderSignInRequired as exc:

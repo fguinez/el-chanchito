@@ -1240,7 +1240,7 @@ def _scrape_managed_sync(rut: str | None, password: str | None) -> BciLiderCardR
     """
     # Fail before opening a Chrome window on a broken deploy.
     if importlib.util.find_spec("playwright") is None:
-        raise ImportError("playwright is not installed. Run: pip install -r requirements.txt")
+        raise ImportError("playwright is not installed. Run: make install-py")
     port = _cdp_port()
     # A Chrome already on this port+profile would make our launch forward to it and
     # exit, so we'd scrape (and then fail to close) someone else's Chrome. Refuse

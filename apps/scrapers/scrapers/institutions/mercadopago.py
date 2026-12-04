@@ -216,7 +216,7 @@ class MercadoPagoScraper(BaseScraper):
             account = await scrape_account(movement_pages=self.movement_pages)
         except ImportError as exc:
             # A missing runtime dep is a broken deployment, not a clean run.
-            logger.exception("Playwright not installed. Run: pip install -r requirements.txt")
+            logger.exception("Playwright not installed. Run: make install-py")
             self._error = exc
             raise
         except MercadoPagoSessionError as exc:

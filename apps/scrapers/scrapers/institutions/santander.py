@@ -117,7 +117,7 @@ class SantanderScraper(BaseScraper):
         try:
             result = await fetch_session(self.rut, self.password, headless=self.headless)
         except ImportError as exc:
-            logger.exception("Playwright not installed. Run: pip install -r requirements.txt")
+            logger.exception("Playwright not installed. Run: make install-py")
             self._error = exc
             raise
         except Exception as exc:
