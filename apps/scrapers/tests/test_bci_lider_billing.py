@@ -5,6 +5,7 @@ rate, fabricated dates); no real portal capture or statement appears here.
 """
 
 import base64
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from scrapers.backends.bci_lider_billing import (
 )
 from scrapers.backends.bci_lider_web import BciLiderCardResult
 from scrapers.base import ScrapedProduct
+from tests.narrowing import metrics_as, present
 
 # A synthetic statement as pypdf's layout mode renders it: header, previous
 # period, the movements (with a total line, an installment row, a 0 fee and a
@@ -72,15 +74,14 @@ def _statement(issued_on, period_end, **fields):
 
 
 def _current(**fields):
-    values = dict(
+    current = CurrentBilling(
         billing_date=date(2026, 3, 11),
         payment_due_date=date(2026, 3, 21),
         total_to_pay=1000000.0,
         month_charges=999999.0,
         minimum_payment=99999.0,
     )
-    values.update(fields)
-    return CurrentBilling(**values)
+    return replace(current, **fields)
 
 
 class TestRate:
@@ -123,6 +124,7 @@ class TestRate:
             "USD",
             "CLP",
         )
+        assert rate.product is not None
         assert (rate.product.kind, rate.product.currency, rate.product.external_ref) == (
             "credit_card",
             "USD",
@@ -175,6 +177,7 @@ class TestStatementText:
         (operation) amount."""
         statement = statement_from_text(STATEMENT_TEXT)
 
+        assert statement is not None
         assert statement.movements == [
             (date(2026, 3, 1), -35000),
             (date(2026, 3, 3), -999999),
@@ -186,6 +189,7 @@ class TestStatementText:
 
         statement = statement_from_text(text)
 
+        assert statement is not None
         assert statement.closing_date == date(2026, 2, 28)
         assert statement.movements == []
 
@@ -198,6 +202,7 @@ class TestStatementText:
 
         statement = statement_from_text(text)
 
+        assert statement is not None
         assert (date(2026, 3, 12), -999999) not in statement.movements
         assert len(statement.movements) == 3
 
@@ -209,6 +214,7 @@ class TestStatementText:
 
         statement = statement_from_text(text)
 
+        assert statement is not None
         assert statement.movements == [(date(2026, 3, 5), 999999)]
 
     @pytest.mark.parametrize("text", ["", None, "Detalle sin fechas"])
@@ -271,7 +277,7 @@ class TestBillingMetrics:
         assert fields["statement_date"] == date(2026, 2, 28)
 
     def test_statement_alone(self):
-        statement = statement_from_text(STATEMENT_TEXT)
+        statement = present(statement_from_text(STATEMENT_TEXT))
 
         fields = billing_metrics(None, [statement])
 
@@ -446,14 +452,15 @@ class TestReadBillingInto:
 
         # Assert
         clp, usd = result.products
-        assert clp.metrics.statement_date == date(2026, 3, 10)
-        assert clp.metrics.next_statement_date == date(2026, 4, 10)
-        assert clp.metrics.payment_due_date == date(2026, 3, 21)
-        assert clp.metrics.billed_amount == 1000000.0
-        assert clp.metrics.minimum_payment == 99999.0
-        assert clp.metrics.available == 1500000
-        assert usd.metrics.statement_date is None
-        assert [rate.product.currency for rate in result.exchange_rates] == ["USD"]
+        clp_metrics = metrics_as(clp, CreditCardMetrics)
+        assert clp_metrics.statement_date == date(2026, 3, 10)
+        assert clp_metrics.next_statement_date == date(2026, 4, 10)
+        assert clp_metrics.payment_due_date == date(2026, 3, 21)
+        assert clp_metrics.billed_amount == 1000000.0
+        assert clp_metrics.minimum_payment == 99999.0
+        assert clp_metrics.available == 1500000
+        assert metrics_as(usd, CreditCardMetrics).statement_date is None
+        assert [present(rate.product).currency for rate in result.exchange_rates] == ["USD"]
         assert len(result.statements) == 1
 
     def test_a_failing_script_is_a_warning(self):
@@ -468,7 +475,7 @@ class TestReadBillingInto:
         web._read_billing_into(_Broken(), result)
 
         # Assert
-        assert result.products[0].metrics.statement_date is None
+        assert metrics_as(result.products[0], CreditCardMetrics).statement_date is None
         assert result.warnings == ["BciLider: billing script failed: RuntimeError"]
 
 
