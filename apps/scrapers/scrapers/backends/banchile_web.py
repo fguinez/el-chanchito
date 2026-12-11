@@ -41,6 +41,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 from product_model import (
     CheckingMetrics,
@@ -110,6 +111,7 @@ _LOGIN_ACCESS_SELECTORS = [
     'a[href*="login"]',
 ]
 _RUT_SELECTORS = [
+    "#ppriv_per-login-click-input-rut",  # login.portales.bancochile.cl (2026-12)
     'input[placeholder*="RUT"]',
     'input[placeholder*="rut"]',
     'input[autocomplete="username"]',
@@ -119,25 +121,26 @@ _RUT_SELECTORS = [
     'input[type="text"]:visible',
 ]
 _PASSWORD_SELECTORS = [
+    "#ppriv_per-login-click-input-password",
     'input[type="password"]:visible',
     'input[autocomplete="current-password"]',
     'input[name="password"]',
     "#password",
 ]
 _SUBMIT_SELECTORS = [
+    "#ppriv_per-login-click-ingresar-login",  # type="button", so the next one misses it
     'button[type="submit"]:visible',
     'button:has-text("Ingresar")',
     'button:has-text("Entrar")',
     'button:has-text("Acceder")',
     "button.btn-primary",
 ]
-# Post-login lands on portalpersonas.bancochile.cl with a "Cerrar Sesión" /
-# "Mis Productos" chrome. Detecting via URL + body text is far more robust than
-# a specific menu selector (the menu lives in a not-always-visible "Megamenu").
-_LOGIN_SUCCESS_JS = (
-    "() => location.href.includes('portalpersonas') "
-    "|| /cerrar sesi[oó]n|mis productos/i.test(document.body.innerText || '')"
-)
+# Post-login lands on the portal host. Match the hostname, never the href: the
+# login page's OAuth query carries the portal host in its redirect_uri.
+_LOGIN_SUCCESS_JS = "(host) => location.hostname === host"
+# Pause between typing and submitting, as in the flow that worked live.
+_LOGIN_SUBMIT_DELAY_MS = 800
+_TYPING_DELAY_MS = 80
 _POPUP_CLOSE_SELECTORS = [
     "button.close",
     "[aria-label='Close']",
@@ -1256,6 +1259,13 @@ def _new_context(browser, storage_state: dict | None = None):
     return context
 
 
+def _type_into(field, value: str) -> None:
+    """Click, clear and type key by key; the new login form ignored a bare fill."""
+    field.click()
+    field.fill("")
+    field.press_sequentially(value, delay=_TYPING_DELAY_MS)
+
+
 def _login(page, rut: str, password: str) -> None:
     """Log into Banco de Chile with RUT + password."""
     # "domcontentloaded", not the default "load": the public site pulls heavy
@@ -1270,18 +1280,19 @@ def _login(page, rut: str, password: str) -> None:
     rut_field = _first_visible(page, _RUT_SELECTORS, timeout=15000)
     if rut_field is None:
         raise BanChileWebError("Could not find the RUT field on the login page")
-    rut_field.fill(rut)
+    _type_into(rut_field, rut)
 
     password_field = _first_visible(page, _PASSWORD_SELECTORS, timeout=8000)
     if password_field is None:
         raise BanChileWebError("Could not find the password field on the login page")
-    password_field.fill(password)
+    _type_into(password_field, password)
+    page.wait_for_timeout(_LOGIN_SUBMIT_DELAY_MS)
 
     if not _click_first(page, _SUBMIT_SELECTORS, timeout=5000):
         password_field.press("Enter")  # some layouts submit on Enter
 
     try:
-        page.wait_for_function(_LOGIN_SUCCESS_JS, timeout=LOGIN_TIMEOUT)
+        page.wait_for_function(_LOGIN_SUCCESS_JS, arg=_PORTAL_HOST, timeout=LOGIN_TIMEOUT)
     except Exception as exc:
         raise BanChileWebError(
             "Login did not reach the post-login page (bad credentials, "
@@ -1378,10 +1389,18 @@ _ASIDE_CLOSE_SELECTORS = [
 ]
 
 
+def _is_portal_url(url: str | None) -> bool:
+    """True when `url`'s host is the portal; the login URL names it only in its query."""
+    try:
+        return urlsplit(url or "").hostname == _PORTAL_HOST
+    except ValueError:
+        return False
+
+
 def _on_portal(page) -> bool:
     """True while the tab is still on the authenticated portal origin."""
     try:
-        return _PORTAL_HOST in (page.url or "")
+        return _is_portal_url(page.url)
     except Exception:
         return False
 
@@ -1849,7 +1868,7 @@ def _discard_session(path: Path) -> None:
 def _restored_session_live(page) -> bool:
     """One portal-home navigation, then a bounded wait for authenticated data.
 
-    `_LOGIN_SUCCESS_JS` is too weak here: its URL clause already holds while the
+    `_LOGIN_SUCCESS_JS` is too weak here: its host check already holds while the
     SPA sits on the portal home before bouncing an expired session to the login
     page. A hit needs the checking widget, which only renders from an
     authenticated XHR, with the tab still on the portal host; leaving the host
