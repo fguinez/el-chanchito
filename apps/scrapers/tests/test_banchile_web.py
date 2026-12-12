@@ -2556,7 +2556,9 @@ class TestPortalHost:
         banchile_web_mod._login(page, RUT, PASSWORD)
 
         js = page.wait_for_function.call_args.args[0]
-        assert "hostname" in js and "href" not in js
+        assert js == banchile_web_mod._LOGIN_SUCCESS_JS
+        assert "location.hostname === host" in js and "href" not in js
+        assert "startsWith('/mibancochile-web/front/')" in js
         assert page.wait_for_function.call_args.kwargs["arg"] == banchile_web_mod._PORTAL_HOST
 
 

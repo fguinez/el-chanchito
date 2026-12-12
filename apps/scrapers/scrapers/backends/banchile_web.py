@@ -135,9 +135,12 @@ _SUBMIT_SELECTORS = [
     'button:has-text("Acceder")',
     "button.btn-primary",
 ]
-# Post-login lands on the portal host. Match the hostname, never the href: the
+# Post-login lands on the portal SPA. Match hostname + path, never the href: the
 # login page's OAuth query carries the portal host in its redirect_uri.
-_LOGIN_SUCCESS_JS = "(host) => location.hostname === host"
+_LOGIN_SUCCESS_JS = (
+    "(host) => location.hostname === host "
+    "&& location.pathname.startsWith('/mibancochile-web/front/')"
+)
 # Pause between typing and submitting, as in the flow that worked live.
 _LOGIN_SUBMIT_DELAY_MS = 800
 _TYPING_DELAY_MS = 80
@@ -1260,8 +1263,11 @@ def _new_context(browser, storage_state: dict | None = None):
 
 
 def _type_into(field, value: str) -> None:
-    """Click, clear and type key by key; the new login form ignored a bare fill."""
-    field.click()
+    """Focus, clear and type key by key; the new login form ignored a bare fill."""
+    try:
+        field.click(timeout=2000)
+    except Exception:
+        pass  # an overlay on the field; press_sequentially focuses it anyway
     field.fill("")
     field.press_sequentially(value, delay=_TYPING_DELAY_MS)
 
@@ -1277,6 +1283,10 @@ def _login(page, rut: str, password: str) -> None:
     if _click_first(page, _LOGIN_ACCESS_SELECTORS, timeout=5000):
         page.wait_for_timeout(3000)
 
+    try:  # the login host is a redirect hop away: give its own field the full wait
+        page.locator(_RUT_SELECTORS[0]).first.wait_for(state="visible", timeout=15000)
+    except Exception:
+        pass  # older layouts: the fallback selectors below
     rut_field = _first_visible(page, _RUT_SELECTORS, timeout=15000)
     if rut_field is None:
         raise BanChileWebError("Could not find the RUT field on the login page")
