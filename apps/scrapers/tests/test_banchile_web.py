@@ -16,7 +16,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -2530,7 +2530,7 @@ class TestPortalHost:
         ],
     )
     def test_portal_urls_are_on_portal(self, url):
-        page = MagicMock()
+        page = Mock()
         page.url = url
         assert banchile_web_mod._on_portal(page) is True
 
@@ -2546,12 +2546,12 @@ class TestPortalHost:
         ],
     )
     def test_other_urls_are_off_portal(self, url):
-        page = MagicMock()
+        page = Mock()
         page.url = url
         assert banchile_web_mod._on_portal(page) is False
 
     def test_login_success_waits_for_the_portal_hostname(self):
-        page = MagicMock()
+        page = Mock()
 
         banchile_web_mod._login(page, RUT, PASSWORD)
 
@@ -2569,11 +2569,11 @@ class TestNewLoginForm:
         assert banchile_web_mod._SUBMIT_SELECTORS[0] == "#ppriv_per-login-click-ingresar-login"
 
     def test_login_types_key_by_key_then_clicks_the_new_submit(self):
-        page = MagicMock()
+        page = Mock()
         locators = {}
 
         def locator(selector):
-            return locators.setdefault(selector, MagicMock())
+            return locators.setdefault(selector, Mock())
 
         page.locator.side_effect = locator
 
