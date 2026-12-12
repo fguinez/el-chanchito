@@ -14,6 +14,7 @@ import re
 import stat
 import threading
 import time
+from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
@@ -2570,12 +2571,8 @@ class TestNewLoginForm:
 
     def test_login_types_key_by_key_then_clicks_the_new_submit(self):
         page = Mock()
-        locators = {}
-
-        def locator(selector):
-            return locators.setdefault(selector, Mock())
-
-        page.locator.side_effect = locator
+        locators = defaultdict(Mock)
+        page.locator.side_effect = locators.__getitem__
 
         banchile_web_mod._login(page, RUT, PASSWORD)
 
