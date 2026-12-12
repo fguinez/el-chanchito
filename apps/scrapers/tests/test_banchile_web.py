@@ -2573,6 +2573,14 @@ class TestPortalHost:
         assert str(raised.value).endswith("tab stopped at login.portales.bancochile.cl/login")
         assert ";" not in str(raised.value) and "?" not in str(raised.value)
 
+    def test_login_failure_location_drops_path_params(self):
+        page = Mock()
+        page.url = "https://portalpersonas.bancochile.cl/persona/;jsessionid=synthetic?x=1"
+
+        location = banchile_web_mod._page_location(page)
+
+        assert location == "portalpersonas.bancochile.cl/persona/"
+
 
 class TestNewLoginForm:
     def test_new_form_ids_come_first(self):

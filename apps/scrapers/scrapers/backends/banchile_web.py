@@ -1413,7 +1413,8 @@ def _page_location(page) -> str:
         parts = urlsplit(page.url or "")
     except Exception:
         return "an unknown page"
-    return f"{parts.hostname or ''}{parts.path}" or "an unknown page"
+    path = parts.path.split(";", 1)[0]  # path params can carry a session id
+    return f"{parts.hostname or ''}{path}" or "an unknown page"
 
 
 def _on_portal(page) -> bool:
