@@ -14,9 +14,10 @@ import re
 import stat
 import threading
 import time
+from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -1906,6 +1907,20 @@ def _dead_on_login_page():
     return restored, restored
 
 
+# The OAuth login page names the portal host only inside its redirect_uri query.
+OAUTH_LOGIN_URL = (
+    "https://login.portales.bancochile.cl/login?response_type=code&client_id=synthetic"
+    "&redirect_uri=https%3A%2F%2Fportalpersonas.bancochile.cl%3A443"
+    "%2Fmibancochile-web%2Fredirect_uri&state=synthetic"
+)
+
+
+def _dead_on_oauth_login_page():
+    # Dashboard text so only the host check can reject it.
+    restored = _fake_context(landing_url=OAUTH_LOGIN_URL, text=REAL_DASHBOARD)
+    return restored, restored
+
+
 def _dead_without_data():
     restored = _fake_context(text="Cargando...")
     return restored, restored
@@ -1970,8 +1985,20 @@ class TestSessionCache:
 
     @pytest.mark.parametrize(
         "scenario",
-        [_dead_on_login_page, _dead_without_data, _dead_goto_error, _dead_context_error],
-        ids=["lands-on-login", "no-dashboard-data", "goto-error", "context-error"],
+        [
+            _dead_on_login_page,
+            _dead_on_oauth_login_page,
+            _dead_without_data,
+            _dead_goto_error,
+            _dead_context_error,
+        ],
+        ids=[
+            "lands-on-login",
+            "lands-on-oauth-login",
+            "no-dashboard-data",
+            "goto-error",
+            "context-error",
+        ],
     )
     def test_dead_restored_session_takes_full_login(self, session_file, login, scenario):
         _cache_session(session_file)
@@ -2491,6 +2518,90 @@ class TestReadBudget:
 
         assert fresh.storage_state.call_count == 2
         assert "session cache not re-saved" not in caplog.text
+
+
+class TestPortalHost:
+    """Only the portal's own hostname counts as being on the portal."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            banchile_web_mod._PORTAL_HOME,
+            "https://portalpersonas.bancochile.cl/mibancochile-web/front/persona/index.html",
+        ],
+    )
+    def test_portal_urls_are_on_portal(self, url):
+        page = Mock()
+        page.url = url
+        assert banchile_web_mod._on_portal(page) is True
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            OAUTH_LOGIN_URL,
+            banchile_web_mod.LOGIN_URL,
+            "https://portalpersonas.bancochile.cl.example.test/",
+            "about:blank",
+            "",
+            None,
+        ],
+    )
+    def test_other_urls_are_off_portal(self, url):
+        page = Mock()
+        page.url = url
+        assert banchile_web_mod._on_portal(page) is False
+
+    def test_login_success_waits_for_the_portal_hostname(self):
+        page = Mock()
+
+        banchile_web_mod._login(page, RUT, PASSWORD)
+
+        js = page.wait_for_function.call_args.args[0]
+        assert js == banchile_web_mod._LOGIN_SUCCESS_JS
+        assert "location.hostname === host" in js and "href" not in js
+        assert "startsWith('/mibancochile-web/front/')" in js
+        assert page.wait_for_function.call_args.kwargs["arg"] == banchile_web_mod._PORTAL_HOST
+
+    def test_login_failure_names_where_the_tab_stopped(self):
+        page = Mock()
+        page.url = OAUTH_LOGIN_URL
+        page.wait_for_function.side_effect = RuntimeError("synthetic timeout")
+
+        with pytest.raises(BanChileWebError) as raised:
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert str(raised.value).endswith("tab stopped at login.portales.bancochile.cl/login")
+        assert ";" not in str(raised.value) and "?" not in str(raised.value)
+
+    def test_login_failure_location_drops_path_params(self):
+        page = Mock()
+        page.url = "https://portalpersonas.bancochile.cl/persona/;jsessionid=synthetic?x=1"
+
+        location = banchile_web_mod._page_location(page)
+
+        assert location == "portalpersonas.bancochile.cl/persona/"
+
+
+class TestNewLoginForm:
+    def test_new_form_ids_come_first(self):
+        assert banchile_web_mod._RUT_SELECTORS[0] == "#ppriv_per-login-click-input-rut"
+        assert banchile_web_mod._PASSWORD_SELECTORS[0] == "#ppriv_per-login-click-input-password"
+        assert banchile_web_mod._SUBMIT_SELECTORS[0] == "#ppriv_per-login-click-ingresar-login"
+
+    def test_login_types_key_by_key_then_clicks_the_new_submit(self):
+        page = Mock()
+        locators = defaultdict(Mock)
+        page.locator.side_effect = locators.__getitem__
+
+        banchile_web_mod._login(page, RUT, PASSWORD)
+
+        rut_field = locators["#ppriv_per-login-click-input-rut"].first
+        password_field = locators["#ppriv_per-login-click-input-password"].first
+        rut_field.press_sequentially.assert_called_once_with(RUT, delay=80)
+        password_field.press_sequentially.assert_called_once_with(PASSWORD, delay=80)
+        rut_field.fill.assert_called_once_with("")
+        locators["#ppriv_per-login-click-ingresar-login"].first.click.assert_called_once()
+        password_field.press.assert_not_called()
 
 
 class TestClickFallback:
