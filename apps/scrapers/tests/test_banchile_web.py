@@ -2562,6 +2562,17 @@ class TestPortalHost:
         assert "startsWith('/mibancochile-web/front/')" in js
         assert page.wait_for_function.call_args.kwargs["arg"] == banchile_web_mod._PORTAL_HOST
 
+    def test_login_failure_names_where_the_tab_stopped(self):
+        page = Mock()
+        page.url = OAUTH_LOGIN_URL
+        page.wait_for_function.side_effect = RuntimeError("synthetic timeout")
+
+        with pytest.raises(BanChileWebError) as raised:
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert str(raised.value).endswith("tab stopped at login.portales.bancochile.cl/login")
+        assert ";" not in str(raised.value) and "?" not in str(raised.value)
+
 
 class TestNewLoginForm:
     def test_new_form_ids_come_first(self):

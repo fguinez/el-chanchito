@@ -1306,7 +1306,7 @@ def _login(page, rut: str, password: str) -> None:
     except Exception as exc:
         raise BanChileWebError(
             "Login did not reach the post-login page (bad credentials, "
-            "maintenance, or a changed layout)."
+            f"maintenance, or a changed layout), tab stopped at {_page_location(page)}"
         ) from exc
     logger.info("BanChile login successful")
 
@@ -1405,6 +1405,15 @@ def _is_portal_url(url: str | None) -> bool:
         return urlsplit(url or "").hostname == _PORTAL_HOST
     except ValueError:
         return False
+
+
+def _page_location(page) -> str:
+    """Host and path of the tab, for errors; the query is dropped (OAuth state, nonce)."""
+    try:
+        parts = urlsplit(page.url or "")
+    except Exception:
+        return "an unknown page"
+    return f"{parts.hostname or ''}{parts.path}" or "an unknown page"
 
 
 def _on_portal(page) -> bool:
