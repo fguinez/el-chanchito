@@ -37,6 +37,7 @@ from scrapers.backends.banco_falabella_web import (
     RawLineBalance,
     RawStatement,
 )
+from scrapers.errors import LoginError, ScraperError
 from scrapers.institutions import banco_falabella as mod
 from scrapers.institutions.banco_falabella import (
     BancoFalabellaScraper,
@@ -1586,6 +1587,165 @@ class TestSecretsNeverSurface:
         assert "00.000.000-0" not in str(info.value)
         assert info.value.__cause__ is None
         assert info.value.__suppress_context__
+
+
+class _MissingBox(_OkBox):
+    """A login control that never becomes visible."""
+
+    def wait_for(self, **kwargs):
+        raise TimeoutError("synthetic timeout")
+
+
+class _MissingFieldPage(_LoginFakePage):
+    """A public page whose RUT box, clave box, or both never show up."""
+
+    url = "https://www.bancofalabella.cl/?synthetic=state"
+
+    def __init__(self, missing: set[str]):
+        self.missing = missing
+
+    def _box(self, text: str):
+        text = text.lower()
+        if "rut" in text and "rut" in self.missing:
+            return _MissingBox()
+        if any(k in text for k in ("clave", "password", "dígitos")) and "clave" in self.missing:
+            return _MissingBox()
+        return _OkBox()
+
+    def get_by_role(self, role, name=None, exact=False):
+        return self._box(getattr(name, "pattern", None) or "")
+
+    def locator(self, selector, *args, **kwargs):
+        return self._box(selector)
+
+
+class TestLoginDiagnostics:
+    @pytest.mark.parametrize(
+        ("missing", "named"),
+        [({"rut"}, "missing RUT box"), ({"clave"}, "missing clave box")],
+    )
+    def test_missing_field_is_named_with_the_tab_location(self, missing, named):
+        page = _MissingFieldPage(missing)
+
+        with pytest.raises(BancoFalabellaLoginError) as info:
+            web._login(page, "00.000.000-0", "synthetic-password")
+
+        message = str(info.value)
+        assert message == (
+            f"Banco Falabella login form did not load: {named} "
+            "(stage: login; at www.bancofalabella.cl/)"
+        )
+        assert "?" not in message
+
+    def test_both_missing_fields_are_named(self):
+        page = _MissingFieldPage({"rut", "clave"})
+
+        with pytest.raises(BancoFalabellaLoginError) as info:
+            web._login(page, "00.000.000-0", "synthetic-password")
+
+        assert "missing RUT box and clave box" in str(info.value)
+
+    def test_login_error_is_a_shared_login_error(self):
+        error = BancoFalabellaLoginError("synthetic", stage="login")
+
+        assert isinstance(error, LoginError)
+        assert isinstance(error, ScraperError)
+        assert isinstance(error, web.BancoFalabellaError)
+
+
+class _FakePlaywright:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestSessionFailureSnapshot:
+    def _install(self, monkeypatch, *, login=None, read=None):
+        """Fake the browser so `_session_sync` runs without one; return the call log."""
+        calls: list[tuple] = []
+        page = SimpleNamespace(url="https://www.bancofalabella.cl/?synthetic=1")
+        context = SimpleNamespace(add_init_script=lambda script: None, new_page=lambda: page)
+        browser = SimpleNamespace(
+            version="141.0.0.0",
+            new_context=lambda **kwargs: context,
+            close=lambda: calls.append(("close",)),
+        )
+        monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: _FakePlaywright())
+        monkeypatch.setattr(web, "_launch_browser", lambda playwright, headless: browser)
+        monkeypatch.setattr(web, "_login", login or (lambda page, rut, password: None))
+        monkeypatch.setattr(web, "read_session", read or (lambda page: _session()))
+        monkeypatch.setattr(web, "_logout", lambda page: calls.append(("logout",)))
+        monkeypatch.setattr(
+            web,
+            "save_failure_snapshot",
+            lambda page, institution, stage: calls.append(("snapshot", institution, stage)),
+        )
+        return calls
+
+    def test_login_failure_snapshots_the_login_stage(self, monkeypatch):
+        def login(page, rut, password):
+            raise BancoFalabellaLoginError("Banco Falabella login form did not load")
+
+        calls = self._install(monkeypatch, login=login)
+
+        with pytest.raises(BancoFalabellaLoginError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "banco_falabella", "login"), ("close",)]
+        assert info.value.stage == "login"
+
+    def test_session_error_snapshots_before_logout_with_the_session_stage(self, monkeypatch):
+        def read(page):
+            raise web.BancoFalabellaError("Banco Falabella synthetic session error")
+
+        calls = self._install(monkeypatch, read=read)
+
+        with pytest.raises(web.BancoFalabellaError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "banco_falabella", "session"), ("logout",), ("close",)]
+        assert info.value.stage == "session"
+
+    def test_crash_snapshots_before_logout_and_records_only_the_type(self, monkeypatch, caplog):
+        def read(page):
+            raise ValueError("synthetic raw playwright text https://example.test/?token=x")
+
+        calls = self._install(monkeypatch, read=read)
+
+        with pytest.raises(web.BancoFalabellaError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "banco_falabella", "session"), ("logout",), ("close",)]
+        assert str(info.value) == (
+            "Banco Falabella session failed (ValueError) "
+            "(stage: session; at www.bancofalabella.cl/)"
+        )
+        assert info.value.__cause__ is None and info.value.__suppress_context__
+        crash = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
+        assert crash and crash[0].levelname == "WARNING" and crash[0].exc_info
+
+    def test_launch_failure_takes_no_snapshot(self, monkeypatch):
+        calls = self._install(monkeypatch)
+
+        def launch(playwright, headless):
+            raise RuntimeError("synthetic launch failure")
+
+        monkeypatch.setattr(web, "_launch_browser", launch)
+
+        with pytest.raises(web.BancoFalabellaError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == []
+        assert str(info.value) == "Banco Falabella session failed (RuntimeError) (stage: launch)"
+
+    def test_success_takes_no_snapshot_and_logs_out(self, monkeypatch):
+        calls = self._install(monkeypatch)
+
+        web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("logout",), ("close",)]
 
 
 class TestUserAgent:

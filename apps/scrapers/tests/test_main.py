@@ -243,6 +243,34 @@ class TestRunScraperStatus:
             error_message="products: login failed",
         )
 
+    def test_identical_leg_errors_are_recorded_once(self, finish):
+        """Products reuse the transactions session, so its error repeats."""
+        error = RuntimeError("Synthetic login form did not load")
+        scraper = _StubScraper(tx_exc=error, prod_exc=error)
+
+        asyncio.run(run_scraper(scraper))
+
+        finish.assert_called_once_with(
+            "run-1",
+            "error",
+            transactions_imported=0,
+            error_message="transactions, products: Synthetic login form did not load",
+        )
+
+    def test_distinct_leg_errors_are_both_kept(self, finish):
+        scraper = _StubScraper(
+            tx_exc=RuntimeError("imap down"), prod_exc=RuntimeError("login failed")
+        )
+
+        asyncio.run(run_scraper(scraper))
+
+        finish.assert_called_once_with(
+            "run-1",
+            "error",
+            transactions_imported=0,
+            error_message="transactions: imap down; products: login failed",
+        )
+
 
 class TestPerRowIsolation:
     def test_a_failing_product_does_not_stop_the_rest(self, writer, finish):

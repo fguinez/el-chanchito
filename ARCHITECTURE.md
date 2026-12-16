@@ -554,7 +554,9 @@ apps/scrapers/scrapers/
   base.py                  # BaseScraper; re-exports the ScrapedProduct /
                            # ScrapedTransaction / ScrapedExchangeRate /
                            # ScrapedPriceHistory envelopes from product_model
+  errors.py                # the standard error taxonomy (ScraperError and kinds)
   backends/
+    failure_snapshot.py    # page_location + best-effort Playwright failure snapshots
     email.py               # ImapSession (shared login + NOOP keepalive),
                            # EmailPattern, fetch_transactions_for_pattern
     banchile_web.py        # own BdC Playwright login -> fetch_balances()
@@ -1319,6 +1321,60 @@ Both `method` and `institution` are stored per `scraper_runs` row, and
   deduplicated like `SignInRequired`, after which its message follows; a
   sign-in need wins over it, and alongside another failure it counts as an
   error the same way.
+
+When both legs fail with the identical message (products usually reuse the
+transactions session, so a failed login fails both), it is recorded once as
+`transactions, products: <message>`; distinct messages stay `transactions:
+...; products: ...`. The dashboard shows the message as is and never parses
+it.
+
+**Error standard** (`scrapers/errors.py`; Banco Falabella is the first
+adopter, the other scrapers move to it later). Leg-fatal failures raise a
+`ScraperError` subclass: `LoginError`, `PageChangedError` (an expected
+element is missing), `UpstreamError` (site or API unavailable) or
+`PayloadError` (unparseable response). Each carries an optional `stage`
+("login", "session", "fetch") and `location` (host and path, or an API path,
+through `safe_location`: scheme, userinfo, port, query, fragment and `;` path
+params are cut off, id-like path segments such as digit runs, uuids,
+opaque tokens (also when split by `.`, `-`, `_`, `~`, `+`, `=` or spaces)
+or RUT- and e-mail-like text become `:id`, and `data:`,
+`javascript:` and `blob:` URLs keep only the scheme name), rendered as
+`<message> (stage: X; at <location>)`. `SignInRequired` and `RunSkipped` keep their
+statuses and are re-exported there. A failure leaves up to three traces:
+
+- the run message: only a `ScraperError`'s own text; an unexpected exception
+  enters it only as `safe_exception_summary(exc)` (type name, plus an HTTP
+  status), raised `from None`, since raw Playwright or HTTP text can quote
+  typed credentials, URLs with tokens or response bodies;
+- the local log, which is trusted with tracebacks: `log_unexpected` writes
+  one sanitized line (institution, stage and the safe summary) at WARNING
+  with `exc_info` (the service logs at INFO, so a DEBUG traceback is lost).
+  The traceback itself is not sanitized and can hold raw Playwright or httpx
+  text, which is why it stays in the local log;
+- for Playwright scrapers, a snapshot of the tab
+  (`backends/failure_snapshot.py`): a full-page screenshot, the page HTML and
+  a `meta.json` (institution, stage, location, title, UTC time and any part
+  that could not be captured), in
+  `local/scraper-failures/<institution>-<yyyymmdd-HHMMSS>-<stage>/`
+  (gitignored; dirs 0700 and files 0600; the newest 20 per institution are
+  kept). The screenshot masks inputs, textareas, selects and contenteditable
+  areas in every frame, iframes included. The HTML is a clone of the top
+  document (a frame's DOM is not in it) without field values,
+  contenteditable content, `<script>`, `<noscript>`, `<meta>` (its charset
+  kept), HTML comments, iframe `src`/`srcdoc` or any `data-*` attribute, and
+  every URL in an attribute (`href`, `src`, `srcset`, `action`, `formaction`,
+  `poster`) or an inline-style `url(...)` is cut to scheme, host and path. A
+  snapshot of a post-login stage still shows the account data the page
+  displayed, so it never leaves that directory: never copy one into the
+  repo, an issue or a commit. The capture is taken before the logout and the browser close,
+  never raises, and runs under one 15 s budget enforced by Playwright's own
+  timeouts. `SCRAPER_FAILURE_DIR` overrides the parent directory when
+  running on the host (`make dev`); under Docker Compose the scrapers
+  container fixes it to a bind mount of the repo's `local/scraper-failures`,
+  so snapshots survive a rebuild.
+
+Credentials, raw exception text and a URL's query, fragment, userinfo or
+id-like path segments never reach the run message or a snapshot's meta.
 
 Writes are isolated per row: `run_scraper` writes each product separately, and
 `write_transactions` runs each transaction (and each product resolution) in
