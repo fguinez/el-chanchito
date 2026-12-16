@@ -12,8 +12,9 @@ in the screenshot and in the HTML. Only what the user could type or what the
 page keeps out of sight is stripped: form fields, contenteditable regions
 and `<select>`s are masked in the screenshot; in the HTML (a clone, the live
 page is untouched) field values, contenteditable content, `<script>`,
-`<noscript>`, `<meta>` (but its charset), iframe sources and every `data-*`
-attribute are removed. The mask reaches every frame (a login form often sits
+`<noscript>`, `<meta>` (but its charset), HTML comments, iframe sources and
+every `data-*` attribute are removed, and every URL in an attribute or an
+inline style is cut to scheme, host and path. The mask reaches every frame (a login form often sits
 in an iframe); the HTML holds the top document only, since `outerHTML` does
 not include a frame's DOM. So snapshots live only in that local directory:
 gitignored, the dirs 0700 and the files 0600, the newest
@@ -59,12 +60,16 @@ _VALUE_ATTRIBUTES = ("value", "checked", "selected")
 _REMOVED_ELEMENTS_SELECTOR = "script, noscript"
 _IFRAME_ATTRIBUTES = ("src", "srcdoc")
 _DATA_ATTRIBUTE_PREFIX = "data-"
+# URL-bearing attributes cut to scheme, host and path (no query, fragment or
+# `;` params, which can carry session ids or tokens); so are inline-style
+# `url(...)`s. `srcset` is cut per candidate.
+_URL_ATTRIBUTES = ("href", "src", "srcset", "action", "formaction", "poster")
 
 # A function expression for `page.wait_for_function`: it returns the dump at
 # once (an object is truthy), and Playwright enforces that call's timeout in
 # its driver process, so a renderer stuck in this script cannot hang the
 # scraper thread (`Locator.evaluate(timeout=)` only bounds finding the node).
-_HTML_JS = """
+_HTML_JS = r"""
 () => {
   const VALUE_FIELDS = %(value_fields)s;
   const VALUE_ATTRIBUTES = %(value_attributes)s;
@@ -72,6 +77,15 @@ _HTML_JS = """
   const EDITABLE = %(editable)s;
   const IFRAME_ATTRIBUTES = %(iframe_attributes)s;
   const DATA_PREFIX = %(data_prefix)s;
+  const URL_ATTRIBUTES = %(url_attributes)s;
+  const cutUrl = (url) => {
+    const cut = url.split('#')[0].split('?')[0];
+    return /^\s*data:/i.test(cut) ? cut : cut.split(';')[0];
+  };
+  const cutSrcset = (value) => value.split(',').map((candidate) => {
+    const [url, ...descriptor] = candidate.trim().split(/\s+/);
+    return [cutUrl(url), ...descriptor].join(' ');
+  }).join(', ');
   const copy = document.documentElement.cloneNode(true);
   for (const node of copy.querySelectorAll(REMOVED)) node.remove();
   for (const meta of copy.querySelectorAll('meta')) {
@@ -89,9 +103,25 @@ _HTML_JS = """
   for (const frame of copy.querySelectorAll('iframe')) {
     for (const name of IFRAME_ATTRIBUTES) frame.removeAttribute(name);
   }
+  const comments = [];
+  const walker = document.createTreeWalker(copy, NodeFilter.SHOW_COMMENT);
+  while (walker.nextNode()) comments.push(walker.currentNode);
+  for (const comment of comments) comment.remove();
   for (const node of [copy, ...copy.querySelectorAll('*')]) {
     for (const name of node.getAttributeNames()) {
       if (name.startsWith(DATA_PREFIX)) node.removeAttribute(name);
+    }
+    for (const name of URL_ATTRIBUTES) {
+      const value = node.getAttribute(name);
+      if (value === null) continue;
+      node.setAttribute(name, name === 'srcset' ? cutSrcset(value) : cutUrl(value));
+    }
+    const style = node.getAttribute('style');
+    if (style !== null) {
+      node.setAttribute('style', style.replace(
+        /url\(\s*(['"]?)(.*?)\1\s*\)/gi,
+        (match, quote, url) => `url(${quote}${cutUrl(url)}${quote})`,
+      ));
     }
   }
   return {title: document.title || '', html: copy.outerHTML};
@@ -103,6 +133,7 @@ _HTML_JS = """
     "editable": json.dumps(_EDITABLE_SELECTOR),
     "iframe_attributes": json.dumps(list(_IFRAME_ATTRIBUTES)),
     "data_prefix": json.dumps(_DATA_ATTRIBUTE_PREFIX),
+    "url_attributes": json.dumps(list(_URL_ATTRIBUTES)),
 }
 
 _UNSAFE_NAME_RE = re.compile(r"[^a-z0-9_]+")
@@ -208,6 +239,7 @@ def _failure_reason(exc: BaseException) -> str:
 
 
 def _capture_html(page, timeout_ms: int) -> dict:
+    """The stripped dump; `json_value()` is unbounded but runs only after the renderer answered."""
     handle = page.wait_for_function(_HTML_JS, timeout=timeout_ms, polling=100)
     try:
         dump = handle.json_value()
