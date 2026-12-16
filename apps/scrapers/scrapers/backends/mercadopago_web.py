@@ -1316,7 +1316,9 @@ def _read_tab(page, movement_pages: int, kill_switch=None) -> MercadoPagoAccount
     progress = ReadProgress()
     failure: str | None = None
     try:
-        return read_account(page, movement_pages, kill_switch=kill_switch, progress=progress)
+        return read_account(
+            page, movement_pages=movement_pages, kill_switch=kill_switch, progress=progress
+        )
     except (MercadoPagoConnectionLostError, real_chrome.DriverKilledError):
         raise
     except MercadoPagoWebError as exc:
