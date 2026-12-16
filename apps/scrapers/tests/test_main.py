@@ -319,6 +319,23 @@ class TestRunScraperStatus:
         ]
         assert failures[0].exc_info is None
 
+    def test_a_chained_scraper_error_logs_its_cause_at_debug(self, finish, caplog):
+        """A wrapper raised `from exc` keeps its cause's traceback in the local
+        log, at DEBUG; the suppressed context is never logged."""
+        caplog.set_level("DEBUG", logger="scraper-service")
+        cause = RuntimeError("synthetic cause")
+        error = LoginError("Synthetic login rejected", stage="login")
+        error.__cause__ = cause
+        error.__context__ = ValueError("synthetic suppressed context")
+
+        asyncio.run(run_scraper(_StubScraper(prod_exc=error)))
+
+        assert finish.call_args.kwargs["error_message"] == (
+            "products: Synthetic login rejected (stage: login)"
+        )
+        traced = [r for r in caplog.records if r.exc_info]
+        assert [(r.levelname, r.exc_info[1]) for r in traced] == [("DEBUG", cause)]
+
     def test_unexpected_errors_of_one_type_are_recorded_once(self, finish):
         """Type-only summaries of two different errors match, so they merge on purpose."""
         scraper = _StubScraper(tx_exc=RuntimeError("first"), prod_exc=RuntimeError("second"))

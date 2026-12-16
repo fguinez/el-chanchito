@@ -355,6 +355,11 @@ def _log_failure(scraper: BaseScraper, step: str, exc: BaseException) -> None:
     """
     if isinstance(exc, ScraperError):
         logger.error("Scraper %s: %s failed: %s", scraper.name, step, exc)
+        if exc.__cause__ is not None:
+            # Raised `from exc` instead of `from None` (against the contract),
+            # so no backend may have logged its cause. Only `__cause__`, never
+            # `__context__`: a suppressed context can quote typed credentials.
+            logger.debug("Scraper %s: %s failure cause", scraper.name, step, exc_info=exc.__cause__)
     else:
         logger.error(
             "Scraper %s: %s failed: %s",
