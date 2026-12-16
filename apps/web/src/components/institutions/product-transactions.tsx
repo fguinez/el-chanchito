@@ -267,8 +267,6 @@ function TransactionsList({
                         <OriginalAmountNote
                           amount={txn.originalAmount}
                           currency={txn.originalCurrency}
-                          billedAmount={txn.amount}
-                          billedCurrency={currency}
                         />
                       </TableCell>
                     </TableRow>

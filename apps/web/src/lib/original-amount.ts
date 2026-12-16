@@ -45,13 +45,7 @@ export function formatImpliedRate(
   return `1 ${unit} = ${price}`;
 }
 
-/** "1,000.00 MXN · 1 USD = 19.80 MXN", the line shown under a billed amount. */
-export function formatOriginalLine(
-  original: OriginalAmount,
-  billedAmount: number,
-  billedCurrency: string
-): string {
-  const amount = formatAmount(original.currency, Math.abs(original.amount));
-  const rate = formatImpliedRate(original, billedAmount, billedCurrency);
-  return rate ? `${amount} · ${rate}` : amount;
+/** "1,000.00 MXN": the merchant's amount, unsigned, as shown under a billed one. */
+export function formatOriginalAmount(original: OriginalAmount): string {
+  return formatAmount(original.currency, Math.abs(original.amount));
 }

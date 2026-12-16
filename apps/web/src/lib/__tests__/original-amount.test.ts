@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatImpliedRate,
-  formatOriginalLine,
+  formatOriginalAmount,
   originalAmountFrom,
 } from "../original-amount";
 
@@ -56,10 +56,10 @@ describe("formatImpliedRate", () => {
   });
 });
 
-describe("formatOriginalLine", () => {
-  it("shows the unsigned original amount with the implied rate", () => {
-    expect(
-      formatOriginalLine({ amount: -1000, currency: "MXN" }, -50.5, "USD")
-    ).toBe("1,000.00 MXN · 1 USD = 19.80 MXN");
+describe("formatOriginalAmount", () => {
+  it("shows the unsigned original amount alone, no rate", () => {
+    expect(formatOriginalAmount({ amount: -1000, currency: "MXN" })).toBe(
+      "1,000.00 MXN"
+    );
   });
 });
