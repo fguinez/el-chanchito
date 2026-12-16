@@ -1851,8 +1851,11 @@ def _select_currency(page, currency: str, timeout_ms: int) -> _StepResult:
         select = page.locator(_CURRENCY_SELECT_SELECTOR).first
         try:
             select.wait_for(state="visible", timeout=timeout_ms)
-        except Exception:
-            logger.debug("BanChile: currency select never became visible", exc_info=True)
+        except Exception as error:
+            # Type only: a visibility wait's traceback is just the timeout.
+            logger.warning(
+                "BanChile: currency select never became visible (%s)", type(error).__name__
+            )
             return _StepResult(_STEP_FAILED, "currency select not visible")
         select.click()
         page.wait_for_timeout(_DIALOG_SETTLE_MS)
