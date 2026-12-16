@@ -55,6 +55,7 @@ from scrapers.base import (
     SupersededTransaction,
     VanishedWindow,
 )
+from scrapers.errors import ScraperError, log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
 
@@ -475,9 +476,6 @@ class BanChileScraper(BaseScraper):
             logger.warning("BanChile scrape skipped: %s", e)
             self._refused = e
             raise
-        except Exception:
-            logger.exception("BanChile scrape failed")
-            raise
         self._session = session
 
         transactions: list[ScrapedTransaction] = []
@@ -544,8 +542,16 @@ class BanChileScraper(BaseScraper):
                 logger.warning("BanChile balance scrape skipped: %s", e)
                 raise
             except Exception as e:
-                logger.exception("BanChile balance scrape failed")
-                return ProductScrapeResult([], [f"BanChile: product scrape crashed: {e}"])
+                # A ScraperError's text is safe for the run record and the
+                # backend already logged any traceback; anything else is
+                # reduced to its type.
+                if isinstance(e, ScraperError):
+                    reason = str(e)
+                    logger.warning("BanChile balance scrape failed: %s", reason)
+                else:
+                    reason = safe_exception_summary(e)
+                    log_unexpected(logger, "BanChile", "the balance-only session", e)
+                return ProductScrapeResult([], [f"BanChile: product scrape crashed: {reason}"])
             products, failed = result.products, result.failed_surfaces
             rates = []
         else:
