@@ -431,9 +431,11 @@ class BciLiderWebError(ScraperError):
 class BciLiderSessionError(ScraperError):
     """Raised when the debuggable Chrome is unreachable or sign-in didn't complete.
 
-    `submitted` is True once this run sent the clave, whatever happened next
-    (a rejection, a closed tab): sending it again in the same run would only
-    push toward the bank's lockout, so the managed retry never does.
+    `submitted` is True once this run sent the clave and the sign-in was not
+    confirmed (a rejection, a tab or Chrome lost before /private-home): a
+    possibly wrong clave sent again in the same run would only push toward
+    the bank's lockout, so the managed retry never does. A sign-in that did
+    land proved the clave right, so a later failure may sign in again.
     """
 
     def __init__(
