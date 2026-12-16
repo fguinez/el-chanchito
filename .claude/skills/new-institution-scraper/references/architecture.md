@@ -292,11 +292,19 @@ The session wrapper (the function that owns the browser or HTTP client)
 follows the Banco Falabella `_session_sync` pattern: track the current
 `stage` in a variable; on a `ScraperError` fill in its stage if unset and
 re-raise; on any other exception call `log_unexpected(logger, institution,
-stage, exc)` (the one place tracebacks go) and raise the institution error
-with `safe_exception_summary(exc)` `from None`. A Playwright scraper also
-calls `save_failure_snapshot(page, "<slug>", stage)` from
+stage, exc)` (the local log is the one place trusted with tracebacks; they
+are not sanitized) and raise the institution error with
+`safe_exception_summary(exc)` `from None`. A Playwright scraper also calls
+`save_failure_snapshot(page, "<slug>", stage)` from
 `scrapers/backends/failure_snapshot.py` in both branches, before logging out
-or closing the browser, and builds locations with its `page_location(page)`.
+or closing the browser, and builds locations with its `page_location(page)`
+(id-like path segments come out as `:id`). The snapshot masks fields in every
+frame and strips values, scripts, `<meta>`, iframe sources and `data-*` from
+the HTML, but a post-login one still shows the account data on screen: it
+stays in the gitignored `local/scraper-failures/` (`SCRAPER_FAILURE_DIR` on
+the host; a bind mount under Compose) and never enters the repo or an issue.
+See the `scrapers/errors.py` and `failure_snapshot.py` docstrings for the
+full rules.
 
 Idiom: `logger = logging.getLogger(__name__)` with %-style arguments
 (`logger.warning("Buda %s failed: %s", tx_type, e)`), as in every existing
