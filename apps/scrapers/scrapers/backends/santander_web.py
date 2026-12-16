@@ -805,11 +805,14 @@ def _missing_login_fields(boxes) -> list[str]:
     The first visible box makes the rest instant; once one is missing the
     others get a short wait, so a dead form fails in one budget, not several.
     """
+    # Only a timeout means "not there"; a closed tab propagates as a crash.
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
     missing: list[str] = []
     for label, box in boxes:
         try:
             box.wait_for(state="visible", timeout=2_000 if missing else _LOGIN_FORM_TIMEOUT_MS)
-        except Exception:
+        except PlaywrightTimeoutError:
             missing.append(label)
     return missing
 

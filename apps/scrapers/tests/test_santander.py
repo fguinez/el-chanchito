@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from product_model import VistaAttributes, VistaMetrics
 
@@ -1154,7 +1156,24 @@ class _MissingBox(_Control):
     """A login control that never becomes visible."""
 
     def wait_for(self, **kwargs):
-        raise TimeoutError("synthetic timeout")
+        raise PlaywrightTimeoutError("synthetic timeout")
+
+
+class _ClosedTabBox(_Control):
+    """A login control whose tab closed while waiting for it."""
+
+    def wait_for(self, **kwargs):
+        raise PlaywrightError("Target page, context or browser has been closed")
+
+
+class _ClosedTabFrame:
+    def get_by_role(self, role, name=None, exact=False):
+        return _ClosedTabBox()
+
+
+class _ClosedTabPage(_PublicPage):
+    def frame_locator(self, selector):
+        return _ClosedTabFrame()
 
 
 class _MissingFieldFrame:
@@ -1239,6 +1258,13 @@ class TestLoginDiagnostics:
         assert "00.000.000-0" not in caplog.text
         assert all(record.exc_info is None for record in caplog.records)
         assert "login form failed (RuntimeError)" in caplog.text
+
+    def test_closed_tab_is_not_read_as_a_missing_field(self):
+        """Only a timeout means a box is missing; other errors reach the session boundary."""
+        with pytest.raises(PlaywrightError) as info:
+            web._login(_ClosedTabPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
+
+        assert not isinstance(info.value, PlaywrightTimeoutError)
 
     @pytest.mark.parametrize(
         ("error", "kind"),
