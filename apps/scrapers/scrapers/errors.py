@@ -68,8 +68,8 @@ _HEX_ID_RE = re.compile(r"^(?=[0-9a-f]*\d)[0-9a-f]{12,}$", re.I)
 _TOKEN_RE = re.compile(r"^(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{20,}$")
 _RUT_RE = re.compile(r"(?<![\d.])(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})-?[\dkK](?![\d.])")
 _EMAIL_RE = re.compile(r"[^@/\s]+@[^@/\s]+\.[A-Za-z]{2,}")
-# Joins ids split by separators (card-like 0000-1234-..., dotted JWTs).
-_SEPARATORS_RE = re.compile(r"[._~-]")
+# Joins ids split by separators (card-like 0000-1234-..., dotted JWTs, base64).
+_SEPARATORS_RE = re.compile(r"[._~+=\s-]")
 
 
 def _is_id_segment(segment: str) -> bool:
