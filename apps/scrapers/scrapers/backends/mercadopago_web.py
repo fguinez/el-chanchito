@@ -1320,16 +1320,16 @@ def _read_tab(page, movement_pages: int, kill_switch=None) -> MercadoPagoAccount
     progress = ReadProgress()
     failure: str | None = None
     try:
-        return read_account(page, movement_pages, kill_switch, progress)
+        return read_account(page, movement_pages, kill_switch=kill_switch, progress=progress)
     except (MercadoPagoConnectionLostError, real_chrome.DriverKilledError):
         raise
     except MercadoPagoWebError as exc:
         if exc.stage is None:
             exc.stage = progress.stage
-        _snapshot(page, progress.stage, kill_switch)
+        _snapshot(page, progress.stage, kill_switch=kill_switch)
         raise
     except MercadoPagoSessionError:
-        _snapshot(page, progress.stage, kill_switch)
+        _snapshot(page, progress.stage, kill_switch=kill_switch)
         raise
     except Exception as exc:
         if kill_switch is not None and kill_switch.fired:
@@ -1337,7 +1337,7 @@ def _read_tab(page, movement_pages: int, kill_switch=None) -> MercadoPagoAccount
             raise
         log_unexpected(logger, _INSTITUTION, progress.stage, exc)
         failure = safe_exception_summary(exc)
-    _snapshot(page, progress.stage, kill_switch)
+    _snapshot(page, progress.stage, kill_switch=kill_switch)
     raise MercadoPagoWebError(
         f"Mercado Pago read failed ({failure})",
         stage=progress.stage,
@@ -1367,7 +1367,7 @@ def _drive_over_cdp(
     try:
         return _with_portal_tab(
             cdp_url,
-            lambda page: _read_tab(page, movement_pages, kill_switch),
+            lambda page: _read_tab(page, movement_pages, kill_switch=kill_switch),
             connect_wait_s=connect_wait_s,
             tab_wait_s=tab_wait_s,
             start_hint=start_hint,
