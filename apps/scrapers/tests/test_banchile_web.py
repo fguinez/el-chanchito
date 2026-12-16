@@ -2815,6 +2815,69 @@ class TestSessionFailureDiagnosis:
         crash = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
         assert len(crash) == 1 and crash[0].levelname == "WARNING" and crash[0].exc_info
 
+    def test_a_typed_read_failure_gets_the_session_stage_and_a_snapshot(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+
+        def reads(page, deadline):
+            raise BanChileWebError("synthetic typed failure")
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events), reads)
+
+        assert raised.value.stage == "session"
+        assert events == [("banchile", "session"), ("close",)]
+
+    def test_an_interrupt_passes_through_unwrapped_and_still_closes(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+
+        def reads(page, deadline):
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            self._run(monkeypatch, self._browser(events), reads)
+
+        assert events == [("close",)]
+
+    def test_a_read_failure_on_a_restored_session_is_snapshotted(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+        _cache_session(session_file)
+
+        def reads(page, deadline):
+            raise ValueError("synthetic crash")
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events), reads)
+
+        login.assert_not_called()
+        assert raised.value.stage == "session"
+        assert events == [("banchile", "session"), ("close",)]
+
+    def test_a_crash_while_keeping_a_restored_session_is_labelled_restore(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+        _cache_session(session_file)
+
+        def save(context, path, rut):
+            raise RuntimeError("synthetic save crash")
+
+        monkeypatch.setattr(banchile_web_mod, "_save_session", save)
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events), lambda page, deadline: None)
+
+        login.assert_not_called()
+        assert str(raised.value).startswith(
+            "BanChile session failed (RuntimeError) (stage: restore"
+        )
+        assert events == [("banchile", "restore"), ("close",)]
+
     def test_the_cooldown_refusal_passes_through_untouched(
         self, session_file, login, attempted_ago, snapshots
     ):

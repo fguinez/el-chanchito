@@ -3272,3 +3272,14 @@ class TestMovementLogging:
         assert pick.reason == "account radio raised RuntimeError"
         assert "00-000-00000-01" not in caplog.text
         assert all(r.exc_info is None for r in caplog.records)
+
+    def test_a_currency_select_that_never_shows_warns_with_its_type_only(self, caplog):
+        page = MagicMock()
+        page.locator.return_value.first.wait_for.side_effect = TimeoutError("synthetic timeout")
+
+        result = movements_mod._select_currency(page, "CLP", 0)
+
+        assert result.status == movements_mod._STEP_FAILED
+        (record,) = [r for r in caplog.records if "currency select" in r.getMessage()]
+        assert record.levelname == "WARNING" and not record.exc_info
+        assert record.getMessage().endswith("never became visible (TimeoutError)")
