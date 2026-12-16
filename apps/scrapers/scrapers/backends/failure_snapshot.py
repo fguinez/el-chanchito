@@ -18,8 +18,9 @@ in an iframe); the HTML holds the top document only, since `outerHTML` does
 not include a frame's DOM. So snapshots live only in that local directory:
 gitignored, the dirs 0700 and the files 0600, the newest
 `KEEP_PER_INSTITUTION` per institution kept. Never copy one into the repo,
-an issue or a commit; redact any excerpt first. The meta keeps only host and
-path (`safe_location`). See `scrapers.errors` for what goes where.
+an issue or a commit; redact any excerpt first. The meta keeps the page
+title as shown and, for the location, only host and path (`safe_location`).
+See `scrapers.errors` for what goes where.
 """
 
 from __future__ import annotations
