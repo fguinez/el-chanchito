@@ -54,6 +54,13 @@ class TestSafeLocation:
             ("https://example.test/u/someone@example.test", "example.test/u/:id"),
             ("https://example.test/u/someone%40example.test/p", "example.test/u/:id/p"),
             ("/api/v1/products/12345/movements", "/api/v1/products/:id/movements"),
+            ("https://example.test/c/0000-1234-0000-1234", "example.test/c/:id"),
+            ("https://example.test/c/0000.1234_0000~1234/x", "example.test/c/:id/x"),
+            (
+                "https://example.test/s/synthHeader0.synthPayload1_x-y.synthSig2",
+                "example.test/s/:id",
+            ),
+            ("https://example.test/v1.2/app-v2/x", "example.test/v1.2/app-v2/x"),
             (
                 "https://example.test/estado-de-cuenta/resumen",
                 "example.test/estado-de-cuenta/resumen",

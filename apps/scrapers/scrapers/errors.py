@@ -68,17 +68,20 @@ _HEX_ID_RE = re.compile(r"^(?=[0-9a-f]*\d)[0-9a-f]{12,}$", re.I)
 _TOKEN_RE = re.compile(r"^(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{20,}$")
 _RUT_RE = re.compile(r"(?<![\d.])(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})-?[\dkK](?![\d.])")
 _EMAIL_RE = re.compile(r"[^@/\s]+@[^@/\s]+\.[A-Za-z]{2,}")
+# Joins ids split by separators (card-like 0000-1234-..., dotted JWTs).
+_SEPARATORS_RE = re.compile(r"[._~-]")
 
 
 def _is_id_segment(segment: str) -> bool:
     """A path segment that names one record or person: digits, a uuid or hex
     id, an opaque token, or anything quoting a RUT or an e-mail address."""
     text = unquote(segment)
+    joined = _SEPARATORS_RE.sub("", text)
     return bool(
-        _DIGITS_ID_RE.match(text)
+        _DIGITS_ID_RE.match(joined)
         or _UUID_RE.search(text)
         or _HEX_ID_RE.match(text)
-        or _TOKEN_RE.match(text)
+        or _TOKEN_RE.match(joined)
         or _RUT_RE.search(text)
         or _EMAIL_RE.search(text)
     )
