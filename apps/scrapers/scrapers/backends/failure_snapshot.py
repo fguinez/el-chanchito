@@ -4,9 +4,22 @@
 meta.json into `local/scraper-failures/<institution>-<UTC stamp>-<stage>/`
 (gitignored; `SCRAPER_FAILURE_DIR` overrides the parent directory), so an
 intermittent failure can be diagnosed after the fact. It never raises and
-every Playwright call in it is bounded. Inputs are masked in the screenshot
-and their values dropped from the HTML; the meta keeps only host and path.
-See `scrapers.errors` for what goes where.
+its Playwright calls share one wall-clock budget (see `_CAPTURE_BUDGET_S`).
+
+What a snapshot holds, honestly: a snapshot of a post-login stage shows the
+account data the page displayed (balances, names, card digits, movements),
+in the screenshot and in the HTML. Only what the user could type or what the
+page keeps out of sight is stripped: form fields, contenteditable regions
+and `<select>`s are masked in the screenshot; in the HTML (a clone, the live
+page is untouched) field values, contenteditable content, `<script>`,
+`<noscript>`, `<meta>` (but its charset), iframe sources and every `data-*`
+attribute are removed. The mask reaches every frame (a login form often sits
+in an iframe); the HTML holds the top document only, since `outerHTML` does
+not include a frame's DOM. So snapshots live only in that local directory:
+gitignored, the dirs 0700 and the files 0600, the newest
+`KEEP_PER_INSTITUTION` per institution kept. Never copy one into the repo,
+an issue or a commit; redact any excerpt first. The meta keeps only host and
+path (`safe_location`). See `scrapers.errors` for what goes where.
 """
 
 from __future__ import annotations
@@ -17,29 +30,79 @@ import logging
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
-from scrapers.errors import safe_location
+from scrapers.errors import UNKNOWN_LOCATION, safe_location
 
 logger = logging.getLogger(__name__)
 
 FAILURE_DIR_ENV = "SCRAPER_FAILURE_DIR"
 KEEP_PER_INSTITUTION = 20
 
+# One wall-clock budget for the whole capture; each step gets at most its own
+# cap and whatever is left of the budget, and a step with nothing left is
+# skipped and recorded as "timed out".
+_CAPTURE_BUDGET_S = 15.0
 _SCREENSHOT_TIMEOUT_MS = 10_000
 _HTML_TIMEOUT_MS = 5_000
+_MIN_STEP_MS = 250
 
-# Cloned so the live page is untouched; typed values never reach the file.
+# Masked (painted over) in the screenshot: everything the user types into.
+_EDITABLE_SELECTOR = '[contenteditable]:not([contenteditable="false"])'
+MASK_SELECTOR = f"input, textarea, select, {_EDITABLE_SELECTOR}"
+
+# Stripped from the cloned DOM before it is serialized.
+_VALUE_FIELDS_SELECTOR = "input, textarea, select"
+_VALUE_ATTRIBUTES = ("value", "checked", "selected")
+_REMOVED_ELEMENTS_SELECTOR = "script, noscript"
+_IFRAME_ATTRIBUTES = ("src", "srcdoc")
+_DATA_ATTRIBUTE_PREFIX = "data-"
+
+# A function expression for `page.wait_for_function`: it returns the dump at
+# once (an object is truthy), and Playwright enforces that call's timeout in
+# its driver process, so a renderer stuck in this script cannot hang the
+# scraper thread (`Locator.evaluate(timeout=)` only bounds finding the node).
 _HTML_JS = """
-el => {
-  const copy = el.cloneNode(true);
-  for (const field of copy.querySelectorAll('input, textarea, select')) {
-    field.removeAttribute('value');
+() => {
+  const VALUE_FIELDS = %(value_fields)s;
+  const VALUE_ATTRIBUTES = %(value_attributes)s;
+  const REMOVED = %(removed)s;
+  const EDITABLE = %(editable)s;
+  const IFRAME_ATTRIBUTES = %(iframe_attributes)s;
+  const DATA_PREFIX = %(data_prefix)s;
+  const copy = document.documentElement.cloneNode(true);
+  for (const node of copy.querySelectorAll(REMOVED)) node.remove();
+  for (const meta of copy.querySelectorAll('meta')) {
+    if (!meta.hasAttribute('charset')) { meta.remove(); continue; }
+    for (const name of meta.getAttributeNames()) {
+      if (name !== 'charset') meta.removeAttribute(name);
+    }
+  }
+  for (const field of copy.querySelectorAll(VALUE_FIELDS)) {
+    for (const name of VALUE_ATTRIBUTES) field.removeAttribute(name);
     if (field.tagName === 'TEXTAREA') field.textContent = '';
+  }
+  for (const option of copy.querySelectorAll('option')) option.removeAttribute('selected');
+  for (const node of copy.querySelectorAll(EDITABLE)) node.textContent = '';
+  for (const frame of copy.querySelectorAll('iframe')) {
+    for (const name of IFRAME_ATTRIBUTES) frame.removeAttribute(name);
+  }
+  for (const node of [copy, ...copy.querySelectorAll('*')]) {
+    for (const name of node.getAttributeNames()) {
+      if (name.startsWith(DATA_PREFIX)) node.removeAttribute(name);
+    }
   }
   return {title: document.title || '', html: copy.outerHTML};
 }
-"""
+""" % {
+    "value_fields": json.dumps(_VALUE_FIELDS_SELECTOR),
+    "value_attributes": json.dumps(list(_VALUE_ATTRIBUTES)),
+    "removed": json.dumps(_REMOVED_ELEMENTS_SELECTOR),
+    "editable": json.dumps(_EDITABLE_SELECTOR),
+    "iframe_attributes": json.dumps(list(_IFRAME_ATTRIBUTES)),
+    "data_prefix": json.dumps(_DATA_ATTRIBUTE_PREFIX),
+}
 
 _UNSAFE_NAME_RE = re.compile(r"[^a-z0-9_]+")
 
@@ -62,12 +125,16 @@ def failure_dir() -> Path:
 
 
 def page_location(page) -> str:
-    """Host and path of the tab, for errors; the query and `;` path params are dropped."""
+    """Host and path of the tab, for messages (see `safe_location`).
+
+    `UNKNOWN_LOCATION` when the URL is unreadable; `ScraperError` and
+    `safe_location` treat that sentinel as no location at all.
+    """
     try:
         location = safe_location(page.url or "")
     except Exception:
-        return "an unknown page"
-    return location or "an unknown page"
+        return UNKNOWN_LOCATION
+    return location or UNKNOWN_LOCATION
 
 
 def _slug(text: str) -> str:
@@ -101,11 +168,64 @@ def _prune(base: Path, institution: str, keep: int) -> None:
         shutil.rmtree(old, ignore_errors=True)
 
 
+class _Budget:
+    """The wall-clock time left for one capture."""
+
+    def __init__(self, seconds: float) -> None:
+        self._deadline = time.monotonic() + seconds
+
+    def step_ms(self, cap_ms: int) -> int | None:
+        """The timeout for the next step, or None when too little is left."""
+        left_ms = int((self._deadline - time.monotonic()) * 1000)
+        if left_ms < _MIN_STEP_MS:
+            return None
+        return min(cap_ms, left_ms)
+
+
+def _mask_locators(page) -> list:
+    """`MASK_SELECTOR` in every frame of the tab, child iframes included.
+
+    `page.frames` and `locator()` are local and lazy (no round trip), so this
+    adds no wait; a frame that cannot give a locator is skipped, and the top
+    page's locator is the fallback when none can.
+    """
+    masks = []
+    try:
+        frames = list(page.frames)
+    except Exception:
+        frames = []
+    for frame in frames:
+        try:
+            masks.append(frame.locator(MASK_SELECTOR))
+        except Exception:
+            continue
+    return masks or [page.locator(MASK_SELECTOR)]
+
+
+def _failure_reason(exc: BaseException) -> str:
+    return "timed out" if type(exc).__name__ == "TimeoutError" else type(exc).__name__
+
+
+def _capture_html(page, timeout_ms: int) -> dict:
+    handle = page.wait_for_function(_HTML_JS, timeout=timeout_ms, polling=100)
+    try:
+        dump = handle.json_value()
+    finally:
+        try:
+            handle.dispose()
+        except Exception:
+            pass
+    return dump if isinstance(dump, dict) else {}
+
+
 def save_failure_snapshot(page, institution: str, stage: str) -> Path | None:
     """Save the tab's screenshot, HTML and location; return the dir, or None.
 
-    Best-effort: logs a WARNING and returns None instead of raising.
+    Best-effort: logs a WARNING and returns None instead of raising. Every
+    file is written 0600 in a 0700 dir; see the module docstring for what a
+    snapshot still contains.
     """
+    budget = _Budget(_CAPTURE_BUDGET_S)
     try:
         institution_slug, stage_slug = _slug(institution), _slug(stage)
         now = datetime.datetime.now(datetime.UTC)
@@ -116,19 +236,27 @@ def save_failure_snapshot(page, institution: str, stage: str) -> Path | None:
         return None
 
     missing: list[str] = []
-    try:
-        mask = [page.locator("input, textarea")]
-        png = page.screenshot(full_page=True, timeout=_SCREENSHOT_TIMEOUT_MS, mask=mask)
-        _write_private(target / "screenshot.png", png)
-    except Exception as exc:
-        missing.append(f"screenshot ({type(exc).__name__})")
+    timeout_ms = budget.step_ms(_SCREENSHOT_TIMEOUT_MS)
+    if timeout_ms is None:
+        missing.append("screenshot (timed out)")
+    else:
+        try:
+            mask = _mask_locators(page)
+            png = page.screenshot(full_page=True, timeout=timeout_ms, mask=mask)
+            _write_private(target / "screenshot.png", png)
+        except Exception as exc:
+            missing.append(f"screenshot ({_failure_reason(exc)})")
     title = ""
-    try:
-        dump = page.locator(":root").evaluate(_HTML_JS, timeout=_HTML_TIMEOUT_MS)
-        title = str(dump.get("title") or "")
-        _write_private(target / "page.html", str(dump.get("html") or "").encode())
-    except Exception as exc:
-        missing.append(f"html ({type(exc).__name__})")
+    timeout_ms = budget.step_ms(_HTML_TIMEOUT_MS)
+    if timeout_ms is None:
+        missing.append("html (timed out)")
+    else:
+        try:
+            dump = _capture_html(page, timeout_ms)
+            title = str(dump.get("title") or "")
+            _write_private(target / "page.html", str(dump.get("html") or "").encode())
+        except Exception as exc:
+            missing.append(f"html ({_failure_reason(exc)})")
     meta = {
         "institution": institution,
         "stage": stage,

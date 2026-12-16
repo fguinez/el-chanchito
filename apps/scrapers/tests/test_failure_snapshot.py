@@ -1,6 +1,7 @@
 """Tests for the best-effort Playwright failure snapshots; no browser runs."""
 
 import json
+import stat
 from unittest.mock import Mock
 
 import pytest
@@ -13,8 +14,9 @@ PNG = b"\x89PNG synthetic"
 def _page(url="https://www.bancofalabella.cl/private?state=synthetic"):
     page = Mock()
     page.url = url
+    page.frames = []
     page.screenshot.return_value = PNG
-    page.locator.return_value.evaluate.return_value = {
+    page.wait_for_function.return_value.json_value.return_value = {
         "title": "Synthetic title",
         "html": "<html><body>synthetic</body></html>",
     }
@@ -39,6 +41,16 @@ class TestPageLocation:
 
         assert snap.page_location(page) == "an unknown page"
 
+    def test_unchanged_for_a_path_without_ids(self):
+        page = Mock(url="https://login.portales.bancochile.cl/login?state=synthetic")
+
+        assert snap.page_location(page) == "login.portales.bancochile.cl/login"
+
+    def test_hides_id_segments(self):
+        page = Mock(url="https://example.test/cuentas/00000000/detalle")
+
+        assert snap.page_location(page) == "example.test/cuentas/:id/detalle"
+
 
 class TestSaveFailureSnapshot:
     def test_writes_the_three_files(self, failure_dir):
@@ -55,19 +67,100 @@ class TestSaveFailureSnapshot:
         assert "state=" not in (target / "meta.json").read_text()
         assert target.stat().st_mode & 0o777 == 0o700
 
-    def test_bounds_playwright_calls_and_masks_inputs(self, failure_dir):
+    def test_every_file_is_owner_only(self, failure_dir):
+        target = snap.save_failure_snapshot(_page(), "banco_falabella", "login")
+
+        assert target is not None
+        files = sorted(p.name for p in target.iterdir())
+        assert files == ["meta.json", "page.html", "screenshot.png"]
+        for name in files:
+            assert stat.S_IMODE((target / name).stat().st_mode) == 0o600, name
+
+    def test_bounds_playwright_calls_and_masks_editable_fields(self, failure_dir):
         page = _page()
 
         snap.save_failure_snapshot(page, "banco_falabella", "login")
 
         assert page.screenshot.call_args.kwargs["timeout"] > 0
-        assert page.screenshot.call_args.kwargs["mask"]
-        assert page.locator.return_value.evaluate.call_args.kwargs["timeout"] > 0
+        assert page.screenshot.call_args.kwargs["mask"] == [page.locator.return_value]
+        page.locator.assert_called_once_with(snap.MASK_SELECTOR)
+        html_call = page.wait_for_function.call_args
+        assert html_call.args == (snap._HTML_JS,)
+        assert html_call.kwargs["timeout"] > 0
+        page.wait_for_function.return_value.dispose.assert_called_once()
+
+    def test_masks_every_frame_including_child_iframes(self, failure_dir):
+        page = _page()
+        main_frame, login_frame = Mock(), Mock()
+        page.frames = [main_frame, login_frame]
+
+        snap.save_failure_snapshot(page, "banco_falabella", "login")
+
+        main_frame.locator.assert_called_once_with(snap.MASK_SELECTOR)
+        login_frame.locator.assert_called_once_with(snap.MASK_SELECTOR)
+        assert page.screenshot.call_args.kwargs["mask"] == [
+            main_frame.locator.return_value,
+            login_frame.locator.return_value,
+        ]
+
+    def test_a_frame_that_fails_is_skipped(self, failure_dir):
+        page = _page()
+        broken, login_frame = Mock(), Mock()
+        broken.locator.side_effect = RuntimeError("synthetic detached")
+        page.frames = [broken, login_frame]
+
+        target = snap.save_failure_snapshot(page, "banco_falabella", "login")
+
+        assert target is not None and (target / "screenshot.png").exists()
+        assert page.screenshot.call_args.kwargs["mask"] == [login_frame.locator.return_value]
+
+    def test_unreadable_frames_fall_back_to_the_page_mask(self, failure_dir):
+        page = _page()
+        type(page).frames = property(lambda self: (_ for _ in ()).throw(RuntimeError("x")))
+
+        snap.save_failure_snapshot(page, "banco_falabella", "login")
+
+        assert page.screenshot.call_args.kwargs["mask"] == [page.locator.return_value]
+
+    def test_html_timeout_is_recorded_as_timed_out(self, failure_dir):
+        class TimeoutError(Exception):  # Playwright's own class name
+            pass
+
+        page = _page()
+        page.wait_for_function.side_effect = TimeoutError("synthetic")
+
+        target = snap.save_failure_snapshot(page, "banco_falabella", "login")
+
+        assert target is not None
+        meta = json.loads((target / "meta.json").read_text())
+        assert meta["missing"] == ["html (timed out)"]
+
+    def test_a_spent_budget_skips_the_remaining_steps(self, failure_dir, monkeypatch):
+        clock = iter([0.0, 0.0, 100.0])
+        monkeypatch.setattr(snap.time, "monotonic", lambda: next(clock))
+        page = _page()
+
+        target = snap.save_failure_snapshot(page, "banco_falabella", "login")
+
+        assert target is not None
+        page.wait_for_function.assert_not_called()
+        meta = json.loads((target / "meta.json").read_text())
+        assert meta["missing"] == ["html (timed out)"]
+
+    def test_the_step_timeouts_never_exceed_the_budget(self, failure_dir, monkeypatch):
+        clock = iter([0.0, snap._CAPTURE_BUDGET_S - 1, snap._CAPTURE_BUDGET_S - 0.5])
+        monkeypatch.setattr(snap.time, "monotonic", lambda: next(clock))
+        page = _page()
+
+        snap.save_failure_snapshot(page, "banco_falabella", "login")
+
+        assert page.screenshot.call_args.kwargs["timeout"] == 1000
+        assert page.wait_for_function.call_args.kwargs["timeout"] == 500
 
     def test_never_raises_when_the_page_calls_throw(self, failure_dir):
         page = _page()
         page.screenshot.side_effect = RuntimeError("synthetic crash")
-        page.locator.side_effect = RuntimeError("synthetic crash")
+        page.wait_for_function.side_effect = RuntimeError("synthetic crash")
 
         target = snap.save_failure_snapshot(page, "banco_falabella", "session")
 
@@ -107,6 +200,56 @@ class TestSaveFailureSnapshot:
             "banco_falabella-20260105-000000-login",
             target.name,
         ]
+
+
+class TestStripping:
+    """The stripping script is checked structurally: no browser runs here."""
+
+    def test_mask_covers_every_editable_kind(self):
+        parts = {part.strip() for part in snap.MASK_SELECTOR.split(",")}
+
+        assert {"input", "textarea", "select"} <= parts
+        assert any(part.startswith("[contenteditable]") for part in parts)
+
+    def test_selector_lists_cover_each_removal(self):
+        assert {p.strip() for p in snap._VALUE_FIELDS_SELECTOR.split(",")} == {
+            "input",
+            "textarea",
+            "select",
+        }
+        assert {p.strip() for p in snap._REMOVED_ELEMENTS_SELECTOR.split(",")} == {
+            "script",
+            "noscript",
+        }
+        assert "value" in snap._VALUE_ATTRIBUTES
+        assert set(snap._IFRAME_ATTRIBUTES) == {"src", "srcdoc"}
+        assert snap._DATA_ATTRIBUTE_PREFIX == "data-"
+
+    @pytest.mark.parametrize(
+        "needle",
+        [
+            json.dumps(snap._VALUE_FIELDS_SELECTOR),
+            json.dumps(snap._REMOVED_ELEMENTS_SELECTOR),
+            json.dumps(snap._EDITABLE_SELECTOR),
+            json.dumps(list(snap._IFRAME_ATTRIBUTES)),
+            json.dumps(snap._DATA_ATTRIBUTE_PREFIX),
+            "cloneNode(true)",
+            "querySelectorAll(REMOVED)) node.remove()",
+            "querySelectorAll('meta')",
+            "hasAttribute('charset')",
+            "field.removeAttribute(name)",
+            "field.textContent = ''",
+            "option.removeAttribute('selected')",
+            "querySelectorAll(EDITABLE)) node.textContent = ''",
+            "frame.removeAttribute(name)",
+            "name.startsWith(DATA_PREFIX)",
+        ],
+    )
+    def test_script_applies_each_removal(self, needle):
+        assert needle in snap._HTML_JS
+
+    def test_script_reads_the_clone_not_the_live_page(self):
+        assert "html: copy.outerHTML" in snap._HTML_JS
 
 
 class TestDefaultDir:
