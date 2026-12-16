@@ -2046,11 +2046,7 @@ def _refuse_a_certain_login() -> None:
 
 
 def _unexpected_failure(exc: Exception, stage: str, page=None) -> BanChileWebError:
-    """The safe error that replaces an unexpected `exc`; raise it `from None`.
-
-    Logs the traceback (the run records only the type) and snapshots the tab
-    first when there is one.
-    """
+    """The safe error that replaces an unexpected `exc`; raise it `from None`."""
     log_unexpected(logger, _INSTITUTION, stage, exc)
     if page is not None:
         save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
