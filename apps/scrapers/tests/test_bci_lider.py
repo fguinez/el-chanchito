@@ -1576,19 +1576,19 @@ class TestFailureDiagnostics:
     def test_an_unsent_login_can_blame_a_disabled_ingresar(self):
         page, calls = self._login_state_page({"token": True, "enabled": False})
 
-        assert web._unsent_login_reason(page) == "Ingresar stayed disabled"
+        assert web._read_unsent_login_reason(page) == "Ingresar stayed disabled"
         assert calls == [web._LOGIN_STATE_TIMEOUT_MS]
 
     @pytest.mark.parametrize("state", [{"token": True, "enabled": True}, None])
     def test_a_ready_or_unreadable_form_names_no_reason(self, state):
         page, _ = self._login_state_page(state)
 
-        assert web._unsent_login_reason(page) is None
+        assert web._read_unsent_login_reason(page) is None
 
     def test_a_hung_page_bounds_the_reason_and_never_raises(self):
         page, calls = self._login_state_page(error=TimeoutError(_RAW_TEXT))
 
-        assert web._unsent_login_reason(page) is None
+        assert web._read_unsent_login_reason(page) is None
         assert calls == [web._LOGIN_STATE_TIMEOUT_MS]
 
     def test_a_login_failure_off_the_login_page_takes_no_snapshot(self, monkeypatch, snapshots):
@@ -1629,9 +1629,9 @@ class TestFailureDiagnostics:
     def test_the_login_stage_snapshots_only_the_login_page(self, url, allowed):
         page = SimpleNamespace(url=url)
 
-        assert web._may_snapshot(page, "login") is allowed
-        assert web._may_snapshot(page, "account") is False
-        assert web._may_snapshot(page, "session") is True
+        assert web._can_snapshot(page, "login") is allowed
+        assert web._can_snapshot(page, "account") is False
+        assert web._can_snapshot(page, "session") is True
 
     def test_a_tab_lost_after_the_clave_was_sent_is_marked_submitted(self, monkeypatch, caplog):
         monkeypatch.setattr(web, "_autofill_and_submit", lambda *args: True)

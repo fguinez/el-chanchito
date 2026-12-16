@@ -431,11 +431,8 @@ class BciLiderWebError(ScraperError):
 class BciLiderSessionError(ScraperError):
     """Raised when the debuggable Chrome is unreachable or sign-in didn't complete.
 
-    `submitted` is True once this run sent the clave and the sign-in was not
-    confirmed (a rejection, a tab or Chrome lost before /private-home): a
-    possibly wrong clave sent again in the same run would only push toward
-    the bank's lockout, so the managed retry never does. A sign-in that did
-    land proved the clave right, so a later failure may sign in again.
+    `submitted`: this run sent the clave and the sign-in was not confirmed;
+    the managed retry never resends it (a wrong clave pushes toward lockout).
     """
 
     def __init__(
@@ -1156,7 +1153,7 @@ def _login_via_autofill(page, rut: str | None, password: str | None, deadline: f
             stage="login",
             location=where,
         )
-    missing = _unsent_login_reason(page)
+    missing = _read_unsent_login_reason(page)
     raise BciLiderSignInRequired(
         "BciLider sign-in didn't complete: run `make bci-lider-login` (Cloudflare may "
         f"need a human to tick the check); {_REUSE_HINT}"
@@ -1179,7 +1176,7 @@ _LOGIN_STATE_JS = (
 _LOGIN_STATE_TIMEOUT_MS = 2000
 
 
-def _unsent_login_reason(page) -> str | None:
+def _read_unsent_login_reason(page) -> str | None:
     """What kept a visible login form from being submitted, read without
     touching the page: the Turnstile token or an enabled Ingresar; None when
     it can't be told. Bounded, and never raises."""
@@ -1244,7 +1241,7 @@ def _ensure_logged_in(page, rut: str | None, password: str | None, deadline: flo
     return False
 
 
-def _cdp_label(cdp_url: str) -> str:
+def _build_cdp_label(cdp_url: str) -> str:
     """`cdp_url` as safe to show: a plain http(s)://host:port as is, anything
     else (a ws:// URL with a browser id, a path or query) cut to host:port.
     Userinfo is always dropped; an IPv6 host keeps its brackets."""
@@ -1281,13 +1278,13 @@ def _connect_cdp(
         raise BciLiderSessionError(f"{exc} {_CHROME_EXITED_HINT}") from exc
     except real_chrome.RealChromeError as exc:
         raise BciLiderSessionError(
-            f"Could not reach the Chrome debug port {_cdp_label(cdp_url)}. In managed mode Chrome "
+            f"Could not reach the Chrome debug port {_build_cdp_label(cdp_url)}. In managed mode Chrome "
             "failed to start (a machine with a display is required); in reuse mode start "
             "it with `make bci-lider-login`."
         ) from exc
 
 
-def _may_snapshot(page, stage: str) -> bool:
+def _can_snapshot(page, stage: str) -> bool:
     """Whether a failure at `stage` may capture `page`: never at the account
     check, and at login only on the login page, so a tab signed in to another
     account is never captured."""
@@ -1318,7 +1315,7 @@ def _scrape_over_cdp(
 
     A failure saves a snapshot of the tab (screenshot and DOM read only, so the
     user's Chrome is left as it was), except at the account check or off the
-    login page at login (`_may_snapshot`): a tab of another account is never
+    login page at login (`_can_snapshot`): a tab of another account is never
     captured. An unexpected exception is logged once
     and recorded by type only, as a `BciLiderSessionError`.
     """
@@ -1370,7 +1367,7 @@ def _scrape_over_cdp(
                 failed_at = getattr(exc, "stage", None) or stage
                 if page is not None:
                     location = page_location(page)
-                    if _may_snapshot(page, failed_at):
+                    if _can_snapshot(page, failed_at):
                         save_failure_snapshot(page, INSTITUTION, failed_at)
                 raise
             # Do NOT close the browser here: in reuse mode it's the user's live
@@ -1436,7 +1433,7 @@ def _scrape_managed_sync(rut: str | None, password: str | None) -> BciLiderCardR
         first_error = exc
     logger.warning(
         "BciLider: off-screen Chrome scrape failed (%s); retrying with a visible window",
-        _safe_reason(first_error),
+        _summarize_error(first_error),
     )
     try:
         return _scrape_managed_once(port, cdp_url, rut, password, offscreen=False)
@@ -1444,12 +1441,12 @@ def _scrape_managed_sync(rut: str | None, password: str | None) -> BciLiderCardR
         # The retry dying for another reason (Chrome exited, connect timeout) must not
         # hide that the portal needs a sign-in: keep the run `needs_sign_in`.
         if isinstance(first_error, BciLiderSignInRequired) and not isinstance(exc, SignInRequired):
-            logger.warning("BciLider: visible-window retry failed too (%s)", _safe_reason(exc))
+            logger.warning("BciLider: visible-window retry failed too (%s)", _summarize_error(exc))
             raise first_error from None
         raise
 
 
-def _safe_reason(exc: BaseException) -> str:
+def _summarize_error(exc: BaseException) -> str:
     """An error as safe to log or show: our own message, else its type."""
     return str(exc) if isinstance(exc, ScraperError) else safe_exception_summary(exc)
 
