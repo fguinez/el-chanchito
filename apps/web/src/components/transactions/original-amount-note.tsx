@@ -28,24 +28,27 @@ export function OriginalAmountNote({
   if (!original) return null;
   const rate =
     billed && formatImpliedRate(original, billed.amount, billed.currency);
-  const note = (
-    <span
-      tabIndex={rate ? 0 : undefined}
-      className={cn(
-        "block text-xs font-normal text-muted-foreground",
-        rate && "rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
-        className
-      )}
-    >
-      {formatOriginalAmount(original)}
-    </span>
+  const text = formatOriginalAmount(original);
+  const lineClass = cn(
+    "block text-xs font-normal text-muted-foreground",
+    className
   );
-  if (!rate) return note;
-  // The delay keeps a sweep down the amount column from flashing every row's rate.
+  if (!rate) return <span className={lineClass}>{text}</span>;
+  // Only the text triggers, not the block's full cell width; the delay keeps a
+  // sweep down the amount column from flashing every row's rate.
   return (
-    <Tooltip delayDuration={300}>
-      <TooltipTrigger asChild>{note}</TooltipTrigger>
-      <TooltipContent side="left">Tipo de cambio: {rate}</TooltipContent>
-    </Tooltip>
+    <span className={lineClass}>
+      <Tooltip delayDuration={300}>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {text}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="left">Tipo de cambio: {rate}</TooltipContent>
+      </Tooltip>
+    </span>
   );
 }
