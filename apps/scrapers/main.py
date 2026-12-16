@@ -152,9 +152,7 @@ async def run_scraper(scraper: BaseScraper) -> None:
     that name a product not stored yet are a warning and land on a later run.
     A leg that raises `SignInRequired` or `RunSkipped` logs one line, no
     traceback: neither is a bug. Any other failure of a leg or a write step
-    enters the message as a `ScraperError`'s own text or, for an unexpected
-    exception, only its type name (`_failure_text`), and is logged once, here
-    (`_log_failure`).
+    enters the message as `_failure_text` and is logged by `_log_failure`.
     The final status comes from `run_outcome`, and the products leg's
     non-fatal warnings (e.g. a BanChile surface that failed all its retries)
     join the message.
@@ -340,18 +338,11 @@ def _failure_text(exc: BaseException) -> str:
 
 
 def _log_failure(scraper: BaseScraper, step: str, exc: BaseException) -> None:
-    """Log that `step` of `scraper`'s run failed: one ERROR line per failure.
+    """Log one ERROR line for `step`'s failure, with the text the run message records.
 
-    This is the only place a leg or write step's failure is logged, so the
-    line always reads "Scraper <name>: <step> failed: <text>", with the same
-    text the run message records. A `ScraperError` carries no traceback: its
-    message names what failed, and the backend that translated an unexpected
-    exception into it already logged that traceback through
-    `log_unexpected`; a second one here would only repeat it. Any other
-    exception is a bug or an untranslated foreign error, so its traceback is
-    attached (local log only; the run message keeps just its summary).
-    `SignInRequired` and `RunSkipped` never get here: the legs log them on
-    their own line, without a traceback.
+    A `ScraperError` gets no traceback: the backend that translated it already
+    logged one through `log_unexpected`. Any other exception is a bug or an
+    untranslated foreign error, so its traceback goes to the local log.
     """
     if isinstance(exc, ScraperError):
         logger.error("Scraper %s: %s failed: %s", scraper.name, step, exc)
