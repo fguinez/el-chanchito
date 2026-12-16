@@ -45,6 +45,7 @@ from scrapers.backends.email import (
     parse_transaction,
 )
 from scrapers.base import ScrapedTransaction
+from scrapers.errors import LoginError, UpstreamError
 from scrapers.institutions.mach import PATTERN as MACH_PATTERN
 from scrapers.institutions.tenpo import PATTERN as TENPO_PATTERN
 
@@ -595,7 +596,50 @@ class TestFetchTransactions:
         txs = run(MACH_PATTERN)
 
         assert [tx.amount for tx in txs] == [-999_999]
-        assert "Could not parse email 2" in caplog.text
+        assert "Could not parse email 2; skipped" in caplog.text
+        subject = email.message_from_bytes(FakeMail(["mach_transfer_in.eml"]).messages[1])
+        assert str(subject["Subject"]) not in caplog.text
+
+    def test_an_unopenable_mailbox_keeps_the_server_reply_out(self, imap):
+        mail = imap(["mach_purchase.eml"])
+        mail.select = lambda mailbox, readonly=False: ("NO", [b"synthetic server reply"])
+
+        with pytest.raises(UpstreamError) as excinfo:
+            run(MACH_PATTERN)
+
+        assert str(excinfo.value) == "IMAP mailbox 'INBOX' could not be opened (NO)"
+
+    def test_an_unexpected_imap_failure_is_reduced_to_its_type(self, imap, caplog):
+        """imaplib's text can quote the server; the run gets the type, the
+        local log the traceback."""
+        mail = imap(["mach_purchase.eml"])
+
+        def abort(charset, criteria):
+            raise imaplib.IMAP4.abort("synthetic reply quoting usuario@example.com")
+
+        mail.search = abort
+
+        with (
+            caplog.at_level(logging.WARNING, logger=email_mod.__name__),
+            pytest.raises(UpstreamError) as excinfo,
+        ):
+            run(MACH_PATTERN)
+
+        assert str(excinfo.value) == "IMAP mailbox scan failed (abort) (stage: imap scan)"
+        assert excinfo.value.__cause__ is None
+        [record] = [r for r in caplog.records if r.exc_info]
+        assert record.levelno == logging.WARNING
+
+    def test_code_search_failures_are_reduced_too(self, imap):
+        mail = imap(["fintual_code.eml"])
+
+        def abort(charset, criteria):
+            raise imaplib.IMAP4.abort("synthetic reply")
+
+        mail.search = abort
+
+        with pytest.raises(UpstreamError, match=r"^IMAP mailbox scan failed \(abort\)"):
+            asyncio.run(fetch_latest_code(sender_contains=["fintual"], subject_contains=[]))
 
     def test_imap_runs_off_the_event_loop(self, imap):
         """Blocking imaplib calls run in a worker thread, not on the loop."""
@@ -746,4 +790,57 @@ class TestImapTls:
 
         with pytest.raises(ConnectionError, match=r"imap\.example\.com .*certificate verification"):
             session._reconnect()
+        assert session._mail is None
+
+    def test_a_failed_verification_is_an_upstream_error(self, monkeypatch):
+        def refuse():
+            raise ssl.SSLCertVerificationError(1, "certificate verify failed")
+
+        session, _ = self._session(monkeypatch, refuse)
+
+        with pytest.raises(UpstreamError) as excinfo:
+            session._reconnect()
+        assert excinfo.value.stage == "imap connect"
+        assert excinfo.value.__cause__ is None
+
+    def test_an_unreachable_server_names_the_host_and_the_type(self, monkeypatch):
+        def refuse():
+            raise TimeoutError("synthetic timeout")
+
+        session, _ = self._session(monkeypatch, refuse)
+
+        with pytest.raises(UpstreamError) as excinfo:
+            session._reconnect()
+        assert str(excinfo.value) == (
+            "IMAP server imap.example.com unreachable (TimeoutError) (stage: imap connect)"
+        )
+
+    def test_a_rejected_login_is_a_login_error_without_the_reply(self, monkeypatch, caplog):
+        """The server's reply can echo the user, and the password was just
+        sent: neither the reply nor a traceback goes anywhere."""
+        logged_out = []
+
+        class Mail:
+            def login(self, user, password):
+                raise imaplib.IMAP4.error(f"[AUTHENTICATIONFAILED] synthetic for {user}")
+
+            def logout(self):
+                logged_out.append(True)
+
+        session, _ = self._session(monkeypatch, Mail)
+
+        with (
+            caplog.at_level(logging.DEBUG, logger=email_mod.__name__),
+            pytest.raises(LoginError) as excinfo,
+        ):
+            session._reconnect()
+
+        message = str(excinfo.value)
+        assert message.startswith("IMAP login to imap.example.com was rejected (error)")
+        assert "EMAIL_IMAP_PASSWORD" in message
+        assert "AUTHENTICATIONFAILED" not in message
+        assert excinfo.value.__cause__ is None
+        assert not any(r.exc_info for r in caplog.records)
+        assert "AUTHENTICATIONFAILED" not in caplog.text
+        assert logged_out == [True]
         assert session._mail is None

@@ -30,6 +30,13 @@ from email.header import decode_header
 from zoneinfo import ZoneInfo
 
 from scrapers.base import ScrapedTransaction
+from scrapers.errors import (
+    LoginError,
+    ScraperError,
+    UpstreamError,
+    log_unexpected,
+    safe_exception_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +45,14 @@ DEFAULT_MAILBOX = "INBOX"
 DEFAULT_MAX_MESSAGES = 100
 IMAP_TIMEOUT_SECONDS = 60
 _MAX_MERCHANT_LEN = 80
+
+
+class EmailConfigError(ScraperError, ValueError):
+    """An e-mail setting (such as EMAIL_MAX_MESSAGES) is unusable."""
+
+
+class ImapConnectionError(UpstreamError, ConnectionError):
+    """The IMAP server could not be reached, or failed TLS verification."""
 
 
 def imap_ssl_context() -> ssl.SSLContext:
@@ -404,9 +419,9 @@ def _resolve_max_messages(pattern: EmailPattern) -> int:
         try:
             cap = int(raw)
         except ValueError:
-            raise ValueError(f"EMAIL_MAX_MESSAGES must be an integer, got {raw!r}") from None
+            raise EmailConfigError(f"EMAIL_MAX_MESSAGES must be an integer, got {raw!r}") from None
     if cap < 1:
-        raise ValueError(f"The email cap must be at least 1, got {cap}")
+        raise EmailConfigError(f"The email cap must be at least 1, got {cap}")
     return cap
 
 
@@ -422,9 +437,10 @@ def _quote_mailbox(name: str) -> str:
 
 def _select(mail: imaplib.IMAP4_SSL, mailbox: str) -> None:
     """Open `mailbox` read-only, so fetching never marks mail as read."""
-    status, data = mail.select(_quote_mailbox(mailbox), readonly=True)
+    status, _ = mail.select(_quote_mailbox(mailbox), readonly=True)
     if status != "OK":
-        raise RuntimeError(f"IMAP mailbox {mailbox!r} could not be opened: {data!r}")
+        # The server's answer stays out: only the status is ours to show.
+        raise UpstreamError(f"IMAP mailbox {mailbox!r} could not be opened ({status})")
 
 
 def _search_ids(mail: imaplib.IMAP4_SSL, since: str, senders: list[str]) -> list[str]:
@@ -536,12 +552,33 @@ class ImapSession:
                 self._host, ssl_context=imap_ssl_context(), timeout=IMAP_TIMEOUT_SECONDS
             )
         except ssl.SSLCertVerificationError as exc:
-            raise ConnectionError(
+            reason = getattr(exc, "verify_message", None) or type(exc).__name__
+            raise ImapConnectionError(
                 f"IMAP server {self._host} failed TLS certificate verification "
-                f"({exc}); refusing to send the password. For a server with a "
-                "private CA, point SSL_CERT_FILE at a bundle that includes it"
-            ) from exc
-        mail.login(self._user, self._password)
+                f"({reason}); refusing to send the password. For a server with a "
+                "private CA, point SSL_CERT_FILE at a bundle that includes it",
+                stage="imap connect",
+            ) from None
+        except OSError as exc:
+            raise ImapConnectionError(
+                f"IMAP server {self._host} unreachable ({safe_exception_summary(exc)})",
+                stage="imap connect",
+            ) from None
+        try:
+            mail.login(self._user, self._password)
+        except Exception as exc:
+            # The server's reply can echo the user; no traceback either, since
+            # the password was just sent.
+            logger.warning("IMAP login to %s failed (%s)", self._host, type(exc).__name__)
+            try:
+                mail.logout()
+            except Exception:
+                pass
+            raise LoginError(
+                f"IMAP login to {self._host} was rejected ({type(exc).__name__}); "
+                "check EMAIL_IMAP_USER and EMAIL_IMAP_PASSWORD",
+                stage="imap login",
+            ) from None
         self._mail = mail
 
     def close(self) -> None:
@@ -614,12 +651,12 @@ def _collect_transactions(
         try:
             tx = parse_transaction(msg, pattern, internal_date)
         except Exception:
-            # One malformed email must not cost the rest of the run.
+            # One malformed email must not cost the rest of the run. Its
+            # subject stays out: it can quote an amount or a counterpart.
             logger.warning(
-                "[%s] Could not parse email %s (%r); skipped",
+                "[%s] Could not parse email %s; skipped",
                 pattern.institution,
                 msg_id,
-                str(msg.get("Subject", "")),
                 exc_info=True,
             )
             continue
@@ -640,8 +677,20 @@ async def fetch_transactions_for_pattern(
     lookback_days: int = 7,
 ) -> list[ScrapedTransaction]:
     """Search the mailbox for emails matching `pattern` and return transactions."""
-    async with get_session() as mail:
-        return await asyncio.to_thread(_collect_transactions, mail, pattern, lookback_days)
+    try:
+        async with get_session() as mail:
+            return await asyncio.to_thread(_collect_transactions, mail, pattern, lookback_days)
+    except ScraperError:
+        raise
+    except Exception as exc:
+        log_unexpected(logger, pattern.institution, "imap scan", exc)
+        raise _scan_failed(exc, "imap scan") from None
+
+
+def _scan_failed(exc: BaseException, stage: str) -> UpstreamError:
+    """The run-safe stand-in for an unexpected IMAP failure: imaplib's text
+    can quote the server's reply."""
+    return UpstreamError(f"IMAP mailbox scan failed ({safe_exception_summary(exc)})", stage=stage)
 
 
 def _received_at(msg: email.message.Message, internal_date: datetime | None) -> datetime | None:
@@ -725,13 +774,19 @@ async def fetch_latest_code(
     received earlier (INTERNALDATE, else the Date header) are ignored, so a
     code from a previous login is never returned.
     """
-    async with get_session() as mail:
-        return await asyncio.to_thread(
-            _find_code,
-            mail,
-            sender_contains,
-            subject_contains,
-            code_pattern,
-            lookback_days,
-            received_after,
-        )
+    try:
+        async with get_session() as mail:
+            return await asyncio.to_thread(
+                _find_code,
+                mail,
+                sender_contains,
+                subject_contains,
+                code_pattern,
+                lookback_days,
+                received_after,
+            )
+    except ScraperError:
+        raise
+    except Exception as exc:
+        log_unexpected(logger, "email", "imap code search", exc)
+        raise _scan_failed(exc, "imap code search") from None
