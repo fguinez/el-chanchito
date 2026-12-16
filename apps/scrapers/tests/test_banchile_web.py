@@ -2756,6 +2756,20 @@ class TestLoginErrors:
 
         assert raised.value.__cause__ is None and raised.value.__suppress_context__
 
+    def test_the_post_login_failure_names_its_type_and_logs_the_traceback(self, caplog):
+        page = self._page()
+        page.wait_for_function.side_effect = TimeoutError("synthetic timeout")
+
+        with (
+            caplog.at_level(logging.WARNING, logger=banchile_web_mod.__name__),
+            pytest.raises(BanChileLoginError) as raised,
+        ):
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert "(TimeoutError: bad credentials" in str(raised.value)
+        assert "synthetic timeout" not in str(raised.value)
+        assert any(record.exc_info for record in caplog.records)
+
     def test_the_error_classes_join_the_shared_taxonomy(self):
         assert issubclass(BanChileWebError, ScraperError)
         assert issubclass(BanChileLoginError, BanChileWebError)
@@ -2914,6 +2928,26 @@ class TestSessionFailureDiagnosis:
 
         assert result is expected
         assert "closing the browser failed (RuntimeError)" in caplog.text
+
+    def test_a_failed_playwright_stop_does_not_replace_the_result(
+        self, session_file, login, monkeypatch, caplog
+    ):
+        @contextmanager
+        def failing_stop():
+            yield MagicMock(chromium=MagicMock(launch=MagicMock(return_value=browser)))
+            raise RuntimeError("synthetic stop failure /tmp/synthetic-driver")
+
+        browser = _fake_browser(_fake_context())
+        expected = BalanceFetchResult(products=[], failed_surfaces=())
+        monkeypatch.setattr("playwright.sync_api.sync_playwright", failing_stop)
+        monkeypatch.setattr(banchile_web_mod, "_dismiss_popup", lambda page: None)
+        monkeypatch.setattr(banchile_web_mod, "_read_all_surfaces", lambda page, deadline: expected)
+
+        result = _scrape_sync(RUT, PASSWORD, headless=True)
+
+        assert result is expected
+        assert "stopping Playwright failed (RuntimeError)" in caplog.text
+        assert "synthetic-driver" not in caplog.text
 
     def test_success_takes_no_snapshot(self, session_file, login, monkeypatch, snapshots):
         expected = BalanceFetchResult(products=[], failed_surfaces=())

@@ -1289,8 +1289,9 @@ def _type_into(field, value: str) -> None:
 def _login(page, rut: str, password: str) -> None:
     """Log into Banco de Chile with RUT + password.
 
-    Every failure is a `BanChileLoginError` naming the step and where the tab
-    stopped; the session wrapper (`_authenticated_session`) adds the stage.
+    Every failure of a named step is a `BanChileLoginError` naming the step and
+    where the tab stopped; anything else is typed by the session wrapper
+    (`_authenticated_session`), which also adds the stage.
     """
     # "domcontentloaded", not the default "load": the public site pulls heavy
     # marketing/third-party resources whose "load" event can exceed 45s (it
@@ -1347,10 +1348,12 @@ def _login(page, rut: str, password: str) -> None:
 
     try:
         page.wait_for_function(_LOGIN_SUCCESS_JS, arg=_PORTAL_HOST, timeout=LOGIN_TIMEOUT)
-    except Exception:
+    except Exception as exc:
+        log_unexpected(logger, _INSTITUTION, "login", exc)
         raise BanChileLoginError(
-            "Login did not reach the post-login page (bad credentials, "
-            f"maintenance, or a changed layout), tab stopped at {page_location(page)}"
+            f"Login did not reach the post-login page ({safe_exception_summary(exc)}: bad "
+            "credentials, maintenance, or a changed layout), "
+            f"tab stopped at {page_location(page)}"
         ) from None
     logger.info("BanChile login successful")
 
@@ -2137,14 +2140,16 @@ def _browser(headless: bool) -> Generator:
     """Start Playwright and yield a launched Chromium, closed on the way out.
 
     A start or launch failure is replaced by a safe "launch" error; there is no
-    page yet, so no snapshot. The close is best-effort, so it can never replace
-    the session's own result or error.
+    page yet, so no snapshot. The close and the Playwright stop are
+    best-effort, so neither can replace the session's own result or error.
     """
     from playwright.sync_api import sync_playwright  # lazy: keeps tests browser-free
 
     with ExitStack() as stack:
         try:
-            playwright = stack.enter_context(sync_playwright())
+            manager = sync_playwright()
+            playwright = manager.__enter__()
+            stack.callback(_stop_playwright, manager)
             browser = _launch_browser(playwright, headless)
         except Exception as exc:
             raise _unexpected_failure(exc, "launch") from None
@@ -2157,6 +2162,13 @@ def _close_browser(browser) -> None:
         browser.close()
     except Exception as exc:
         logger.warning("BanChile: closing the browser failed (%s)", type(exc).__name__)
+
+
+def _stop_playwright(manager) -> None:
+    try:
+        manager.__exit__(None, None, None)
+    except Exception as exc:
+        logger.warning("BanChile: stopping Playwright failed (%s)", type(exc).__name__)
 
 
 def _scrape_sync(rut: str, password: str, headless: bool) -> BalanceFetchResult:
