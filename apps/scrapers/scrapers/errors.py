@@ -62,7 +62,8 @@ UNKNOWN_LOCATION = "an unknown page"
 # Schemes whose "URL" is content or code, not a place: kept as the name only.
 _OPAQUE_SCHEMES = frozenset({"data", "javascript", "blob"})
 _ID_PLACEHOLDER = ":id"
-_DIGITS_ID_RE = re.compile(r"^\d{4,}$")
+# Any run of 4+ digits: a card last-4 or an account number inside a slug.
+_DIGITS_ID_RE = re.compile(r"\d{4,}")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _HEX_ID_RE = re.compile(r"^(?=[0-9a-f]*\d)[0-9a-f]{12,}$", re.I)
 _TOKEN_RE = re.compile(r"^(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{20,}$")
@@ -73,12 +74,12 @@ _SEPARATORS_RE = re.compile(r"[._~+=\s-]")
 
 
 def _is_id_segment(segment: str) -> bool:
-    """A path segment that names one record or person: digits, a uuid or hex
-    id, an opaque token, or anything quoting a RUT or an e-mail address."""
+    """A path segment that names one record or person: a run of 4+ digits, a
+    uuid or hex id, an opaque token, or anything quoting a RUT or an e-mail."""
     text = unquote(segment)
     joined = _SEPARATORS_RE.sub("", text)
     return bool(
-        _DIGITS_ID_RE.match(joined)
+        _DIGITS_ID_RE.search(joined)
         or _UUID_RE.search(text)
         or _HEX_ID_RE.match(text)
         or _TOKEN_RE.match(joined)
