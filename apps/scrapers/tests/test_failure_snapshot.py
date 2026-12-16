@@ -1,6 +1,7 @@
 """Tests for the best-effort Playwright failure snapshots; no browser runs."""
 
 import json
+import os
 import stat
 from unittest.mock import Mock
 
@@ -65,12 +66,13 @@ class TestSaveFailureSnapshot:
         assert meta["title"] == "Synthetic title"
         assert meta["stage"] == "login" and meta["missing"] == []
         assert "state=" not in (target / "meta.json").read_text()
-        assert target.stat().st_mode & 0o777 == 0o700
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
     def test_every_file_is_owner_only(self, failure_dir):
         target = snap.save_failure_snapshot(_page(), "banco_falabella", "login")
 
         assert target is not None
+        assert stat.S_IMODE(target.stat().st_mode) == 0o700
         files = sorted(p.name for p in target.iterdir())
         assert files == ["meta.json", "page.html", "screenshot.png"]
         for name in files:
