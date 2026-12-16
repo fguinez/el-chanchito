@@ -42,6 +42,8 @@ class TestSafeLocation:
         [
             ("https://example.test/cuentas/00000000/detalle", "example.test/cuentas/:id/detalle"),
             ("https://example.test/c/1234", "example.test/c/:id"),
+            ("https://example.test/cards/visa-1234", "example.test/cards/:id"),
+            ("https://example.test/ACCT0000000/x", "example.test/:id/x"),
             ("https://example.test/c/123", "example.test/c/123"),
             (
                 "https://example.test/goals/00000000-0000-4000-8000-000000000000/x",
