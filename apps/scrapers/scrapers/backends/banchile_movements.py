@@ -650,9 +650,7 @@ def is_international(raw) -> bool:
     return isinstance(raw, dict) and _text(raw.get("origenTransaccion")).upper() == "INT"
 
 
-# A USD row reporting origin code 840 with an origin figure at least this many
-# times its billed amount was charged in pesos: no CLP/USD rate comes near 100
-# from either side, while a genuine USD figure is the billed amount itself.
+# No CLP/USD rate comes near 100 either way: an 840 figure off by this factor is pesos.
 _CLP_PER_USD_FLOOR = Decimal(100)
 _ORIGIN_AMOUNT_RE = re.compile(r"^-?\d+(\.\d+)?$")
 
@@ -671,12 +669,8 @@ def _origin_amount(value) -> Decimal | None:
 def unbilled_original(raw, currency: str, amount: Decimal) -> tuple[Decimal, str] | None:
     """The merchant's (amount, ISO alpha currency) of an unbilled row, when trustworthy.
 
-    `currency` and `amount` are the row's billed currency and signed amount.
-    None when the origin code is unknown or the billed currency itself, when the
-    origin figure equals the billed one (the bank repeats the billed amount
-    until the purchase settles, so a later run fills it in), and for code 840
-    on a USD row unless the figure is pesos (`_CLP_PER_USD_FLOOR`), which is
-    then recorded as CLP. The amount is signed like `amount`.
+    An unsettled row repeats the billed amount (left None for a later run), and
+    code 840 can carry a peso figure: recorded as CLP on a USD row, skipped on a CLP one.
     """
     alpha = currency_from_numeric(raw.get("codigoMonedaOrigen"))
     origin = _origin_amount(raw.get("montoMonedaOrigen"))
@@ -689,6 +683,8 @@ def unbilled_original(raw, currency: str, amount: Decimal) -> tuple[Decimal, str
         if alpha != "USD" or magnitude < abs(amount) * _CLP_PER_USD_FLOOR:
             return None
         alpha = "CLP"
+    elif alpha == "USD" and magnitude * _CLP_PER_USD_FLOOR > abs(amount):
+        return None
     exponent = Decimal(1) if alpha == "CLP" else _CENTS
     signed = magnitude.quantize(exponent, rounding=ROUND_HALF_UP)
     return (-signed if amount < 0 else signed), alpha

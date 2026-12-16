@@ -3329,6 +3329,11 @@ class TestUnbilledOriginalCurrency:
                 (Decimal("-10.00"), "USD"),
                 id="usd-merchant-billed-in-clp",
             ),
+            pytest.param(
+                _foreign_row(9999, 840, "9000.00", origen="NAC"),
+                (None, None),
+                id="pesos-as-840-on-a-clp-row",
+            ),
         ],
     )
     def test_original_pair(self, row, expected):
