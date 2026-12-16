@@ -115,9 +115,11 @@ def safe_location(raw: str | None) -> str | None:
         text = head.rpartition("@")[2] + sep + rest
     # Path params can carry a session id (";jsessionid=...").
     text = text.split(";", 1)[0]
+    # The host (first segment unless it is an API path) is never an id.
+    host, *path = text.split("/")
     text = "/".join(
-        _ID_PLACEHOLDER if segment and _is_id_segment(segment) else segment
-        for segment in text.split("/")
+        [host]
+        + [_ID_PLACEHOLDER if segment and _is_id_segment(segment) else segment for segment in path]
     )
     return text or None
 

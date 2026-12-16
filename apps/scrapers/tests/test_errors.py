@@ -64,6 +64,11 @@ class TestSafeLocation:
             ("https://example.test/c/0000%201234%200000%201234", "example.test/c/:id"),
             ("https://example.test/v1.2/app-v2/x", "example.test/v1.2/app-v2/x"),
             (
+                "https://api2.synthetic-bank-example.test/x/1234",
+                "api2.synthetic-bank-example.test/x/:id",
+            ),
+            ("api2.synthetic-bank-example.test/x", "api2.synthetic-bank-example.test/x"),
+            (
                 "https://example.test/estado-de-cuenta/resumen",
                 "example.test/estado-de-cuenta/resumen",
             ),
