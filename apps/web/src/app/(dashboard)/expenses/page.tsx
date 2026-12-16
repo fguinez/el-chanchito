@@ -861,6 +861,7 @@ function ExpensesView() {
                       <OriginalAmountNote
                         amount={txn.originalAmount}
                         currency={txn.originalCurrency}
+                        billed={{ amount: txn.amount, currency: txn.currency }}
                       />
                     </TableCell>
                   </TableRow>
