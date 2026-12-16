@@ -20,6 +20,7 @@ os.environ.setdefault("SKIPO_API_KEY", "skp_live_synthetic-key")
 
 from scrapers import retry
 from scrapers.base import ScrapedProduct
+from scrapers.errors import LoginError, UpstreamError
 from scrapers.institutions import skipo as skipo_mod
 from scrapers.institutions.skipo import (
     SkipoApiError,
@@ -764,7 +765,28 @@ class TestScrapeTransactions:
         asyncio.run(self.scraper.scrape_transactions())
         result = asyncio.run(self.scraper.scrape_products())
 
-        assert "Skipo: CLP ledger stopped early (ReadTimeout)" in result.warnings
+        assert (
+            "Skipo: CLP ledger stopped early "
+            "(Skipo unreachable reading the CLP ledger (ReadTimeout))"
+        ) in result.warnings
+
+    def test_a_first_page_timeout_fails_the_leg_without_httpx_text(self, monkeypatch):
+        """A transport failure that outlives the retries is an UpstreamError
+        whose message names what was read and the error type only."""
+        fake = _Skipo(ledger={1: [_entry(1)]})
+
+        def timeout(request):
+            raise httpx.ConnectError(f"synthetic failure for {request.url}")
+
+        fake.handler = timeout
+        _install(monkeypatch, fake)
+
+        with pytest.raises(SkipoApiError) as excinfo:
+            asyncio.run(self.scraper.scrape_transactions())
+
+        assert isinstance(excinfo.value, UpstreamError)
+        assert str(excinfo.value) == "Skipo unreachable reading the CLP ledger (ConnectError)"
+        assert excinfo.value.__cause__ is None
 
     def test_first_page_failure_fails_the_leg(self, monkeypatch):
         """With nothing read the leg raises instead of returning []."""
@@ -776,11 +798,13 @@ class TestScrapeTransactions:
         assert "CLP ledger" in str(excinfo.value)
 
     def test_rejected_key_fails_the_leg(self, monkeypatch):
-        """An auth failure is never swallowed."""
+        """An auth failure is never swallowed, and is a standard LoginError."""
         _install(monkeypatch, _Skipo(status=403, code="insufficient_scope"))
 
-        with pytest.raises(SkipoAuthError):
+        with pytest.raises(SkipoAuthError) as excinfo:
             asyncio.run(self.scraper.scrape_transactions())
+
+        assert isinstance(excinfo.value, LoginError)
 
     def test_bad_rows_are_skipped_not_fatal(self, monkeypatch):
         """One unusable entry is dropped and the rest are kept."""
