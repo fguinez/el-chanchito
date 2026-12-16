@@ -12,6 +12,7 @@ from datetime import date
 from typing import cast
 from unittest.mock import MagicMock
 
+import httpx
 import psycopg
 import pytest
 
@@ -46,6 +47,7 @@ from scrapers.base import (
     VanishedProductScope,
     VanishedWindow,
 )
+from scrapers.errors import LoginError, PageChangedError, UpstreamError
 from scrapers.institutions import fintual
 
 
@@ -186,7 +188,7 @@ class TestRunScraperStatus:
         )
 
     def test_leg_exception_records_error(self, finish):
-        scraper = _StubScraper(prod_exc=RuntimeError("login failed"))
+        scraper = _StubScraper(prod_exc=LoginError("login failed"))
 
         asyncio.run(run_scraper(scraper))
 
@@ -200,7 +202,7 @@ class TestRunScraperStatus:
     def test_error_message_carries_warnings_too(self, finish):
         scraper = _StubScraper(
             warnings=["BanChile: línea surface failed after 3 attempts"],
-            tx_exc=RuntimeError("imap down"),
+            tx_exc=UpstreamError("imap down"),
         )
 
         asyncio.run(run_scraper(scraper))
@@ -224,14 +226,14 @@ class TestRunScraperStatus:
             "run-1",
             "partial",
             transactions_imported=0,
-            error_message="transactions: session crashed",
+            error_message="transactions: RuntimeError",
         )
 
     def test_transactions_landing_make_a_products_failure_partial(self, writer, finish):
         writer["write_transactions"].return_value = TransactionWriteResult(inserted=2)
         scraper = _StubScraper(
             transactions=[_transaction(1), _transaction(2)],
-            prod_exc=RuntimeError("login failed"),
+            prod_exc=LoginError("login failed"),
         )
 
         asyncio.run(run_scraper(scraper))
@@ -245,7 +247,7 @@ class TestRunScraperStatus:
 
     def test_identical_leg_errors_are_recorded_once(self, finish):
         """Products reuse the transactions session, so its error repeats."""
-        error = RuntimeError("Synthetic login form did not load")
+        error = PageChangedError("Synthetic login form did not load")
         scraper = _StubScraper(tx_exc=error, prod_exc=error)
 
         asyncio.run(run_scraper(scraper))
@@ -259,7 +261,7 @@ class TestRunScraperStatus:
 
     def test_distinct_leg_errors_are_both_kept(self, finish):
         scraper = _StubScraper(
-            tx_exc=RuntimeError("imap down"), prod_exc=RuntimeError("login failed")
+            tx_exc=UpstreamError("imap down"), prod_exc=LoginError("login failed")
         )
 
         asyncio.run(run_scraper(scraper))
@@ -270,6 +272,59 @@ class TestRunScraperStatus:
             transactions_imported=0,
             error_message="transactions: imap down; products: login failed",
         )
+
+    def test_an_unexpected_error_records_only_its_type(self, finish, caplog):
+        """Raw foreign text (a URL with a token, a typed value) never reaches
+        the run message; the local log keeps its traceback, once."""
+        caplog.set_level("INFO", logger="scraper-service")
+        error = RuntimeError("Timeout at https://bank.example.test/x?token=synthetic-secret")
+        scraper = _StubScraper(products=[_product()], tx_exc=error)
+
+        asyncio.run(run_scraper(scraper))
+
+        message = finish.call_args.kwargs["error_message"]
+        assert message == "transactions: RuntimeError"
+        failures = [r for r in caplog.records if "failed" in r.getMessage()]
+        assert [(r.levelname, r.getMessage()) for r in failures] == [
+            ("ERROR", "Scraper http_api_stub: transactions failed: RuntimeError")
+        ]
+        assert failures[0].exc_info is not None
+        assert failures[0].exc_info[1] is error
+
+    def test_an_http_status_error_records_its_status(self, finish):
+        request = httpx.Request("GET", "https://api.example.test/v1/balances?key=synthetic")
+        response = httpx.Response(503, request=request)
+        error = httpx.HTTPStatusError("Server error", request=request, response=response)
+
+        asyncio.run(run_scraper(_StubScraper(prod_exc=error)))
+
+        assert finish.call_args.kwargs["error_message"] == "products: HTTPStatusError 503"
+
+    def test_a_scraper_error_is_logged_without_a_second_traceback(self, finish, caplog):
+        """Its backend already logged the traceback it translated (log_unexpected)."""
+        caplog.set_level("INFO", logger="scraper-service")
+        scraper = _StubScraper(prod_exc=LoginError("Synthetic login rejected", stage="login"))
+
+        asyncio.run(run_scraper(scraper))
+
+        assert finish.call_args.kwargs["error_message"] == (
+            "products: Synthetic login rejected (stage: login)"
+        )
+        failures = [r for r in caplog.records if "failed" in r.getMessage()]
+        assert [(r.levelname, r.getMessage()) for r in failures] == [
+            (
+                "ERROR",
+                "Scraper http_api_stub: products failed: Synthetic login rejected (stage: login)",
+            )
+        ]
+        assert failures[0].exc_info is None
+
+    def test_identical_unexpected_errors_are_recorded_once(self, finish):
+        scraper = _StubScraper(tx_exc=RuntimeError("first"), prod_exc=RuntimeError("second"))
+
+        asyncio.run(run_scraper(scraper))
+
+        assert finish.call_args.kwargs["error_message"] == "transactions, products: RuntimeError"
 
 
 class TestPerRowIsolation:
@@ -286,7 +341,7 @@ class TestPerRowIsolation:
             "run-1",
             "partial",
             transactions_imported=0,
-            error_message=("products: 1 of 2 not written (banchile/credit_card CLP: bad metrics)"),
+            error_message=("products: 1 of 2 not written (banchile/credit_card CLP: RuntimeError)"),
         )
 
     def test_a_database_outage_stops_the_remaining_product_writes(self, writer, finish):
@@ -301,7 +356,9 @@ class TestPerRowIsolation:
             "run-1",
             "error",
             transactions_imported=0,
-            error_message=("products: 3 of 3 not written (banchile/credit_card CLP: db down)"),
+            error_message=(
+                "products: 3 of 3 not written (banchile/credit_card CLP: OperationalError)"
+            ),
         )
 
     def test_every_product_failing_records_error(self, writer, finish):
@@ -345,7 +402,7 @@ class TestPerRowIsolation:
         writer["write_transactions"].return_value = TransactionWriteResult(unresolved=2)
         scraper = _StubScraper(
             transactions=[_transaction(1), _transaction(2)],
-            prod_exc=RuntimeError("login failed"),
+            prod_exc=LoginError("login failed"),
         )
 
         asyncio.run(run_scraper(scraper))
@@ -534,7 +591,7 @@ class TestSignInRequired:
             "run-1",
             "error",
             transactions_imported=0,
-            error_message="Stub needs sign-in.; products: boom",
+            error_message="Stub needs sign-in.; products: RuntimeError",
         )
 
 
@@ -596,7 +653,7 @@ class TestSupersededCleanup:
         asyncio.run(run_scraper(_StubScraper(superseded=[_TWIN])))
 
         finish.assert_called_once_with(
-            "run-1", "partial", transactions_imported=0, error_message="cleanup: db down"
+            "run-1", "partial", transactions_imported=0, error_message="cleanup: RuntimeError"
         )
 
 
@@ -674,7 +731,7 @@ class TestVanishedCleanup:
 
         # Assert
         finish.assert_called_once_with(
-            "run-1", "partial", transactions_imported=0, error_message="cleanup: db down"
+            "run-1", "partial", transactions_imported=0, error_message="cleanup: RuntimeError"
         )
 
 
@@ -821,7 +878,7 @@ class TestVanishedProducts:
         asyncio.run(run_scraper(_StubScraper(products=[_product()], product_scopes=[_POT_SCOPE])))
 
         finish.assert_called_once_with(
-            "run-1", "partial", transactions_imported=0, error_message="cleanup: db down"
+            "run-1", "partial", transactions_imported=0, error_message="cleanup: RuntimeError"
         )
 
 
@@ -885,7 +942,7 @@ class TestBilledStatements:
 
         # Assert
         finish.assert_called_once_with(
-            "run-1", "partial", transactions_imported=0, error_message="statements: db down"
+            "run-1", "partial", transactions_imported=0, error_message="statements: RuntimeError"
         )
 
 
@@ -952,7 +1009,7 @@ class TestExchangeRates:
             "run-1",
             "partial",
             transactions_imported=0,
-            error_message="exchange rate USD/CLP: db down",
+            error_message="exchange rate USD/CLP: RuntimeError",
         )
 
     def test_still_written_when_a_product_write_fails(self, finish, monkeypatch):
@@ -969,7 +1026,7 @@ class TestExchangeRates:
             "run-1",
             "error",
             transactions_imported=0,
-            error_message="products: 1 of 1 not written (banchile/checking CLP: db down)",
+            error_message="products: 1 of 1 not written (banchile/checking CLP: RuntimeError)",
         )
 
 
@@ -1131,7 +1188,7 @@ class TestPriceHistories:
 
     def test_nothing_is_written_when_the_products_leg_fails(self, writer, finish):
         scraper = _StubScraper(
-            prod_exc=RuntimeError("synthetic outage"), price_histories=[_history()]
+            prod_exc=UpstreamError("synthetic outage"), price_histories=[_history()]
         )
 
         asyncio.run(run_scraper(scraper))

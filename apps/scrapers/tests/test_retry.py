@@ -133,3 +133,40 @@ class TestSendWithRetry:
 
         with pytest.raises(httpx.ConnectError, match="3"):
             _run(send)
+
+
+class TestRetryLogs:
+    """A retry is logged by the error's type, never its text: an httpx error
+    quotes the request URL (and its query), a database error row values."""
+
+    _URL = "https://api.example.test/v1/accounts?token=synthetic-secret"
+
+    def test_retry_sync_logs_the_type_not_the_text(self, caplog):
+        caplog.set_level("WARNING", logger="scrapers.retry")
+        operation = _Calls(_Transient(f"reset while calling {self._URL}"), "ok")
+
+        retry_sync(operation, is_transient=_is_transient, label="op", sleep=lambda _: None)
+
+        assert "op failed (attempt 1/3): _Transient; retrying in 1s" in caplog.text
+        assert "synthetic-secret" not in caplog.text
+
+    def test_send_with_retry_logs_the_type_not_the_url(self, caplog):
+        caplog.set_level("WARNING", logger="scrapers.retry")
+        request = httpx.Request("GET", self._URL)
+        send, _ = _send(
+            httpx.ConnectError(f"refused: {self._URL}", request=request), httpx.Response(200)
+        )
+
+        _run(send)
+
+        assert "GET /x failed (attempt 1/3): ConnectError; retrying in 1s" in caplog.text
+        assert "synthetic-secret" not in caplog.text
+        assert "api.example.test" not in caplog.text
+
+    def test_a_transient_status_is_logged_as_the_status(self, caplog):
+        caplog.set_level("WARNING", logger="scrapers.retry")
+        send, _ = _send(httpx.Response(503), httpx.Response(200))
+
+        _run(send)
+
+        assert "GET /x failed (attempt 1/3): HTTP 503; retrying in 1s" in caplog.text

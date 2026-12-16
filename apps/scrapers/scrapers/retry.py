@@ -14,6 +14,8 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
+from scrapers.errors import safe_exception_summary
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,6 +35,8 @@ def backoff_delay(attempt: int) -> float:
 
 
 def _log_retry(label: str, attempt: int, attempts: int, reason: str) -> float:
+    """Log one retry; `reason` is a safe summary, never an exception's raw
+    text (an httpx error quotes the request URL, a database error row values)."""
     delay = backoff_delay(attempt)
     logger.warning(
         "%s failed (attempt %d/%d): %s; retrying in %.0fs",
@@ -64,7 +68,7 @@ def retry_sync[T](
         except Exception as exc:
             if not is_transient(exc):
                 raise
-            sleep(_log_retry(label, attempt, attempts, str(exc) or type(exc).__name__))
+            sleep(_log_retry(label, attempt, attempts, safe_exception_summary(exc)))
     return operation()
 
 
@@ -86,7 +90,7 @@ async def send_with_retry(
         try:
             response = await send()
         except httpx.TransportError as exc:
-            reason = str(exc) or type(exc).__name__
+            reason = safe_exception_summary(exc)
         else:
             if response.status_code not in TRANSIENT_HTTP_STATUSES:
                 return response
