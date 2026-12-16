@@ -222,9 +222,7 @@ class MercadoPagoScraper(BaseScraper):
             self._error = exc
             raise
         except Exception as exc:
-            # Cached so the products leg does not drive again. Not logged
-            # here: the backend logged any unexpected traceback once, and
-            # main logs the leg failure (a missing Playwright included).
+            # Cached for the products leg; the backend and main already log it.
             self._error = exc
             raise
         self._cached = account

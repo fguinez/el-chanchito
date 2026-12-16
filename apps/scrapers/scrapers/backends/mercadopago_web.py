@@ -1296,13 +1296,9 @@ def _with_portal_tab[T](
 
 
 def _snapshot(page, stage: str, kill_switch=None) -> None:
-    """Save the tab as it was when the read failed, unless the driver is dead.
+    """Save the failed tab unless the kill switch fired (a later kill just fails fast).
 
-    A screenshot and a copy of the DOM, with no navigation and no typing; in
-    reuse mode the tab is the user's own, and the screenshot briefly overlays
-    its masks on it. Skipped once `kill_switch` has fired; a kill in the middle
-    of the capture just makes its next Playwright call fail fast
-    (playwright>=1.64).
+    No navigation or typing; in reuse mode the screenshot briefly overlays masks on the user's tab.
     """
     if kill_switch is not None and kill_switch.fired:
         return
@@ -1310,12 +1306,9 @@ def _snapshot(page, stage: str, kill_switch=None) -> None:
 
 
 def _read_tab(page, movement_pages: int, kill_switch=None) -> MercadoPagoAccount:
-    """`read_account` on the portal tab, snapshotting the tab when it fails.
+    """`read_account`, snapshotting the tab on failure unless it is out of reach.
 
-    A lost connection or a killed driver takes no snapshot: the tab is out of
-    reach. An unexpected error is logged here with its traceback and reaches
-    the run only as its type, raised outside the handler so its text (a
-    Playwright error's carries a call log) is neither cause nor context.
+    An unexpected error is logged once and re-raised by type only, outside the handler.
     """
     progress = ReadProgress()
     failure: str | None = None
