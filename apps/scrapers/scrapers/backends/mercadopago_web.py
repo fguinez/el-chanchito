@@ -116,8 +116,9 @@ and HTTP codes only, because they end up in `scraper_runs.error_message`.
 The errors follow `scrapers.errors`: a stage ("launch", "connect" or the page
 read) and a portal path as location; an unexpected error is logged once with
 its traceback and reaches the run as its type only. A read that fails while
-the tab is reachable saves a snapshot of it (screenshot and DOM copy, both
-read-only, since in reuse mode the tab is the user's own).
+the tab is reachable saves a snapshot of it (a screenshot and a DOM copy; no
+navigation and no typing, though in reuse mode, where the tab is the user's
+own, the screenshot briefly overlays its masks on that tab).
 """
 
 import asyncio
@@ -1297,8 +1298,11 @@ def _with_portal_tab[T](
 def _snapshot(page, stage: str, kill_switch=None) -> None:
     """Save the tab as it was when the read failed, unless the driver is dead.
 
-    Read-only (a screenshot and a copy of the DOM): in reuse mode the tab is
-    in the user's own Chrome. After a kill no Playwright call may follow.
+    A screenshot and a copy of the DOM, with no navigation and no typing; in
+    reuse mode the tab is the user's own, and the screenshot briefly overlays
+    its masks on it. Skipped once `kill_switch` has fired; a kill in the middle
+    of the capture just makes its next Playwright call fail fast
+    (playwright>=1.64).
     """
     if kill_switch is not None and kill_switch.fired:
         return
