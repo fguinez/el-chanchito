@@ -1328,8 +1328,8 @@ transactions session, so a failed login fails both), it is recorded once as
 ...; products: ...`. The dashboard shows the message as is and never parses
 it.
 
-**Error standard** (`scrapers/errors.py`; Banco Falabella is the first
-adopter, the other scrapers move to it later). Leg-fatal failures raise a
+**Error standard** (`scrapers/errors.py`; Banco Falabella and Santander
+use it, the other scrapers move to it later). Leg-fatal failures raise a
 `ScraperError` subclass: `LoginError`, `PageChangedError` (an expected
 element is missing), `UpstreamError` (site or API unavailable) or
 `PayloadError` (unparseable response). Each carries an optional `stage`
