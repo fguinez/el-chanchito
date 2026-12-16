@@ -766,6 +766,29 @@ def _fill_billing(conn, row_id, txn: ScrapedTransaction) -> None:
     )
 
 
+def _fill_original(conn, row_id, txn: ScrapedTransaction) -> None:
+    """Store a reported original amount and currency on the stored row (V054).
+
+    A reported pair fills or corrects the stored one; a scrape that reports no
+    pair (a billed leg that lost the merchant's currency, say) leaves it as it
+    is. An unchanged pair is not written, so `updated_at` only moves on change.
+    """
+    if txn.original_amount is None or txn.original_currency is None:
+        return
+    conn.execute(
+        "UPDATE transactions SET original_amount = %s, original_currency = %s, "
+        "updated_at = now() WHERE id = %s AND (original_amount IS DISTINCT FROM %s "
+        "OR original_currency IS DISTINCT FROM %s)",
+        (
+            txn.original_amount,
+            txn.original_currency,
+            row_id,
+            txn.original_amount,
+            txn.original_currency,
+        ),
+    )
+
+
 def _stored_row_id(conn, product_id: str, external_id: str):
     """The id of the row already stored under this key, or None."""
     row = conn.execute(
@@ -799,6 +822,7 @@ def _fill_stored_row(conn, row_id, txn: ScrapedTransaction, *, rekeyed: bool = F
     restored = _restore_scraper_deleted(conn, row_id)
     located = _fill_location(conn, row_id, txn.location)
     _fill_billing(conn, row_id, txn)
+    _fill_original(conn, row_id, txn)
     if rekeyed or restored or located:
         conn.execute("SELECT recompute_automations(ARRAY[%s]::uuid[])", (str(row_id),))
 
@@ -887,9 +911,10 @@ def _write_transaction(
              is_internal_transfer,
              location_name, location_city, location_country,
              location_latitude, location_longitude,
-             billing_status, statement_date)
+             billing_status, statement_date,
+             original_amount, original_currency)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (product_id, external_id) DO NOTHING
         """,
         (
@@ -906,6 +931,8 @@ def _write_transaction(
             *_location_values(txn.location),
             txn.billing_status,
             txn.statement_date,
+            txn.original_amount,
+            txn.original_currency,
         ),
     )
     if cur.rowcount and cur.rowcount > 0:

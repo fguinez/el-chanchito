@@ -38,6 +38,7 @@ import {
   formatPlainDateEs,
   parseNumberInput,
 } from "@/lib/utils";
+import { OriginalAmountNote } from "@/components/transactions/original-amount-note";
 import { clpTotals } from "@/lib/transactions";
 import { CsvImport } from "@/components/dashboard/CsvImport";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
@@ -77,6 +78,9 @@ interface Transaction {
   /** Linked to an internal transfer: listed, but left out of the totals. */
   isInternalTransfer: boolean;
   notes: string | null;
+  /** The merchant's own amount and currency (V054); null when not reported. */
+  originalAmount: number | null;
+  originalCurrency: string | null;
   /** The category, resolved to a name client-side from GET /api/categories. */
   categoryId: string | null;
 }
@@ -854,6 +858,10 @@ function ExpensesView() {
                     >
                       {txn.amount < 0 ? "-" : "+"}
                       {formatAmount(txn.currency, Math.abs(txn.amount))}
+                      <OriginalAmountNote
+                        amount={txn.originalAmount}
+                        currency={txn.originalCurrency}
+                      />
                     </TableCell>
                   </TableRow>
                 ))}

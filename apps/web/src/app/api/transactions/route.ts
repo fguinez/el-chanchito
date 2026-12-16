@@ -76,6 +76,8 @@ export async function GET(request: NextRequest) {
       categoryId: transactions.categoryId,
       isInternalTransfer: transactions.isInternalTransfer,
       notes: transactions.notes,
+      originalAmount: transactions.originalAmount,
+      originalCurrency: transactions.originalCurrency,
       createdAt: transactions.createdAt,
     })
     .from(transactions)

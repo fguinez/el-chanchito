@@ -40,6 +40,7 @@ import {
   productTransactionsView,
 } from "@/lib/product-transactions-view";
 import { cn, formatAmount, formatPlainDateEs } from "@/lib/utils";
+import { OriginalAmountNote } from "@/components/transactions/original-amount-note";
 
 const BILLING_FILTERS: { value: BillingFilter; label: string }[] = [
   { value: "all", label: "Todos" },
@@ -263,6 +264,10 @@ function TransactionsList({
                       >
                         {txn.amount < 0 ? "-" : "+"}
                         {formatAmount(currency, Math.abs(txn.amount))}
+                        <OriginalAmountNote
+                          amount={txn.originalAmount}
+                          currency={txn.originalCurrency}
+                        />
                       </TableCell>
                     </TableRow>
                   );
