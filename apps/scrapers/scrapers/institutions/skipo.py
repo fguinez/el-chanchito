@@ -69,7 +69,7 @@ from scrapers.base import (
     ScrapedProduct,
     ScrapedTransaction,
 )
-from scrapers.errors import LoginError, UpstreamError, safe_exception_summary
+from scrapers.errors import LoginError, UpstreamError, log_unexpected, safe_exception_summary
 from scrapers.retry import send_with_retry
 
 logger = logging.getLogger(__name__)
@@ -423,10 +423,13 @@ class SkipoScraper(BaseScraper):
             resp = await send_with_retry(
                 lambda: client.get(path, params=params), label=f"Skipo GET {what}"
             )
-        except httpx.TransportError as exc:
-            # Still failing after the retries; httpx's text stays out.
+        except httpx.HTTPError as exc:
+            # Still failing after the retries, or a body httpx could not read
+            # (DecodingError, TooManyRedirects): its text stays in the log.
+            log_unexpected(logger, "Skipo", f"GET {what}", exc)
+            problem = "unreachable" if isinstance(exc, httpx.TransportError) else "request failed"
             raise SkipoApiError(
-                f"Skipo unreachable reading {what} ({safe_exception_summary(exc)})"
+                f"Skipo {problem} reading {what} ({safe_exception_summary(exc)})"
             ) from None
         if resp.status_code in (401, 403):
             code = _problem_code(resp) or "no code"
