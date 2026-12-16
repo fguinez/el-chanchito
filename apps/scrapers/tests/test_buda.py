@@ -21,7 +21,7 @@ os.environ.setdefault("BUDA_API_KEY", "test_key")
 os.environ.setdefault("BUDA_API_SECRET", "test_secret")
 
 from scrapers import retry
-from scrapers.errors import LoginError, PayloadError, UpstreamError
+from scrapers.errors import LoginError, PayloadError, ScraperError, UpstreamError
 from scrapers.institutions import buda as buda_mod
 from scrapers.institutions.buda import BudaScraper, _parse_movement
 
@@ -355,6 +355,37 @@ class TestScrapeTransactions:
             "(at /api/v2/currencies/clp/withdrawals.json)"
         ]
         assert asyncio.run(scraper.scrape_products()).warnings == []
+
+    def test_a_balances_failure_still_carries_the_transaction_warnings(self, monkeypatch):
+        """The run records only the products error, so the transactions
+        leg's warnings ride on it instead of being lost."""
+        monkeypatch.setattr(retry, "BASE_DELAY_SECONDS", 0.0)
+        fake = _Buda({("deposits", 1): _clp_page(1, 1)}, fail={("withdrawals", 1)})
+        handler = fake.handler
+
+        def balances_down(request):
+            if request.url.path == "/api/v2/balances.json":
+                raise httpx.ConnectError(f"synthetic failure for {request.url}")
+            return handler(request)
+
+        fake.handler = balances_down
+        _install(monkeypatch, fake)
+        scraper = BudaScraper()
+
+        asyncio.run(scraper.scrape_transactions())
+        with pytest.raises(ScraperError) as excinfo:
+            asyncio.run(scraper.scrape_products())
+
+        message = str(excinfo.value)
+        assert message.startswith(
+            "Buda balances failed (ConnectError) (at /api/v2/balances.json); "
+        )
+        assert message.endswith(
+            "Buda withdrawals incomplete: Buda answered HTTP 500 "
+            "(at /api/v2/currencies/clp/withdrawals.json)"
+        )
+        assert "synthetic failure" not in message
+        assert scraper._transaction_warnings == []
 
     def test_transport_failure_warns_with_the_type_only(self, monkeypatch, caplog):
         monkeypatch.setattr(retry, "BASE_DELAY_SECONDS", 0.0)

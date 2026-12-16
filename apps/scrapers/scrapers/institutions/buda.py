@@ -241,7 +241,20 @@ class BudaScraper(BaseScraper):
         of the transactions leg that ran before."""
         warnings, self._transaction_warnings = self._transaction_warnings, []
         try:
-            products = _balance_products(await self._balances())
+            products = await self._read_balance_products()
+        except ScraperError as e:
+            # The run records only the error: the transactions leg's warnings
+            # ride on it, after the balances failure and its own location.
+            if warnings:
+                e.message = "; ".join([str(e), *warnings])
+                e.stage = e.location = None
+            raise
+        return ProductScrapeResult(products, warnings)
+
+    async def _read_balance_products(self) -> list[ScrapedProduct]:
+        """The balances as products; every failure is a ScraperError."""
+        try:
+            return _balance_products(await self._balances())
         except ScraperError:
             raise
         except (ValueError, TypeError, LookupError, AttributeError) as e:
@@ -256,7 +269,6 @@ class BudaScraper(BaseScraper):
             raise UpstreamError(
                 f"Buda balances failed ({safe_exception_summary(e)})", location=BALANCES_PATH
             ) from None
-        return ProductScrapeResult(products, warnings)
 
     async def _balances(self) -> list[dict]:
         """Every wallet's balance entry, as Buda lists them."""
