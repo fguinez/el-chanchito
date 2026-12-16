@@ -28,7 +28,9 @@ import pytest
 
 from scrapers.backends import email as email_mod
 from scrapers.backends.email import (
+    EmailConfigError,
     EmailPattern,
+    ImapConnectionError,
     ImapSession,
     _decode_header_value,
     _domain_matches,
@@ -844,3 +846,65 @@ class TestImapTls:
         assert "AUTHENTICATIONFAILED" not in caplog.text
         assert logged_out == [True]
         assert session._mail is None
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            TimeoutError("synthetic timeout"),
+            OSError("synthetic socket error"),
+            imaplib.IMAP4.abort("synthetic abort for usuario@example.com"),
+        ],
+        ids=["timeout", "oserror", "abort"],
+    )
+    def test_a_transport_failure_mid_login_is_not_a_rejection(self, monkeypatch, failure):
+        """Only an IMAP `NO`/`BAD` reply means the credentials are wrong; a
+        dropped connection is an ImapConnectionError naming its type only."""
+
+        class Mail:
+            def login(self, user, password):
+                raise failure
+
+            def logout(self):
+                pass
+
+        session, _ = self._session(monkeypatch, Mail)
+
+        with pytest.raises(ImapConnectionError) as excinfo:
+            session._reconnect()
+
+        assert not isinstance(excinfo.value, LoginError)
+        assert str(excinfo.value) == (
+            "IMAP server imap.example.com dropped the connection during login "
+            f"({type(failure).__name__}) (stage: imap login)"
+        )
+        assert excinfo.value.__cause__ is None
+        assert session._mail is None
+
+
+class TestImapConfig:
+    def test_a_missing_setting_is_a_config_error_naming_it(self, monkeypatch):
+        monkeypatch.setattr(email_mod, "_SESSION", None)
+        monkeypatch.setenv("EMAIL_IMAP_HOST", "imap.example.com")
+        monkeypatch.setenv("EMAIL_IMAP_USER", "usuario@example.com")
+        monkeypatch.delenv("EMAIL_IMAP_PASSWORD", raising=False)
+
+        with pytest.raises(EmailConfigError) as excinfo:
+            run(TENPO_PATTERN)
+
+        assert str(excinfo.value) == "EMAIL_IMAP_PASSWORD not set (stage: imap config)"
+        assert email_mod._SESSION is None
+
+
+class TestImapScanFailure:
+    def test_a_socket_error_mid_scan_is_a_connection_error(self, imap):
+        mail = imap([])
+
+        def drop(*args, **kwargs):
+            raise TimeoutError("synthetic timeout")
+
+        mail.select = drop
+
+        with pytest.raises(ImapConnectionError) as excinfo:
+            run(TENPO_PATTERN)
+
+        assert str(excinfo.value) == "IMAP mailbox scan failed (TimeoutError) (stage: imap scan)"

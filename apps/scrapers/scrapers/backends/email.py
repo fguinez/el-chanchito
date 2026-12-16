@@ -55,6 +55,11 @@ class ImapConnectionError(UpstreamError, ConnectionError):
     """The IMAP server could not be reached, or failed TLS verification."""
 
 
+class ImapCertificateError(ImapConnectionError):
+    """The IMAP server failed TLS verification: a setup problem that a retry
+    does not fix."""
+
+
 def imap_ssl_context() -> ssl.SSLContext:
     """A TLS context that verifies the IMAP server's certificate and hostname.
 
@@ -553,7 +558,7 @@ class ImapSession:
             )
         except ssl.SSLCertVerificationError as exc:
             reason = getattr(exc, "verify_message", None) or type(exc).__name__
-            raise ImapConnectionError(
+            raise ImapCertificateError(
                 f"IMAP server {self._host} failed TLS certificate verification "
                 f"({reason}); refusing to send the password. For a server with a "
                 "private CA, point SSL_CERT_FILE at a bundle that includes it",
@@ -574,9 +579,17 @@ class ImapSession:
                 mail.logout()
             except Exception:
                 pass
-            raise LoginError(
-                f"IMAP login to {self._host} was rejected ({type(exc).__name__}); "
-                "check EMAIL_IMAP_USER and EMAIL_IMAP_PASSWORD",
+            if _is_rejection(exc):
+                raise LoginError(
+                    f"IMAP login to {self._host} was rejected ({type(exc).__name__}); "
+                    "check EMAIL_IMAP_USER and EMAIL_IMAP_PASSWORD",
+                    stage="imap login",
+                ) from None
+            # A timeout, a dropped socket or an aborted session says nothing
+            # about the credentials.
+            raise ImapConnectionError(
+                f"IMAP server {self._host} dropped the connection during login "
+                f"({type(exc).__name__})",
                 stage="imap login",
             ) from None
         self._mail = mail
@@ -592,16 +605,27 @@ class ImapSession:
         self._mail = None
 
 
+def _is_rejection(exc: BaseException) -> bool:
+    """Whether a failed IMAP login means the server refused the credentials:
+    an `IMAP4.error` reply, but not an `IMAP4.abort` (a dropped session)."""
+    return isinstance(exc, imaplib.IMAP4.error) and not isinstance(exc, imaplib.IMAP4.abort)
+
+
 _SESSION: ImapSession | None = None
+_IMAP_SETTINGS = ("EMAIL_IMAP_HOST", "EMAIL_IMAP_USER", "EMAIL_IMAP_PASSWORD")
 
 
 def get_session() -> ImapSession:
     """Return the lazily-initialised singleton ImapSession.
 
-    Reads EMAIL_IMAP_HOST / EMAIL_IMAP_USER / EMAIL_IMAP_PASSWORD on first use.
+    Reads EMAIL_IMAP_HOST / EMAIL_IMAP_USER / EMAIL_IMAP_PASSWORD on first use;
+    an unset one is an `EmailConfigError` naming it.
     """
     global _SESSION
     if _SESSION is None:
+        missing = [name for name in _IMAP_SETTINGS if not os.environ.get(name)]
+        if missing:
+            raise EmailConfigError(f"{', '.join(missing)} not set", stage="imap config")
         _SESSION = ImapSession(
             host=os.environ["EMAIL_IMAP_HOST"],
             user=os.environ["EMAIL_IMAP_USER"],
@@ -689,8 +713,12 @@ async def fetch_transactions_for_pattern(
 
 def _scan_failed(exc: BaseException, stage: str) -> UpstreamError:
     """The run-safe stand-in for an unexpected IMAP failure: imaplib's text
-    can quote the server's reply."""
-    return UpstreamError(f"IMAP mailbox scan failed ({safe_exception_summary(exc)})", stage=stage)
+    can quote the server's reply. A socket error or an aborted session is an
+    `ImapConnectionError`."""
+    message = f"IMAP mailbox scan failed ({safe_exception_summary(exc)})"
+    if isinstance(exc, (OSError, imaplib.IMAP4.abort)):
+        return ImapConnectionError(message, stage=stage)
+    return UpstreamError(message, stage=stage)
 
 
 def _received_at(msg: email.message.Message, internal_date: datetime | None) -> datetime | None:
