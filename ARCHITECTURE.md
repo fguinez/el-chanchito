@@ -334,6 +334,9 @@ transactions ──────────┐
   location_is_manual
   billing_status (V044)       -- unbilled | billed | NULL (not reported)
   statement_date (V044)       -- statement that billed it (billed rows only)
+  merchant_category_code      -- ISO 18245 MCC, 4 digits | NULL (not reported);
+    (V055)                    -- labels: merchant_category_codes + merchant_category_label()
+  is_pending (V055)           -- unsettled card authorization; never on a billed row
   deleted_by (V045)           -- scraper | NULL (visible or user-deleted)
 
 
@@ -427,13 +430,15 @@ Automations (V052) fill empty transaction fields in the database itself, so
 every writer (the scrapers' DB writer, CSV import, manual entry) gets them
 without code of its own. An automation is a list of conditions (description,
 amount, direction, currency, product, institution, product kind, date range,
-day of month, weekday, location, category; matched `all` or `any`) and actions
+day of month, weekday, location, merchant category code, category; matched `all` or `any`) and actions
 (`set_category`, `set_description` into `auto_description`, `set_note`,
 `mark_internal_transfer`, `set_location` for a row with no location at all). A
 location condition tests the country, city or place name as text, or (V053)
 `{op: "near", latitude, longitude, radius_m, label?}`: the haversine distance
 from the point to the row's coordinates is at most `radius_m` (50 to 50000; a
-row without coordinates never matches; `label` is display only).
+row without coordinates never matches; `label` is display only). A
+merchant category condition (V055) `{values: ["5812", ...]}` matches a row
+whose `merchant_category_code` is listed; a row with no code never matches.
 `set_location` takes `{name?, city?, country?, latitude?, longitude?}`, the
 coordinates both or neither and at least one text or the pin, and writes the
 coordinates with the texts under the same `location_automation_id`. A

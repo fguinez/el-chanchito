@@ -211,6 +211,31 @@ class CreditCardMetrics(RevolvingCreditMetrics):
         description=("Minimum payment of the latest statement, in product currency (Pago mínimo)."),
         json_schema_extra={"denomination": "currency"},
     )
+    previous_balance: float | None = Field(
+        None,
+        description=(
+            "Amount the previous statement billed, as the latest statement "
+            "carries it over, in product currency (Saldo anterior facturado)."
+        ),
+        json_schema_extra={"denomination": "currency"},
+    )
+    payments: float | None = Field(
+        None,
+        description=(
+            "Payments credited during the latest statement's period, as a "
+            "positive amount in product currency (Total pagos)."
+        ),
+        json_schema_extra={"denomination": "currency"},
+    )
+    transferred_to_local_currency: float | None = Field(
+        None,
+        description=(
+            "Foreign-currency debt the latest statement moved to the "
+            "local-currency statement, to be paid in local currency, in "
+            "product currency (Traspaso a moneda nacional)."
+        ),
+        json_schema_extra={"denomination": "currency"},
+    )
 
 
 class DebitCardMetrics(BaseMetrics):

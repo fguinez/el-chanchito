@@ -252,6 +252,34 @@
           "description": "Payment due date of the latest statement (Pagar hasta / Vencimiento).",
           "title": "Payment Due Date"
         },
+        "payments": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "denomination": "currency",
+          "description": "Payments credited during the latest statement's period, as a positive amount in product currency (Total pagos).",
+          "title": "Payments"
+        },
+        "previous_balance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "denomination": "currency",
+          "description": "Amount the previous statement billed, as the latest statement carries it over, in product currency (Saldo anterior facturado).",
+          "title": "Previous Balance"
+        },
         "reported_as_of": {
           "anyOf": [
             {
@@ -279,6 +307,20 @@
           "default": null,
           "description": "Closing date of the latest statement (Fecha de facturación).",
           "title": "Statement Date"
+        },
+        "transferred_to_local_currency": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "denomination": "currency",
+          "description": "Foreign-currency debt the latest statement moved to the local-currency statement, to be paid in local currency, in product currency (Traspaso a moneda nacional).",
+          "title": "Transferred To Local Currency"
         }
       },
       "required": [
@@ -1687,6 +1729,19 @@
           "title": "Internal Transfer",
           "type": "boolean"
         },
+        "is_pending": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "True for a card authorization the merchant has not settled yet, False for a settled movement; None when the source does not say. A stored row takes the latest reported value. Never True with billing_status 'billed'.",
+          "title": "Is Pending"
+        },
         "location": {
           "anyOf": [
             {
@@ -1698,6 +1753,20 @@
           ],
           "default": null,
           "description": "Where the transaction happened, when the source reports it. Written only into location columns that are still NULL, and never onto a row whose location the user edited."
+        },
+        "merchant_category_code": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]{4}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 18245 merchant category code (MCC) of the merchant, four digits ('5812'), when the source reports one; None otherwise (a source's placeholder 0 is no code). Fills a stored row's code only while it is NULL.",
+          "title": "Merchant Category Code"
         },
         "product_external_ref": {
           "anyOf": [

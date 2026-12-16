@@ -286,6 +286,26 @@ class ScrapedTransaction(BaseModel):
         ),
     )
 
+    merchant_category_code: str | None = Field(
+        None,
+        pattern=r"^[0-9]{4}$",
+        description=(
+            "ISO 18245 merchant category code (MCC) of the merchant, four "
+            "digits ('5812'), when the source reports one; None otherwise (a "
+            "source's placeholder 0 is no code). Fills a stored row's code "
+            "only while it is NULL."
+        ),
+    )
+    is_pending: bool | None = Field(
+        None,
+        description=(
+            "True for a card authorization the merchant has not settled yet, "
+            "False for a settled movement; None when the source does not say. "
+            "A stored row takes the latest reported value. Never True with "
+            "billing_status 'billed'."
+        ),
+    )
+
     @field_validator("location")
     @classmethod
     def _empty_location_is_none(cls, value):
@@ -315,6 +335,12 @@ class ScrapedTransaction(BaseModel):
             self.amount = self.amount.quantize(Decimal(1))
         else:
             self.amount = self.amount.quantize(_CENT)
+        return self
+
+    @model_validator(mode="after")
+    def _a_billed_movement_is_not_pending(self) -> Self:
+        if self.is_pending and self.billing_status == "billed":
+            raise ValueError("a billed movement cannot be pending")
         return self
 
     @model_validator(mode="after")
