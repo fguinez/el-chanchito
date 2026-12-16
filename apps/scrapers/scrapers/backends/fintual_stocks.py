@@ -38,6 +38,7 @@ from product_model import (
     StockAttributes,
     StockMetrics,
 )
+from scrapers.errors import PayloadError
 
 # The brokerage holds US stocks; the wallet and the positions are in USD.
 STOCKS_CURRENCY = "USD"
@@ -411,6 +412,11 @@ class WalletPage:
     without_asset: int = 0
 
 
+class WalletPayloadError(PayloadError, ValueError):
+    """A WalletMovements answer not shaped like one. The message names only
+    the field, never a value, so it is safe for the run record."""
+
+
 class _Unreadable(ValueError):
     """A row whose id, date or amount can't be read."""
 
@@ -542,7 +548,7 @@ def _rows(value: Any, where: str) -> list:
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ValueError(f"WalletMovements {where} is not a list")
+        raise WalletPayloadError(f"WalletMovements {where} is not a list")
     return value
 
 
@@ -561,11 +567,11 @@ def parse_wallet_page(data: Any, now: datetime) -> WalletPage:
     of `now` (an aware datetime), and cancelled after that; rows in another
     currency or without a readable id, date or amount are skipped and
     counted; a row whose amount rounds to zero cents moves nothing and is
-    dropped. Raises ValueError when the answer isn't shaped like
-    WalletMovements at all.
+    dropped. Raises WalletPayloadError (a ValueError) when the answer isn't
+    shaped like WalletMovements at all.
     """
     if not isinstance(data, dict):
-        raise ValueError("WalletMovements answered no data")
+        raise WalletPayloadError("WalletMovements answered no data")
     page = WalletPage()
 
     def add(movement_type: MovementType, rows: list, parse: Callable[[dict], _Parsed]) -> None:
