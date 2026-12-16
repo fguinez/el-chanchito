@@ -37,6 +37,18 @@ describe("formatImpliedRate", () => {
     ).toBe("1 USD = $999,90");
   });
 
+  it("keeps two decimals for a counter currency without minor units", () => {
+    expect(
+      formatImpliedRate({ amount: -15037, currency: "JPY" }, -100, "USD")
+    ).toBe("1 USD = 150.37 JPY");
+  });
+
+  it("is null when both amounts are in one currency", () => {
+    expect(
+      formatImpliedRate({ amount: -1000, currency: "CLP" }, -999, "CLP")
+    ).toBeNull();
+  });
+
   it("is null when an amount is zero", () => {
     expect(formatImpliedRate({ amount: 0, currency: "MXN" }, -1, "USD")).toBe(
       null

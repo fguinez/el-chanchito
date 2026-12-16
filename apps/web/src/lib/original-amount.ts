@@ -7,6 +7,11 @@ export interface OriginalAmount {
   currency: string;
 }
 
+const RATE_FORMAT = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 /** The pair stored on a transaction row, or null when the source gave none.
  *  NUMERIC arrives as a string from raw SQL and as a number from Drizzle. */
 export function originalAmountFrom(
@@ -20,7 +25,8 @@ export function originalAmountFrom(
 
 /** "1 USD = 19.80 MXN": the rate implied by the billed and original amounts,
  *  one unit of the stronger currency against the other, or null when either
- *  amount is zero. */
+ *  amount is zero or both are in one currency. Two decimals whatever the
+ *  counter currency's own minor unit, so "1 USD = 150.37 JPY" keeps its cents. */
 export function formatImpliedRate(
   original: OriginalAmount,
   billedAmount: number,
@@ -29,12 +35,13 @@ export function formatImpliedRate(
   const billed = Math.abs(billedAmount);
   const merchant = Math.abs(original.amount);
   if (billed === 0 || merchant === 0) return null;
+  if (original.currency === billedCurrency) return null;
   const [unit, counter, rate] =
     merchant >= billed
       ? [billedCurrency, original.currency, merchant / billed]
       : [original.currency, billedCurrency, billed / merchant];
   const price =
-    counter === "CLP" ? formatClpRate(rate) : formatAmount(counter, rate);
+    counter === "CLP" ? formatClpRate(rate) : `${RATE_FORMAT.format(rate)} ${counter}`;
   return `1 ${unit} = ${price}`;
 }
 
