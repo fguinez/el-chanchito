@@ -402,6 +402,26 @@ class TestBillingFromResult:
         assert read.statements == []
         assert read.warnings == ["BciLider: 1 statement(s) not read"]
 
+    def test_a_statement_that_fails_to_parse_logs_its_traceback_at_warning(
+        self, monkeypatch, caplog
+    ):
+        def crash(data):
+            raise RuntimeError("synthetic https://example.invalid/?token=secret")
+
+        monkeypatch.setattr(billing, "statement_text_from_pdf", crash)
+        with caplog.at_level("INFO"):
+            read = billing_from_result(_result())
+
+        assert read.statements == []
+        assert read.warnings == ["BciLider: 1 statement(s) not read"]
+        crash_logs = [
+            r
+            for r in caplog.records
+            if "unexpected RuntimeError during statement parse" in r.getMessage()
+        ]
+        assert len(crash_logs) == 1 and crash_logs[0].levelname == "WARNING"
+        assert crash_logs[0].exc_info and "secret" not in crash_logs[0].getMessage()
+
     def test_the_script_has_a_total_deadline_and_a_cap(self):
         assert "deadline" in billing._BILLING_JS
         assert billing.MAX_STATEMENTS == 8
