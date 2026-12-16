@@ -59,6 +59,19 @@ from scrapers.base import (
 from scrapers.institutions.banchile import billing_of, external_id_for
 from tests.narrowing import present
 
+
+@pytest.fixture(autouse=True)
+def snapshots(monkeypatch):
+    """Record failure snapshots instead of writing them under `local/`."""
+    taken: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        banchile_web_mod,
+        "save_failure_snapshot",
+        lambda page, institution, stage: taken.append((institution, stage)),
+    )
+    return taken
+
+
 # --- Synthetic payload builders ------------------------------------------------
 
 ACCOUNT = "00-000-00000-01"
@@ -3185,3 +3198,77 @@ class TestBoundedDialogReads:
         assert ids == [None, None, None]
         assert len(calls) == 1
         assert remaining == 0
+
+
+# --- Error standard -------------------------------------------------------------
+
+
+class TestSessionFailureDiagnosis:
+    """The shared session snapshots a crash before the browser closes."""
+
+    def test_a_read_crash_is_snapshotted_then_closed_and_typed(
+        self, tmp_path, monkeypatch, snapshots, caplog
+    ):
+        monkeypatch.setenv("BANCHILE_SESSION_FILE", str(tmp_path / ".banchile_session.json"))
+        monkeypatch.delenv("BANCHILE_LOGIN_COOLDOWN_MINUTES", raising=False)
+        monkeypatch.setattr(banchile_web_mod, "_last_login_attempt", None)
+        monkeypatch.setattr(banchile_web_mod, "_login", lambda page, rut, password: None)
+        browser = MagicMock()
+        page = browser.new_context.return_value.new_page.return_value
+        page.url = "https://portalpersonas.bancochile.cl/mibancochile-web/?token=synthetic"
+        browser.close.side_effect = lambda: snapshots.append(("close",))
+
+        @contextmanager
+        def sync_playwright():
+            playwright = MagicMock()
+            playwright.chromium.launch.return_value = browser
+            yield playwright
+
+        def read_session(p):
+            raise KeyError("synthetic raw payload key")
+
+        monkeypatch.setattr("playwright.sync_api.sync_playwright", sync_playwright)
+        monkeypatch.setattr(movements_mod, "_dismiss_popup", lambda p: None)
+        monkeypatch.setattr(movements_mod, "read_session", read_session)
+
+        with pytest.raises(banchile_web_mod.BanChileWebError) as raised:
+            movements_mod._session_sync("11.111.111-1", "synthetic-password", True)
+
+        assert str(raised.value) == (
+            "BanChile session failed (KeyError) "
+            "(stage: session; at portalpersonas.bancochile.cl/mibancochile-web/)"
+        )
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+        assert snapshots == [("banchile", "session"), ("close",)]
+        crash = [r for r in caplog.records if "unexpected KeyError" in r.getMessage()]
+        assert len(crash) == 1 and crash[0].levelname == "WARNING" and crash[0].exc_info
+
+
+class TestMovementLogging:
+    def test_a_failed_post_logs_its_traceback_without_the_query(self, caplog):
+        page = MagicMock()
+        page.wait_for_function.side_effect = TimeoutError("synthetic timeout")
+
+        status, payload = movements_mod._post_json(
+            page, "https://portalpersonas.bancochile.cl/synthetic/path?token=synthetic", {}
+        )
+
+        assert (status, payload) == (0, None)
+        (record,) = [r for r in caplog.records if "unexpected TimeoutError" in r.getMessage()]
+        assert record.levelname == "WARNING" and record.exc_info
+        assert "the POST to portalpersonas.bancochile.cl/synthetic/path" in record.getMessage()
+        assert "token" not in record.getMessage()
+
+    def test_an_unusable_account_radio_logs_no_traceback(self, caplog):
+        page = MagicMock()
+        page.locator.side_effect = RuntimeError(
+            "synthetic call log: resolved to <label>Cuenta Corriente 00-000-00000-01</label>"
+        )
+
+        with caplog.at_level("DEBUG", logger=movements_mod.__name__):
+            pick = movements_mod._click_account_radio(page, 0)
+
+        assert pick.status == movements_mod._STEP_FAILED
+        assert pick.reason == "account radio raised RuntimeError"
+        assert "00-000-00000-01" not in caplog.text
+        assert all(r.exc_info is None for r in caplog.records)
