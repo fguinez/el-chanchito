@@ -99,7 +99,11 @@ from product_model import (
     WalletMetrics,
 )
 from scrapers import session_account
-from scrapers.backends.email import fetch_latest_code
+from scrapers.backends.email import (
+    ImapCertificateError,
+    ImapConnectionError,
+    fetch_latest_code,
+)
 from scrapers.backends.fintual_stocks import (
     MAX_PAGES,
     PAGE_SIZE,
@@ -962,15 +966,27 @@ class FintualScraper(BaseScraper):
         try:
             await self.login(lambda: self._email_code_provider(received_after))
         except Exception as exc:
-            self._mark_login_failed()
+            # The mailbox being unreachable says nothing about the credentials:
+            # the next run may try again. A certificate failure persists, so it
+            # blocks like any other (each attempt e-mails a new code).
+            transient = isinstance(exc, ImapConnectionError) and not isinstance(
+                exc, ImapCertificateError
+            )
+            if not transient:
+                self._mark_login_failed()
             # Only our own messages are safe to show: httpx errors carry URLs.
             # Only the type is logged too: the request carried the password.
             if isinstance(exc, FintualSessionError):
-                reason = str(exc)
+                message = f"{exc} {_RELOGIN_HINT}"
+            elif isinstance(exc, ScraperError):
+                # The hint goes first: the dashboard shows 120 characters.
+                message = f"Fintual automatic sign-in failed. {_RELOGIN_HINT} Cause: {exc}"
             else:
                 logger.warning("Fintual: automatic sign-in failed (%s)", type(exc).__name__)
-                reason = f"Fintual automatic sign-in failed ({type(exc).__name__})."
-            raise FintualSessionError(f"{reason} {_RELOGIN_HINT}") from None
+                message = (
+                    f"Fintual automatic sign-in failed ({type(exc).__name__}). {_RELOGIN_HINT}"
+                )
+            raise FintualSessionError(message) from None
 
     def _credentials_fingerprint(self, salt: bytes) -> str:
         """A salted scrypt digest of everything the automatic sign-in uses:

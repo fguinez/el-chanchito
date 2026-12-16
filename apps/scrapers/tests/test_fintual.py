@@ -26,8 +26,9 @@ os.environ.setdefault("FINTUAL_EMAIL", "test@example.com")
 os.environ.setdefault("FINTUAL_TOKEN", "test_password")
 
 from scrapers import session_account
+from scrapers.backends.email import ImapCertificateError, ImapConnectionError
 from scrapers.base import DailyPrice
-from scrapers.errors import ScraperError, UpstreamError
+from scrapers.errors import LoginError, ScraperError, UpstreamError
 from scrapers.institutions import fintual as fintual_mod
 from scrapers.institutions.fintual import (
     FINALIZE_LOGIN_URL,
@@ -708,6 +709,74 @@ class TestRunSafeErrors:
         assert excinfo.value.__cause__ is None
         assert not any(r.exc_info for r in caplog.records)
         assert "synthetic https" not in caplog.text
+
+    def test_an_imap_login_rejection_keeps_its_safe_text_after_the_hint(
+        self, monkeypatch, session_file
+    ):
+        """Our own errors are safe: their text follows the relogin hint, which
+        stays within the 120 characters the dashboard shows."""
+        _imap_is_the_fintual_account(monkeypatch)
+        rejected = LoginError(
+            "IMAP login to imap.example.com was rejected (error); "
+            "check EMAIL_IMAP_USER and EMAIL_IMAP_PASSWORD",
+            stage="imap login",
+        )
+        monkeypatch.setattr(FintualScraper, "login", AsyncMock(side_effect=rejected))
+
+        with pytest.raises(FintualSessionError) as excinfo:
+            asyncio.run(FintualScraper()._auto_login())
+
+        message = str(excinfo.value)
+        assert message == (
+            "Fintual automatic sign-in failed. Run `make fintual-login` to sign in again. "
+            f"Cause: {rejected}"
+        )
+        assert "make fintual-login" in message[:120]
+        assert excinfo.value.__cause__ is None
+        assert _marker(session_file).exists()
+
+    def test_an_unreachable_mailbox_leaves_the_automatic_sign_in_armed(
+        self, monkeypatch, session_file
+    ):
+        """The mailbox dropping the connection says nothing about the
+        credentials, so no marker blocks the next run's attempt."""
+        _imap_is_the_fintual_account(monkeypatch)
+        failure = ImapConnectionError(
+            "IMAP server imap.example.com dropped the connection during login (TimeoutError)",
+            stage="imap login",
+        )
+        monkeypatch.setattr(FintualScraper, "login", AsyncMock(side_effect=failure))
+
+        with pytest.raises(FintualSessionError, match="make fintual-login"):
+            asyncio.run(FintualScraper()._auto_login())
+
+        assert not _marker(session_file).exists()
+
+    def test_a_mailbox_certificate_failure_still_blocks(self, monkeypatch, session_file):
+        """A TLS failure does not go away on its own; retrying it every run
+        would e-mail a new code each time."""
+        _imap_is_the_fintual_account(monkeypatch)
+        failure = ImapCertificateError(
+            "IMAP server imap.example.com failed TLS certificate verification",
+            stage="imap connect",
+        )
+        monkeypatch.setattr(FintualScraper, "login", AsyncMock(side_effect=failure))
+
+        with pytest.raises(FintualSessionError, match="make fintual-login"):
+            asyncio.run(FintualScraper()._auto_login())
+
+        assert _marker(session_file).exists()
+
+    def test_a_transport_error_in_the_cycle_is_an_upstream_error(self, monkeypatch):
+        boom = httpx.ConnectError("synthetic https://fintual.cl/api/goals?token=synthetic")
+        monkeypatch.setattr(FintualScraper, "_run_cycle", AsyncMock(side_effect=boom))
+
+        transactions, products = _both_legs(FintualScraper())
+
+        assert isinstance(transactions, UpstreamError)
+        assert products is transactions
+        assert str(transactions) == "Fintual unreachable (ConnectError) (stage: session)"
+        assert transactions.__cause__ is None
 
     def test_an_unexpected_cycle_error_is_reduced_and_logged_once(self, monkeypatch, caplog):
         boom = RuntimeError("synthetic https://fintual.cl/api/goals?token=synthetic")
