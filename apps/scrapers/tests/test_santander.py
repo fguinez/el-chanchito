@@ -1189,6 +1189,30 @@ class _ClosedTabPage(_PublicPage):
         return _ClosedTabFrame()
 
 
+class _ClosedTabButtonPage(_PublicPage):
+    def get_by_role(self, *args, **kwargs):
+        return _ClosedTabBox()
+
+    def locator(self, *args):
+        return _ClosedTabBox()
+
+
+class _ClosedTabCard(_ClosedTabBox):
+    def filter(self, **kwargs):
+        return self
+
+    def get_by_role(self, *args, **kwargs):
+        return self
+
+
+class _ClosedTabDashboard:
+    def locator(self, *args):
+        return _ClosedTabCard()
+
+    def get_by_role(self, *args, **kwargs):
+        return _ClosedTabCard()
+
+
 class _ClaveFailsBox(_Control):
     def press_sequentially(self, text, delay=0):
         raise RuntimeError(f"failed typing {text!r}")
@@ -1310,10 +1334,26 @@ class TestLoginDiagnostics:
         assert info.value.__cause__ is None
         assert info.value.__suppress_context__
 
+    def test_closed_tab_is_not_read_as_a_missing_button(self):
+        """A dead tab while waiting for the login button reaches the session boundary."""
+        with pytest.raises(PlaywrightError) as info:
+            web._login(
+                _ClosedTabButtonPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password"
+            )
+
+        assert not isinstance(info.value, PlaywrightTimeoutError)
+
     def test_closed_tab_is_not_read_as_a_missing_field(self):
         """Only a timeout means a box is missing; other errors reach the session boundary."""
         with pytest.raises(PlaywrightError) as info:
             web._login(_ClosedTabPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
+
+        assert not isinstance(info.value, PlaywrightTimeoutError)
+
+    def test_closed_tab_is_not_read_as_a_missing_account_card(self):
+        """A dead tab while waiting for the vista's card propagates instead of replaying."""
+        with pytest.raises(PlaywrightError) as info:
+            web._open_movements_view(_ClosedTabDashboard())
 
         assert not isinstance(info.value, PlaywrightTimeoutError)
 

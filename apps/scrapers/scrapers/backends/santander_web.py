@@ -734,12 +734,17 @@ def _launch_browser(playwright, headless: bool):
 
 
 def _first_visible(locators, timeout_ms: int):
-    """The first locator that becomes visible (the first one waits longest), or None."""
+    """The first locator that becomes visible (the first one waits longest), or None.
+
+    Only a timeout means "not there"; any other error is a crash and propagates.
+    """
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
     for index, locator in enumerate(locators):
         try:
             locator.wait_for(state="visible", timeout=timeout_ms if index == 0 else 2_000)
             return locator
-        except Exception:
+        except PlaywrightTimeoutError:
             continue
     return None
 
