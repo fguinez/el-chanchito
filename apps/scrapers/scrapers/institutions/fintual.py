@@ -99,7 +99,11 @@ from product_model import (
     WalletMetrics,
 )
 from scrapers import session_account
-from scrapers.backends.email import fetch_latest_code
+from scrapers.backends.email import (
+    ImapCertificateError,
+    ImapConnectionError,
+    fetch_latest_code,
+)
 from scrapers.backends.fintual_stocks import (
     MAX_PAGES,
     PAGE_SIZE,
@@ -127,6 +131,13 @@ from scrapers.base import (
     ScrapedProduct,
     ScrapedTransaction,
     SignInRequired,
+)
+from scrapers.errors import (
+    RunSkipped,
+    ScraperError,
+    UpstreamError,
+    log_unexpected,
+    safe_exception_summary,
 )
 from scrapers.retry import TRANSIENT_HTTP_STATUSES, send_with_retry
 
@@ -231,12 +242,12 @@ class FintualSessionError(SignInRequired):
     """Raised when there is no usable cached session and 2FA login is required."""
 
 
-class FintualStocksError(RuntimeError):
+class FintualStocksError(ScraperError):
     """The stocks leg failed. The message is ours, safe for the dashboard: no
     URLs (they carry the held symbols), tokens or response bodies."""
 
 
-class FintualPricingUnavailable(FintualStocksError):
+class FintualPricingUnavailable(FintualStocksError, UpstreamError):
     """The stocks pricing service itself failed (a refused or failed token
     mint, or a 429/5xx that outlived the retries), whatever the symbol."""
 
@@ -534,10 +545,36 @@ def _pricing_service_failed(exc: Exception) -> bool:
 
 def _stocks_failure_reason(exc: Exception) -> str:
     """What a stocks failure may say on the dashboard: our own message, else
-    only the exception type (httpx errors carry URLs)."""
-    if isinstance(exc, FintualStocksError):
+    only the exception type, plus an HTTP status (httpx errors carry URLs)."""
+    if isinstance(exc, ScraperError):
         return str(exc)
-    return type(exc).__name__
+    return safe_exception_summary(exc)
+
+
+def _stocks_failed(part: str, exc: Exception) -> str:
+    """Log a failed stocks part once (a traceback only for a foreign error)
+    and return the reason its warning shows."""
+    if isinstance(exc, ScraperError):
+        logger.warning("Fintual: %s failed: %s", part, exc)
+    else:
+        log_unexpected(logger, "Fintual", part, exc)
+    return _stocks_failure_reason(exc)
+
+
+def _session_failure(exc: Exception) -> ScraperError:
+    """The run-safe stand-in for a foreign error out of a session drive:
+    httpx's text carries the full URL, so only the status and path remain."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return UpstreamError(
+            f"Fintual answered HTTP {exc.response.status_code}",
+            stage="session",
+            location=exc.request.url.path,
+        )
+    if isinstance(exc, httpx.TransportError):
+        return UpstreamError(
+            f"Fintual unreachable ({safe_exception_summary(exc)})", stage="session"
+        )
+    return ScraperError(f"Fintual session failed ({safe_exception_summary(exc)})", stage="session")
 
 
 # -- session cookies -------------------------------------------------------
@@ -929,14 +966,25 @@ class FintualScraper(BaseScraper):
         try:
             await self.login(lambda: self._email_code_provider(received_after))
         except Exception as exc:
-            self._mark_login_failed()
-            # Only our own messages are safe to show: httpx errors carry URLs.
-            reason = (
-                str(exc)
-                if isinstance(exc, FintualSessionError)
-                else f"Fintual automatic sign-in failed ({type(exc).__name__})."
+            # An IMAP outage says nothing about the credentials; a certificate failure persists.
+            transient = isinstance(exc, ImapConnectionError) and not isinstance(
+                exc, ImapCertificateError
             )
-            raise FintualSessionError(f"{reason} {_RELOGIN_HINT}") from exc
+            if not transient:
+                self._mark_login_failed()
+            # Only our own messages are safe to show: httpx errors carry URLs.
+            # Only the type is logged too: the request carried the password.
+            if isinstance(exc, FintualSessionError):
+                message = f"{exc} {_RELOGIN_HINT}"
+            elif isinstance(exc, ScraperError):
+                # The hint goes first: the dashboard shows 120 characters.
+                message = f"Fintual automatic sign-in failed. {_RELOGIN_HINT} Cause: {exc}"
+            else:
+                logger.warning("Fintual: automatic sign-in failed (%s)", type(exc).__name__)
+                message = (
+                    f"Fintual automatic sign-in failed ({type(exc).__name__}). {_RELOGIN_HINT}"
+                )
+            raise FintualSessionError(message) from None
 
     def _credentials_fingerprint(self, salt: bytes) -> str:
         """A salted scrypt digest of everything the automatic sign-in uses:
@@ -1380,8 +1428,9 @@ class FintualScraper(BaseScraper):
                     client, positions
                 )
             except Exception as exc:
-                logger.exception("Fintual: stock positions failed; keeping the wallet")
-                warnings.append(f"Fintual stock positions skipped: {_stocks_failure_reason(exc)}")
+                # Whatever failed, the wallet is kept.
+                reason = _stocks_failed("stock positions", exc)
+                warnings.append(f"Fintual stock positions skipped: {reason}")
             else:
                 products.extend(position_products)
                 emitted = {p.external_ref for p in position_products}
@@ -1593,8 +1642,9 @@ class FintualScraper(BaseScraper):
                 skipped.update(page.skipped)
         except Exception as exc:
             failed = True
-            logger.exception("Fintual: stock movements failed; keeping the pages read")
-            warnings.append(f"Fintual: stock movements failed ({_stocks_failure_reason(exc)})")
+            # The pages already read are kept.
+            reason = _stocks_failed("stock movements", exc)
+            warnings.append(f"Fintual: stock movements failed ({reason})")
         if not complete and not failed:
             warn(
                 f"Fintual: stopped after {MAX_PAGES} pages of stock movements; "
@@ -1685,7 +1735,12 @@ class FintualScraper(BaseScraper):
             await self._auto_login()
             self._load_session(client)
             resp = await self._get_goals(client)
-        resp.raise_for_status()
+        if not resp.is_success:
+            raise UpstreamError(
+                f"Fintual goals answered HTTP {resp.status_code}",
+                stage="goals",
+                location=resp.url.path,
+            )
 
         # One product per goal: the JSON:API resource id is the stable
         # external_ref, so each goal keeps its own balance history.
@@ -1755,8 +1810,7 @@ class FintualScraper(BaseScraper):
             try:
                 stocks = await self._scrape_stocks(client)
             except Exception as exc:
-                logger.exception("Fintual: stocks failed; keeping the goals")
-                warnings.append(f"Fintual stocks skipped: {_stocks_failure_reason(exc)}")
+                warnings.append(f"Fintual stocks skipped: {_stocks_failed('stocks', exc)}")
             else:
                 products.extend(stocks.products)
                 warnings.extend(stocks.warnings)
@@ -1770,10 +1824,8 @@ class FintualScraper(BaseScraper):
                         client, stocks
                     )
                 except Exception as exc:
-                    logger.exception("Fintual: stock movements failed; keeping the rest")
-                    warnings.append(
-                        f"Fintual: stock movements failed ({_stocks_failure_reason(exc)})"
-                    )
+                    reason = _stocks_failed("stock movements", exc)
+                    warnings.append(f"Fintual: stock movements failed ({reason})")
                 else:
                     products.extend(sold_out)
                     warnings.extend(movement_warnings)
@@ -1789,10 +1841,8 @@ class FintualScraper(BaseScraper):
                         client, list(stocks.held_positions)
                     )
                 except Exception as exc:
-                    logger.exception("Fintual: stock price history failed; keeping the rest")
-                    warnings.append(
-                        f"Fintual: stock price history failed ({_stocks_failure_reason(exc)})"
-                    )
+                    reason = _stocks_failed("stock price history", exc)
+                    warnings.append(f"Fintual: stock price history failed ({reason})")
                 else:
                     warnings.extend(history_warnings)
 
@@ -1815,9 +1865,16 @@ class FintualScraper(BaseScraper):
         self._error = None
         try:
             cycle = await self._run_cycle()
-        except Exception as exc:
+        except (ScraperError, SignInRequired, RunSkipped) as exc:
             self._error = exc
             raise
+        except Exception as exc:
+            # The boundary: a foreign error (an outage refreshing the session,
+            # say) is logged here once and reaches the run reduced.
+            log_unexpected(logger, "Fintual", "session", exc)
+            error = _session_failure(exc)
+            self._error = error
+            raise error from None
         self._cached = cycle
         return cycle
 

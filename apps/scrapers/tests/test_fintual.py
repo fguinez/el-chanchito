@@ -9,6 +9,7 @@ per-test tmp file. Every cookie value, ticker and figure is synthetic.
 
 import asyncio
 import json
+import logging
 import os
 import re
 import stat
@@ -25,7 +26,9 @@ os.environ.setdefault("FINTUAL_EMAIL", "test@example.com")
 os.environ.setdefault("FINTUAL_TOKEN", "test_password")
 
 from scrapers import session_account
+from scrapers.backends.email import ImapCertificateError, ImapConnectionError
 from scrapers.base import DailyPrice
+from scrapers.errors import LoginError, ScraperError, UpstreamError
 from scrapers.institutions import fintual as fintual_mod
 from scrapers.institutions.fintual import (
     FINALIZE_LOGIN_URL,
@@ -37,6 +40,7 @@ from scrapers.institutions.fintual import (
     STOCKS_WALLET_NAME,
     FintualScraper,
     FintualSessionError,
+    FintualStocksError,
     StockPrice,
     details_query,
     history_start,
@@ -425,7 +429,7 @@ class TestSessionRefresh:
             ),
         )
 
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(UpstreamError, match=r"^Fintual goals answered HTTP 500 "):
             asyncio.run(FintualScraper().scrape_products())
 
         assert _saved_cookies(session_file) == {"auth_refresh_token": "synthetic-refresh-2"}
@@ -495,9 +499,14 @@ class TestSessionRefresh:
             _RoutedClient({**_LOGIN_ROUTES, GOALS_URL: [(401, {})], REFRESH_URL: [(503, {})]}),
         )
 
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(UpstreamError) as excinfo:
             asyncio.run(FintualScraper().scrape_products())
 
+        # httpx's text carries the full URL; the run gets the status and path.
+        assert str(excinfo.value) == (
+            "Fintual answered HTTP 503 (stage: session; at /abff/auth/refresh)"
+        )
+        assert excinfo.value.__cause__ is None
         assert not _LOGIN_URLS & set(client.calls)
         assert not _marker(session_file).exists()
 
@@ -671,6 +680,134 @@ class TestLoginFailureGuard:
 
         assert not marker.exists()
         assert _saved_cookies(session_file) == {"auth_refresh_token": "synthetic-refresh-1"}
+
+
+class TestRunSafeErrors:
+    """Foreign errors reach the run reduced to our own text; every value here
+    is synthetic."""
+
+    def test_an_automatic_sign_in_failure_shows_only_its_type(
+        self, monkeypatch, session_file, caplog
+    ):
+        _imap_is_the_fintual_account(monkeypatch)
+
+        async def refuse(self, code_provider):
+            raise httpx.ConnectError("synthetic https://fintual.cl/?token=synthetic")
+
+        monkeypatch.setattr(FintualScraper, "login", refuse)
+
+        with (
+            caplog.at_level(logging.DEBUG, logger=fintual_mod.logger.name),
+            pytest.raises(FintualSessionError) as excinfo,
+        ):
+            asyncio.run(FintualScraper()._auto_login())
+
+        assert str(excinfo.value) == (
+            "Fintual automatic sign-in failed (ConnectError). "
+            "Run `make fintual-login` to sign in again."
+        )
+        assert excinfo.value.__cause__ is None
+        assert not any(r.exc_info for r in caplog.records)
+        assert "synthetic https" not in caplog.text
+
+    def test_an_imap_login_rejection_keeps_its_safe_text_after_the_hint(
+        self, monkeypatch, session_file
+    ):
+        """Our own errors are safe: their text follows the relogin hint, which
+        stays within the 120 characters the dashboard shows."""
+        _imap_is_the_fintual_account(monkeypatch)
+        rejected = LoginError(
+            "IMAP login to imap.example.com was rejected (error); "
+            "check EMAIL_IMAP_USER and EMAIL_IMAP_PASSWORD",
+            stage="imap login",
+        )
+        monkeypatch.setattr(FintualScraper, "login", AsyncMock(side_effect=rejected))
+
+        with pytest.raises(FintualSessionError) as excinfo:
+            asyncio.run(FintualScraper()._auto_login())
+
+        message = str(excinfo.value)
+        assert message == (
+            "Fintual automatic sign-in failed. Run `make fintual-login` to sign in again. "
+            f"Cause: {rejected}"
+        )
+        assert "make fintual-login" in message[:120]
+        assert excinfo.value.__cause__ is None
+        assert _marker(session_file).exists()
+
+    def test_an_unreachable_mailbox_leaves_the_automatic_sign_in_armed(
+        self, monkeypatch, session_file
+    ):
+        """The mailbox dropping the connection says nothing about the
+        credentials, so no marker blocks the next run's attempt."""
+        _imap_is_the_fintual_account(monkeypatch)
+        failure = ImapConnectionError(
+            "IMAP server imap.example.com dropped the connection during login (TimeoutError)",
+            stage="imap login",
+        )
+        monkeypatch.setattr(FintualScraper, "login", AsyncMock(side_effect=failure))
+
+        with pytest.raises(FintualSessionError, match="make fintual-login"):
+            asyncio.run(FintualScraper()._auto_login())
+
+        assert not _marker(session_file).exists()
+
+    def test_a_mailbox_certificate_failure_still_blocks(self, monkeypatch, session_file):
+        """A TLS failure does not go away on its own; retrying it every run
+        would e-mail a new code each time."""
+        _imap_is_the_fintual_account(monkeypatch)
+        failure = ImapCertificateError(
+            "IMAP server imap.example.com failed TLS certificate verification",
+            stage="imap connect",
+        )
+        monkeypatch.setattr(FintualScraper, "login", AsyncMock(side_effect=failure))
+
+        with pytest.raises(FintualSessionError, match="make fintual-login"):
+            asyncio.run(FintualScraper()._auto_login())
+
+        assert _marker(session_file).exists()
+
+    def test_a_transport_error_in_the_cycle_is_an_upstream_error(self, monkeypatch):
+        boom = httpx.ConnectError("synthetic https://fintual.cl/api/goals?token=synthetic")
+        monkeypatch.setattr(FintualScraper, "_run_cycle", AsyncMock(side_effect=boom))
+
+        transactions, products = _both_legs(FintualScraper())
+
+        assert isinstance(transactions, UpstreamError)
+        assert products is transactions
+        assert str(transactions) == "Fintual unreachable (ConnectError) (stage: session)"
+        assert transactions.__cause__ is None
+
+    def test_an_unexpected_cycle_error_is_reduced_and_logged_once(self, monkeypatch, caplog):
+        boom = RuntimeError("synthetic https://fintual.cl/api/goals?token=synthetic")
+        monkeypatch.setattr(FintualScraper, "_run_cycle", AsyncMock(side_effect=boom))
+        scraper = FintualScraper()
+
+        with caplog.at_level(logging.WARNING, logger=fintual_mod.logger.name):
+            transactions, products = _both_legs(scraper)
+
+        assert isinstance(transactions, ScraperError)
+        assert products is transactions
+        assert str(transactions) == "Fintual session failed (RuntimeError) (stage: session)"
+        assert transactions.__cause__ is None
+        [record] = [r for r in caplog.records if r.exc_info]
+        assert record.levelno == logging.WARNING and record.exc_info[1] is boom
+
+    @pytest.mark.parametrize(
+        ("exc", "traceback"),
+        [
+            (FintualStocksError("StocksDetails answered HTTP 500"), False),
+            (KeyError("synthetic"), True),
+        ],
+    )
+    def test_a_stocks_failure_logs_a_traceback_only_when_foreign(self, caplog, exc, traceback):
+        with caplog.at_level(logging.WARNING, logger=fintual_mod.logger.name):
+            reason = fintual_mod._stocks_failed("stocks", exc)
+
+        [record] = caplog.records
+        assert record.levelno == logging.WARNING
+        assert bool(record.exc_info) is traceback
+        assert reason == (str(exc) if not traceback else "KeyError")
 
 
 class TestLoginFailureFingerprint:
@@ -2739,7 +2876,8 @@ class TestSessionCycle:
         server.answers.pop("/api/goals")
         second = _both_legs(scraper)
 
-        assert all(isinstance(outcome, httpx.HTTPStatusError) for outcome in first)
+        assert all(isinstance(outcome, UpstreamError) for outcome in first)
+        assert str(first[0]) == "Fintual goals answered HTTP 404 (stage: goals; at /api/goals)"
         assert [t.external_id for t in second[0]] == ["fintual_wallet_dep_2001"]
         assert ("stock", "USD", "stock:000101") in _by_ref(second[1].products)
         assert server.paths().count("/api/goals") == 2
@@ -2912,7 +3050,7 @@ class TestMovementsLeg:
             pytest.param((500, {}), "WalletMovements answered HTTP 500", id="outage"),
             pytest.param(
                 (200, {"data": {"stocksWalletDividends": {"id": "1"}}}),
-                "ValueError",
+                "WalletMovements stocksWalletDividends is not a list",
                 id="unexpected-shape",
             ),
         ],

@@ -20,6 +20,7 @@ os.environ.setdefault("SKIPO_API_KEY", "skp_live_synthetic-key")
 
 from scrapers import retry
 from scrapers.base import ScrapedProduct
+from scrapers.errors import LoginError, UpstreamError
 from scrapers.institutions import skipo as skipo_mod
 from scrapers.institutions.skipo import (
     SkipoApiError,
@@ -589,23 +590,29 @@ class TestScrapeProducts:
         assert result.exchange_rates == []
         assert result.warnings == ["Skipo: no CLP price for 1 coin(s)"]
 
-    def test_a_price_timeout_is_a_warning(self, monkeypatch):
-        """A timeout on one price costs only that rate."""
+    @pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.ConnectError, httpx.DecodingError])
+    def test_a_price_httpx_failure_is_a_warning(self, monkeypatch, caplog, error):
+        """A transport or decoding failure on one price costs only that rate,
+        and httpx's text (it quotes the URL) stays out of the warning and log."""
         fake = _Skipo()
         handler = fake.handler
 
-        def timeout_on_price(request):
+        def fail_on_price(request):
             if request.url.path.startswith("/v2/markets/"):
-                raise httpx.ReadTimeout("")
+                raise error(f"synthetic failure for {request.url}")
             return handler(request)
 
-        fake.handler = timeout_on_price
+        fake.handler = fail_on_price
         _install(monkeypatch, fake)
 
-        result = asyncio.run(self.scraper.scrape_products())
+        with caplog.at_level(logging.WARNING):
+            result = asyncio.run(self.scraper.scrape_products())
 
         assert len(result.products) == 3
         assert result.warnings == ["Skipo: no CLP price for 1 coin(s)"]
+        unavailable = [r for r in caplog.records if "price unavailable" in r.getMessage()]
+        assert len(unavailable) == 1
+        assert "synthetic failure" not in unavailable[0].getMessage()
 
     def test_a_rejected_key_on_a_price_still_raises(self, monkeypatch):
         """A 401 or 403 on a price is an auth failure, not a missing rate."""
@@ -764,7 +771,73 @@ class TestScrapeTransactions:
         asyncio.run(self.scraper.scrape_transactions())
         result = asyncio.run(self.scraper.scrape_products())
 
-        assert "Skipo: CLP ledger stopped early (ReadTimeout)" in result.warnings
+        assert (
+            "Skipo: CLP ledger stopped early "
+            "(Skipo unreachable reading the CLP ledger (ReadTimeout))"
+        ) in result.warnings
+
+    def test_a_first_page_timeout_fails_the_leg_without_httpx_text(self, monkeypatch):
+        """A transport failure that outlives the retries is an UpstreamError
+        whose message names what was read and the error type only."""
+        fake = _Skipo(ledger={1: [_entry(1)]})
+
+        def timeout(request):
+            raise httpx.ConnectError(f"synthetic failure for {request.url}")
+
+        fake.handler = timeout
+        _install(monkeypatch, fake)
+
+        with pytest.raises(SkipoApiError) as excinfo:
+            asyncio.run(self.scraper.scrape_transactions())
+
+        assert isinstance(excinfo.value, UpstreamError)
+        assert str(excinfo.value) == "Skipo unreachable reading the CLP ledger (ConnectError)"
+        assert excinfo.value.__cause__ is None
+
+    def test_later_page_decoding_error_keeps_earlier_pages(self, monkeypatch, caplog):
+        """A non-transport httpx error (an undecodable body) still degrades to
+        a warning, keeps page 1, leaves httpx's text out and logs once."""
+        fake = _Skipo(ledger={1: [_entry(1)], 2: [_entry(2)]})
+        handler = fake.handler
+
+        def undecodable_page_two(request):
+            if request.url.params.get("page") == "2":
+                raise httpx.DecodingError(f"synthetic failure for {request.url}")
+            return handler(request)
+
+        fake.handler = undecodable_page_two
+        _install(monkeypatch, fake)
+
+        with caplog.at_level(logging.WARNING):
+            transactions = asyncio.run(self.scraper.scrape_transactions())
+        result = asyncio.run(self.scraper.scrape_products())
+
+        assert [t.external_id for t in transactions] == ["skipo_ldg_synthetic_0001"]
+        assert (
+            "Skipo: CLP ledger stopped early "
+            "(Skipo request failed reading the CLP ledger (DecodingError))"
+        ) in result.warnings
+        assert not any("synthetic failure" in w for w in result.warnings)
+        unexpected = [r for r in caplog.records if "unexpected DecodingError" in r.getMessage()]
+        assert len(unexpected) == 1
+
+    def test_a_first_page_redirect_loop_fails_the_leg_without_httpx_text(self, monkeypatch):
+        """TooManyRedirects with nothing read is an UpstreamError, type only."""
+        fake = _Skipo(ledger={1: [_entry(1)]})
+
+        def redirect_loop(request):
+            raise httpx.TooManyRedirects(f"synthetic failure for {request.url}")
+
+        fake.handler = redirect_loop
+        _install(monkeypatch, fake)
+
+        with pytest.raises(SkipoApiError) as excinfo:
+            asyncio.run(self.scraper.scrape_transactions())
+
+        assert str(excinfo.value) == (
+            "Skipo request failed reading the CLP ledger (TooManyRedirects)"
+        )
+        assert excinfo.value.__cause__ is None
 
     def test_first_page_failure_fails_the_leg(self, monkeypatch):
         """With nothing read the leg raises instead of returning []."""
@@ -776,11 +849,13 @@ class TestScrapeTransactions:
         assert "CLP ledger" in str(excinfo.value)
 
     def test_rejected_key_fails_the_leg(self, monkeypatch):
-        """An auth failure is never swallowed."""
+        """An auth failure is never swallowed, and is a standard LoginError."""
         _install(monkeypatch, _Skipo(status=403, code="insufficient_scope"))
 
-        with pytest.raises(SkipoAuthError):
+        with pytest.raises(SkipoAuthError) as excinfo:
             asyncio.run(self.scraper.scrape_transactions())
+
+        assert isinstance(excinfo.value, LoginError)
 
     def test_bad_rows_are_skipped_not_fatal(self, monkeypatch):
         """One unusable entry is dropped and the rest are kept."""

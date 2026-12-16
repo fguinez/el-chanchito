@@ -24,6 +24,7 @@ from scrapers.backends.fintual_stocks import (
     stock_ref,
     usd,
 )
+from scrapers.errors import PayloadError
 
 
 def _money(amount, currency="USD"):
@@ -609,8 +610,13 @@ class TestPageShape:
         ],
     )
     def test_an_unexpected_shape_raises(self, data):
-        with pytest.raises(ValueError):
+        """A run-safe PayloadError that is still a ValueError for old callers."""
+        with pytest.raises(ValueError) as excinfo:
             _parse(data)
+
+        assert isinstance(excinfo.value, PayloadError)
+        assert str(excinfo.value).startswith("WalletMovements ")
+        assert "'1'" not in str(excinfo.value)
 
 
 class TestLedgerBalance:

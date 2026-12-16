@@ -69,6 +69,7 @@ from scrapers.base import (
     ScrapedProduct,
     ScrapedTransaction,
 )
+from scrapers.errors import LoginError, UpstreamError, log_unexpected, safe_exception_summary
 from scrapers.retry import send_with_retry
 
 logger = logging.getLogger(__name__)
@@ -119,11 +120,11 @@ _RATE_QUANTUM = Decimal("0.00000001")
 _MAX_RATE = Decimal("1e12")
 
 
-class SkipoAuthError(RuntimeError):
+class SkipoAuthError(LoginError):
     """Skipo refused the API key (401/403); the message names the fix."""
 
 
-class SkipoApiError(RuntimeError):
+class SkipoApiError(UpstreamError):
     """Skipo answered with an error, or a payload of an unexpected shape."""
 
 
@@ -418,9 +419,18 @@ class SkipoScraper(BaseScraper):
         what was being read, the status and the problem code: never the key,
         the URL or the body.
         """
-        resp = await send_with_retry(
-            lambda: client.get(path, params=params), label=f"Skipo GET {what}"
-        )
+        try:
+            resp = await send_with_retry(
+                lambda: client.get(path, params=params), label=f"Skipo GET {what}"
+            )
+        except httpx.HTTPError as exc:
+            # Still failing after the retries, or a body httpx could not read
+            # (DecodingError, TooManyRedirects): its text stays in the log.
+            log_unexpected(logger, "Skipo", f"GET {what}", exc)
+            problem = "unreachable" if isinstance(exc, httpx.TransportError) else "request failed"
+            raise SkipoApiError(
+                f"Skipo {problem} reading {what} ({safe_exception_summary(exc)})"
+            ) from None
         if resp.status_code in (401, 403):
             code = _problem_code(resp) or "no code"
             raise SkipoAuthError(
@@ -490,12 +500,11 @@ class SkipoScraper(BaseScraper):
                             transactions.append(txn)
             except SkipoAuthError:
                 raise
-            except (httpx.HTTPError, SkipoApiError) as e:
+            except SkipoApiError as e:
                 if not pages_read:
                     raise
-                reason = str(e) or type(e).__name__
-                logger.warning("Skipo: ledger stopped early, keeping what was read: %s", reason)
-                self._warnings.append(f"Skipo: CLP ledger stopped early ({reason})")
+                logger.warning("Skipo: ledger stopped early, keeping what was read: %s", e)
+                self._warnings.append(f"Skipo: CLP ledger stopped early ({e})")
         logger.info("Skipo: %d transactions", len(transactions))
         return transactions
 
@@ -521,10 +530,8 @@ class SkipoScraper(BaseScraper):
                     )
                 except SkipoAuthError:
                     raise
-                except (httpx.HTTPError, SkipoApiError) as e:
-                    logger.warning(
-                        "Skipo %s price unavailable: %s", symbol, str(e) or type(e).__name__
-                    )
+                except SkipoApiError as e:
+                    logger.warning("Skipo %s price unavailable: %s", symbol, e)
                 else:
                     rate = _price_rate(symbol, body)
             if rate is None:
