@@ -52,6 +52,7 @@ from scrapers.base import (
     SignInRequired,
 )
 from scrapers.credentials import env_fingerprint
+from scrapers.errors import ScraperError, safe_exception_summary
 from scrapers.institutions import (
     BanChileScraper,
     BancoFalabellaScraper,
@@ -150,7 +151,8 @@ async def run_scraper(scraper: BaseScraper) -> None:
     write is logged and counted, and the rest are still written. Transactions
     that name a product not stored yet are a warning and land on a later run.
     A leg that raises `SignInRequired` or `RunSkipped` logs one line, no
-    traceback: neither is a bug.
+    traceback: neither is a bug. Any other failure of a leg or a write step
+    enters the message as `_failure_text` and is logged by `_log_failure`.
     The final status comes from `run_outcome`, and the products leg's
     non-fatal warnings (e.g. a BanChile surface that failed all its retries)
     join the message.
@@ -214,8 +216,8 @@ async def _run_scraper(scraper: BaseScraper) -> None:
         logger.info("Scraper %s: transactions skipped: %s", scraper.name, e)
         skipped.append(str(e))
     except Exception as e:
-        logger.exception("Scraper %s: transactions failed", scraper.name)
-        errors.append(f"transactions: {e}")
+        _log_failure(scraper, "transactions", e)
+        errors.append(f"transactions: {_failure_text(e)}")
     else:
         # Only rows whose replacement this write stored; a failure here is a
         # warning, since the scrape itself succeeded.
@@ -228,8 +230,8 @@ async def _run_scraper(scraper: BaseScraper) -> None:
                     {t.external_id for t in transactions},
                 )
         except Exception as e:
-            logger.exception("Scraper %s: superseded-row cleanup failed", scraper.name)
-            warnings.append(f"cleanup: {e}")
+            _log_failure(scraper, "superseded-row cleanup", e)
+            warnings.append(f"cleanup: {_failure_text(e)}")
         # Pending rows the source stopped listing. Only after a write where
         # every transaction landed: a movement that failed to write would leave
         # its stored row looking vanished.
@@ -238,8 +240,8 @@ async def _run_scraper(scraper: BaseScraper) -> None:
             if vanished and not written.failed and not written.unresolved:
                 soft_delete_vanished_transactions(vanished, {t.external_id for t in transactions})
         except Exception as e:
-            logger.exception("Scraper %s: vanished-row cleanup failed", scraper.name)
-            warnings.append(f"cleanup: {e}")
+            _log_failure(scraper, "vanished-row cleanup", e)
+            warnings.append(f"cleanup: {_failure_text(e)}")
         # Statements the scrape read mark the stored rows they billed, the
         # ones this write stored included; a failure is a warning.
         try:
@@ -247,8 +249,8 @@ async def _run_scraper(scraper: BaseScraper) -> None:
             if statements:
                 mark_billed_statements(statements)
         except Exception as e:
-            logger.exception("Scraper %s: statement billing failed", scraper.name)
-            warnings.append(f"statements: {e}")
+            _log_failure(scraper, "statement billing", e)
+            warnings.append(f"statements: {_failure_text(e)}")
 
     rates: list[ScrapedExchangeRate] = []
     histories: list[ScrapedPriceHistory] = []
@@ -261,8 +263,8 @@ async def _run_scraper(scraper: BaseScraper) -> None:
         logger.info("Scraper %s: products skipped: %s", scraper.name, e)
         skipped.append(str(e))
     except Exception as e:
-        logger.exception("Scraper %s: products failed", scraper.name)
-        _append_leg_error(errors, "products", str(e))
+        _log_failure(scraper, "products", e)
+        _append_leg_error(errors, "products", _failure_text(e))
     else:
         n_prod = len(result.products)
         warnings.extend(result.warnings)
@@ -275,14 +277,9 @@ async def _run_scraper(scraper: BaseScraper) -> None:
                 upsert_product(sp)
                 products_written += 1
             except Exception as e:
-                logger.exception(
-                    "Scraper %s: writing %s/%s %s failed",
-                    scraper.name,
-                    sp.institution,
-                    sp.kind,
-                    sp.currency,
-                )
-                failed.append(f"{sp.institution}/{sp.kind} {sp.currency}: {e}")
+                label = f"{sp.institution}/{sp.kind} {sp.currency}"
+                _log_failure(scraper, f"writing {label}", e)
+                failed.append(f"{label}: {_failure_text(e)}")
                 if is_transient_db_error(e):
                     # upsert_product already retried, so the database is down:
                     # each remaining write would block the loop through its own
@@ -313,8 +310,8 @@ async def _run_scraper(scraper: BaseScraper) -> None:
                             "one lacks them too"
                         )
                 except Exception as e:
-                    logger.exception("Scraper %s: vanished-product cleanup failed", scraper.name)
-                    warnings.append(f"cleanup: {e}")
+                    _log_failure(scraper, "vanished-product cleanup", e)
+                    warnings.append(f"cleanup: {_failure_text(e)}")
 
     warnings.extend(_write_exchange_rates(scraper, rates))
     warnings.extend(_write_price_histories(scraper, histories))
@@ -329,6 +326,36 @@ async def _run_scraper(scraper: BaseScraper) -> None:
     )
     status, message = run_outcome(errors, warnings, landed, notes, sign_in, skipped)
     finish_scraper_run(run_id, status, transactions_imported=inserted, error_message=message)
+
+
+def _failure_text(exc: BaseException) -> str:
+    """Run-message text: a `ScraperError`'s own text, else `safe_exception_summary`.
+
+    Raw Playwright, HTTP or database text can quote credentials, tokens or row values.
+    """
+    return str(exc) if isinstance(exc, ScraperError) else safe_exception_summary(exc)
+
+
+def _log_failure(scraper: BaseScraper, step: str, exc: BaseException) -> None:
+    """Log one ERROR line for `step`'s failure, with the text the run message records.
+
+    A `ScraperError` gets no traceback: the backend that translated it already
+    logged one through `log_unexpected`. Any other exception is a bug or an
+    untranslated foreign error, so its traceback goes to the local log.
+    """
+    if isinstance(exc, ScraperError):
+        logger.error("Scraper %s: %s failed: %s", scraper.name, step, exc)
+        if exc.__cause__ is not None:
+            # Off-contract `from exc`: log only `__cause__`; `__context__` can quote credentials.
+            logger.debug("Scraper %s: %s failure cause", scraper.name, step, exc_info=exc.__cause__)
+    else:
+        logger.error(
+            "Scraper %s: %s failed: %s",
+            scraper.name,
+            step,
+            safe_exception_summary(exc),
+            exc_info=exc,
+        )
 
 
 def _append_leg_error(errors: list[str], leg: str, message: str) -> None:
@@ -357,8 +384,8 @@ def _write_exchange_rates(scraper: BaseScraper, rates: list[ScrapedExchangeRate]
             logger.warning("Scraper %s: exchange rate %s skipped: %s", scraper.name, label, e)
             warnings.append(f"exchange rate {label}: {e}")
         except Exception as e:
-            logger.exception("Scraper %s: exchange rate %s failed", scraper.name, label)
-            warnings.append(f"exchange rate {label}: {e}")
+            _log_failure(scraper, f"exchange rate {label}", e)
+            warnings.append(f"exchange rate {label}: {_failure_text(e)}")
     return warnings
 
 
@@ -382,7 +409,7 @@ def _write_price_histories(scraper: BaseScraper, histories: list[ScrapedPriceHis
             logger.warning("Scraper %s: price history %s skipped: %s", scraper.name, label, e)
             failures[type(e).__name__] += 1
         except Exception as e:
-            logger.exception("Scraper %s: price history %s failed", scraper.name, label)
+            _log_failure(scraper, f"price history {label}", e)
             if is_transient_db_error(e):
                 # This series and every one not tried yet.
                 failures[type(e).__name__] += len(histories) - i
