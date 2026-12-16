@@ -20,6 +20,7 @@ import {
   DIRECTIONS,
   LOCATION_OPS,
   LOCATION_SUBFIELDS,
+  MCC_PATTERN,
   NEAR_RADIUS_MAX_M,
   NEAR_RADIUS_MIN_M,
   formatRadius,
@@ -457,6 +458,16 @@ function FieldInputs({
       return (
         <LocationCondition id={id} draft={draft} onChange={onChange} invalid={invalid} options={options} />
       );
+    case "merchant_category_code":
+      return (
+        <MerchantCategoryCondition
+          id={id}
+          draft={draft}
+          onChange={onChange}
+          invalid={invalid("values")}
+          options={options}
+        />
+      );
     case "category":
       return (
         <CategoryCondition
@@ -723,6 +734,83 @@ function ListField({ label, children }: { label: string; children: React.ReactNo
       </span>
       {children}
     </div>
+  );
+}
+
+/**
+ * A merchant category code condition: a multi-select over the labelled codes
+ * ("5812 · Restaurantes"), plus a box to add a 4-digit code the list lacks.
+ */
+function MerchantCategoryCondition({
+  id,
+  draft,
+  onChange,
+  invalid,
+  options,
+}: {
+  id: string;
+  draft: Extract<ConditionDraft, { field: "merchant_category_code" }>;
+  onChange: (draft: ConditionDraft) => void;
+  invalid: true | undefined;
+  options: AutomationOptions;
+}) {
+  const [code, setCode] = useState("");
+  const listed = new Set(options.merchantCategories.map((m) => m.code));
+  // Codes added by hand stay listed (as their digits) so they can be unticked.
+  const choices: MultiOption[] = [
+    ...draft.values.filter((v) => !listed.has(v)).map((v) => ({ value: v, label: v })),
+    ...options.merchantCategories.map((m) => ({
+      value: m.code,
+      label: `${m.code} · ${m.label}`,
+    })),
+  ];
+  const trimmed = code.trim();
+  const valid = MCC_PATTERN.test(trimmed);
+  const add = () => {
+    if (!valid) return;
+    if (!draft.values.includes(trimmed)) {
+      onChange({ ...draft, values: [...draft.values, trimmed] });
+    }
+    setCode("");
+  };
+  return (
+    <>
+      <ListField label="Rubros">
+        <MultiSelect
+          aria-label="Rubros del comercio"
+          options={choices}
+          value={draft.values}
+          invalid={invalid}
+          onChange={(values) => onChange({ ...draft, values })}
+        />
+      </ListField>
+      <div className="w-28">
+        <Label htmlFor={`${id}-mcc`}>Otro código</Label>
+        <Input
+          id={`${id}-mcc`}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={4}
+          value={code}
+          placeholder="Ej: 5999"
+          onChange={(e) => setCode(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+      </div>
+      <Button type="button" variant="outline" size="sm" className="h-9" disabled={!valid} onClick={add}>
+        Agregar
+      </Button>
+      <p className="w-full text-xs text-muted-foreground">
+        El rubro es el código MCC que la red de la tarjeta asigna al comercio. Las transacciones
+        sin código nunca coinciden.
+      </p>
+    </>
   );
 }
 

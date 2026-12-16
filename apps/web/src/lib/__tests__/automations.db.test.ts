@@ -626,6 +626,78 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     });
   });
 
+  describe("merchant category codes (V055)", () => {
+    async function withMcc(description: string, mcc: string | null, pending = false) {
+      const id = await txn(description);
+      await sql`UPDATE transactions SET merchant_category_code = ${mcc}, is_pending = ${pending}
+        WHERE id = ${id}`;
+      return id;
+    }
+
+    it("matches rows whose code is listed, never rows without one", async () => {
+      const restaurant = await withMcc("COMPRA RUBRO", "5812");
+      const other = await withMcc("COMPRA RUBRO", "5411");
+      const none = await withMcc("COMPRA RUBRO", null);
+      const { changed } = await create({
+        name: "Rubro de prueba",
+        conditions: [{ field: "merchant_category_code", values: ["5812", "5999"] }],
+        actions: { set_note: "Rubro" },
+      });
+      expect(changed).toBe(1);
+      expect((await row(restaurant)).notes).toBe("Rubro");
+      for (const id of [other, none]) expect((await row(id)).notes).toBeNull();
+
+      const result = await runPreview({
+        definition: {
+          conditions: [{ field: "merchant_category_code", values: ["5411", "5812"] }],
+          actions: { set_note: "Rubro" },
+        },
+      });
+      expect(result.matchCount).toBe(2);
+    });
+
+    it("refuses a malformed code list in the CHECK", async () => {
+      for (const values of [[], ["581"], ["58120"], [5812], ["58a2"]]) {
+        await expect(
+          sql`INSERT INTO automations (name, conditions, actions)
+            VALUES ('Inválida', ${sql.json([{ field: "merchant_category_code", values }] as never)},
+              ${sql.json({ set_note: "x" })})`
+        ).rejects.toThrow(/chk_automations_definition/);
+      }
+    });
+
+    it("the transaction detail labels the code (ranges too) and says pending", async () => {
+      const detail = async (id: string) => {
+        const res = await transactionRoute.GET(
+          new Request(`http://localhost:3000/api/transactions/${id}`),
+          { params: Promise.resolve({ id }) }
+        );
+        expect(res.status).toBe(200);
+        return res.json();
+      };
+      expect(await detail(await withMcc("COMPRA", "5812", true))).toMatchObject({
+        merchantCategoryCode: "5812",
+        merchantCategoryLabel: "Restaurantes",
+        isPending: true,
+      });
+      // 3000-3350 is the airlines range: no row of its own, still labelled.
+      expect(await detail(await withMcc("COMPRA", "3001"))).toMatchObject({
+        merchantCategoryCode: "3001",
+        merchantCategoryLabel: "Aerolíneas",
+        isPending: false,
+      });
+      expect(await detail(await withMcc("COMPRA", "0001"))).toMatchObject({
+        merchantCategoryCode: "0001",
+        merchantCategoryLabel: null,
+      });
+      expect(await detail(await withMcc("COMPRA", null))).toMatchObject({
+        merchantCategoryCode: null,
+        merchantCategoryLabel: null,
+        isPending: false,
+      });
+    });
+  });
+
   describe("the three example automations", () => {
     it("1: description, country and date range -> category and note", async () => {
       const hit = await txn("CAFE EJEMPLO", { country: "Chile", date: "2026-02-10" });
@@ -730,6 +802,7 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
         label: "Tienda de ejemplo",
       },
       { field: "location", op: "near", latitude: -33.0000004, longitude: 180, radius_m: 500, label: null },
+      { field: "merchant_category_code", values: ["5812", " 0742", "5812"] },
       { field: "category", op: "is_empty" },
       { field: "category", op: "in", values: [id] },
     ];

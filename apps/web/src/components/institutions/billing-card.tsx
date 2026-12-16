@@ -93,6 +93,25 @@ export function BillingCard({
               <Field label="Pago mínimo" note={statementNote}>
                 <Amount currency={currency} value={statement.minimumPayment} />
               </Field>
+              {statement.previousBalance != null && (
+                <Field label="Saldo anterior" note={statementNote}>
+                  <Amount currency={currency} value={statement.previousBalance} />
+                </Field>
+              )}
+              {statement.payments != null && (
+                <Field label="Pagos del período" note={statementNote}>
+                  <Amount currency={currency} value={statement.payments} />
+                </Field>
+              )}
+              {statement.transferredToLocalCurrency != null &&
+                statement.transferredToLocalCurrency !== 0 && (
+                  <Field label="Traspasado a pesos" note={statementNote}>
+                    <Amount
+                      currency={currency}
+                      value={statement.transferredToLocalCurrency}
+                    />
+                  </Field>
+                )}
             </dl>
 
             <Footnotes billing={billing} />

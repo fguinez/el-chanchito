@@ -23,6 +23,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { PendingBadge } from "@/components/transactions/pending-badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
@@ -217,6 +218,7 @@ function TransactionsList({
                       </TableCell>
                       <TableCell className="whitespace-normal break-words">
                         {txn.description}
+                        {txn.isPending && <PendingBadge className="ml-2" />}
                         {txn.isInternalTransfer && (
                           <Badge variant="secondary" className="ml-2 text-xs">
                             Transferencia interna

@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { PendingBadge } from "@/components/transactions/pending-badge";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
@@ -239,6 +240,8 @@ interface ListedTransaction {
   transactionDate: string;
   currency: string;
   isInternalTransfer: boolean;
+  /** A card authorization not settled yet (V055). */
+  isPending?: boolean;
   categoryId: string | null;
 }
 
@@ -687,6 +690,7 @@ function CategoryDetail({
                           {subcategoryNames.get(txn.categoryId)}
                         </span>
                       )}
+                      {txn.isPending && <PendingBadge className="ml-2" />}
                       {txn.isInternalTransfer && (
                         <Badge variant="secondary" className="ml-2 text-xs">
                           Transferencia interna

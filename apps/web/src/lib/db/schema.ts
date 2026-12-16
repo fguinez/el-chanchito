@@ -387,6 +387,12 @@ export const transactions = pgTable(
     // editable from the dashboard.
     billingStatus: text("billing_status").$type<BillingStatus>(),
     statementDate: date("statement_date"),
+    // ISO 18245 MCC (4 digits, V055), NULL when unreported; scrapers only fill a NULL code.
+    // Labels: merchant_category_label().
+    merchantCategoryCode: text("merchant_category_code"),
+    // A card authorization the merchant has not settled yet (V055), as the
+    // source last reported it. Never true on a billed row (CHECK).
+    isPending: boolean("is_pending").notNull().default(false),
     // Set when the user deletes an imported (external_id) row; NULL while
     // visible (V033). The row keeps its (product_id, external_id) key so
     // scrapers and CSV re-imports skip it instead of importing it again.
@@ -434,6 +440,16 @@ export const transactions = pgTable(
     index("idx_transactions_scheduled_month").on(table.scheduledMonth),
   ]
 );
+
+// ISO 18245 merchant category codes and their Spanish labels (V055), for
+// display. Reference data, not a foreign key: a code missing here is still
+// stored on its transaction and shown as its digits. Prefer the SQL function
+// merchant_category_label(code), which adds the network ranges (airlines,
+// car rental, lodging) this table does not list one by one.
+export const merchantCategoryCodes = pgTable("merchant_category_codes", {
+  code: text("code").primaryKey(),
+  label: text("label").notNull(),
+});
 
 // ---------------------------------------------------------------------------
 // Wealth & recurring items

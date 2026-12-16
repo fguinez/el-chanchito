@@ -81,6 +81,13 @@ export interface StatementFigures {
   billedAmount: number | null;
   /** Pago mínimo, in the card's currency. */
   minimumPayment: number | null;
+  /** Saldo anterior facturado (the previous statement's billed debt). */
+  previousBalance: number | null;
+  /** Total pagos of the period, positive. */
+  payments: number | null;
+  /** Traspaso a moneda nacional: a USD card's debt moved to the CLP
+   *  statement; null on other cards or when not reported. */
+  transferredToLocalCurrency: number | null;
   /** Its payment due date, when reported. */
   paymentDueDate: string | null;
 }
@@ -267,6 +274,9 @@ export function statementFigures(
       date: null,
       billedAmount: null,
       minimumPayment: null,
+      previousBalance: null,
+      payments: null,
+      transferredToLocalCurrency: null,
       paymentDueDate: null,
     };
   }
@@ -274,6 +284,9 @@ export function statementFigures(
     date: plainDate(metrics.statement_date),
     billedAmount: finiteOrNull(metrics.billed_amount),
     minimumPayment: finiteOrNull(metrics.minimum_payment),
+    previousBalance: finiteOrNull(metrics.previous_balance),
+    payments: finiteOrNull(metrics.payments),
+    transferredToLocalCurrency: finiteOrNull(metrics.transferred_to_local_currency),
     paymentDueDate: plainDate(metrics.payment_due_date),
   };
 }

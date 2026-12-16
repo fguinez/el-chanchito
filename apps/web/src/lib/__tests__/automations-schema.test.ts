@@ -45,6 +45,7 @@ describe("conditionSchema", () => {
     ],
     ["category empty", { field: "category", op: "is_empty" }],
     ["category in", { field: "category", op: "in", values: [CATEGORY_ID] }],
+    ["merchant_category_code", { field: "merchant_category_code", values: ["5812", "0742"] }],
   ])("accepts a %s condition", (_name, value) => {
     expect(conditionSchema.safeParse(value).success).toBe(true);
   });
@@ -60,6 +61,10 @@ describe("conditionSchema", () => {
     expect(
       conditionSchema.parse({ field: "product", values: [PRODUCT_ID.toUpperCase()] })
     ).toEqual({ field: "product", values: [PRODUCT_ID] });
+    // Codes are trimmed and deduplicated, leading zeros kept.
+    expect(
+      conditionSchema.parse({ field: "merchant_category_code", values: [" 5812", "5812", "0742"] })
+    ).toEqual({ field: "merchant_category_code", values: ["5812", "0742"] });
     // A null bound reads as absent, so the stored JSON has no null keys.
     expect(
       JSON.stringify(
@@ -94,6 +99,11 @@ describe("conditionSchema", () => {
     ["a fractional near radius", { field: "location", op: "near", latitude: 0, longitude: 0, radius_m: 500.5 }, "radius_m"],
     ["a blank near label", { field: "location", op: "near", latitude: 0, longitude: 0, radius_m: 500, label: " " }, "label"],
     ["category in without values", { field: "category", op: "in" }, "values"],
+    ["no merchant category codes", { field: "merchant_category_code", values: [] }, "values"],
+    ["a 3-digit code", { field: "merchant_category_code", values: ["581"] }, "values.0"],
+    ["a 5-digit code", { field: "merchant_category_code", values: ["58120"] }, "values.0"],
+    ["a non-digit code", { field: "merchant_category_code", values: ["58a2"] }, "values.0"],
+    ["a numeric code", { field: "merchant_category_code", values: [5812] }, "values.0"],
   ])("rejects %s on %s", (_name, value, path) => {
     expect(issuePath(conditionSchema, value)).toBe(path);
   });
@@ -283,6 +293,22 @@ describe("summarizeAutomation", () => {
     ).toBe(
       'Producto Tarjeta 1234 o monto igual a 1.000.000 CLP o día de la semana lunes o viernes o sin categoría → Descripción "Arriendo", Transferencia interna'
     );
+  });
+
+  it("names merchant categories by label, unknown codes by their digits", () => {
+    expect(
+      summarizeAutomation(
+        {
+          matchMode: "all",
+          conditions: [{ field: "merchant_category_code", values: ["5812", "5999"] }],
+          actions: { set_category: CATEGORY_ID },
+        },
+        {
+          ...lookups,
+          merchantCategoryLabel: (code: string) => (code === "5812" ? "Restaurantes" : undefined),
+        }
+      )
+    ).toBe("Rubro Restaurantes o 5999 → Categoría Comida");
   });
 
   it("names unknown ids instead of failing", () => {

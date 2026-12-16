@@ -47,6 +47,7 @@ const ALL_CONDITIONS: AutomationCondition[] = [
     radius_m: 50000,
     label: "Tienda de ejemplo",
   },
+  { field: "merchant_category_code", values: ["5812", "0742"] },
   { field: "category", op: "is_empty" },
   { field: "category", op: "in", values: [CATEGORY_ID] },
 ];
@@ -100,6 +101,10 @@ describe("condition drafts", () => {
       max: "",
       currency: "CLP",
       abs: false,
+    });
+    expect(emptyConditionDraft("merchant_category_code")).toEqual({
+      field: "merchant_category_code",
+      values: [],
     });
     expect(emptyConditionDraft("category")).toEqual({
       field: "category",
@@ -302,6 +307,11 @@ describe("issueMessage", () => {
     ["name", "Too big: expected string to have <=200 characters", "Máximo 200 caracteres"],
     ["conditions[0].from", "Must be on or after 1000-01-01", "La fecha debe ser desde el año 1000"],
     ["actions.set_category", "Expected a uuid", "Elige una categoría"],
+    [
+      "conditions[0].values[0]",
+      "Expected a 4-digit merchant category code",
+      "El código MCC debe tener 4 dígitos",
+    ],
     // A server-side refusal keeps its own Spanish message.
     ["actions.set_category", "La categoría no existe", "La categoría no existe"],
   ])("reads %s %j in Spanish", (path, message, expected) => {

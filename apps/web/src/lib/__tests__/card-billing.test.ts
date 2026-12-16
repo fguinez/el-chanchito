@@ -93,7 +93,46 @@ describe("statementFigures", () => {
       date: "2026-10-15",
       billedAmount: 1000000,
       minimumPayment: 999999,
+      previousBalance: null,
+      payments: null,
+      transferredToLocalCurrency: null,
       paymentDueDate: "2026-11-05",
+    });
+  });
+
+  it("reads the previous balance, payments and the USD debt moved to pesos", () => {
+    // Synthetic figures (USD card).
+    expect(
+      statementFigures(
+        cardMetrics({
+          statement_date: "2026-10-15",
+          billed_amount: 1234.56,
+          minimum_payment: 999.99,
+          previous_balance: 1000,
+          payments: 1000,
+          transferred_to_local_currency: 1234.56,
+        })
+      )
+    ).toMatchObject({
+      previousBalance: 1000,
+      payments: 1000,
+      transferredToLocalCurrency: 1234.56,
+    });
+  });
+
+  it("drops non-finite statement figures", () => {
+    expect(
+      statementFigures(
+        cardMetrics({
+          previous_balance: Number.NaN,
+          payments: Number.POSITIVE_INFINITY,
+          transferred_to_local_currency: null,
+        })
+      )
+    ).toMatchObject({
+      previousBalance: null,
+      payments: null,
+      transferredToLocalCurrency: null,
     });
   });
 
@@ -102,6 +141,9 @@ describe("statementFigures", () => {
       date: null,
       billedAmount: null,
       minimumPayment: null,
+      previousBalance: null,
+      payments: null,
+      transferredToLocalCurrency: null,
       paymentDueDate: null,
     };
     expect(
@@ -884,6 +926,9 @@ describe("summarizeBilling", () => {
         date: null,
         billedAmount: null,
         minimumPayment: null,
+        previousBalance: null,
+        payments: null,
+        transferredToLocalCurrency: null,
         paymentDueDate: null,
       },
       paidSinceClosing: null,

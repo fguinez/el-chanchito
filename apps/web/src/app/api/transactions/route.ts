@@ -75,6 +75,8 @@ export async function GET(request: NextRequest) {
       currency: products.currency,
       categoryId: transactions.categoryId,
       isInternalTransfer: transactions.isInternalTransfer,
+      // A card authorization not settled yet (V055); the lists badge it.
+      isPending: transactions.isPending,
       notes: transactions.notes,
       createdAt: transactions.createdAt,
     })
