@@ -37,7 +37,7 @@ from scrapers.backends.banchile_movements import (
     parse_international_billed_movements,
     parse_unbilled_movement,
 )
-from scrapers.backends.banchile_web import BalanceFetchResult
+from scrapers.backends.banchile_web import BalanceFetchResult, BanChileWebError
 from scrapers.base import (
     ProductRef,
     ScrapedExchangeRate,
@@ -589,11 +589,11 @@ class TestScrapeProducts:
             "BanChile: fondos surface failed after 3 attempts",
         ]
 
-    def test_backend_failure_is_swallowed(self, monkeypatch):
+    def test_backend_failure_is_swallowed(self, monkeypatch, caplog):
         """A heavy, flaky login must not fail the whole run."""
 
         async def boom(rut, password):
-            raise RuntimeError("login failed")
+            raise BanChileWebError("login failed")
 
         monkeypatch.setattr(banchile_mod, "fetch_balances", boom)
 
@@ -601,6 +601,23 @@ class TestScrapeProducts:
 
         assert result.products == []
         assert result.warnings == ["BanChile: product scrape crashed: login failed"]
+        # The backend logged any traceback already; this is one plain line.
+        records = [r for r in caplog.records if r.name == banchile_mod.logger.name]
+        assert [(r.levelname, r.exc_info) for r in records] == [("WARNING", None)]
+
+    def test_a_raw_exception_reaches_the_warning_as_its_type_only(self, monkeypatch, caplog):
+        """Foreign text (a URL with a token here) never reaches the run record."""
+
+        async def boom(rut, password):
+            raise ValueError("synthetic raw text https://example.test/?token=synthetic")
+
+        monkeypatch.setattr(banchile_mod, "fetch_balances", boom)
+
+        result = asyncio.run(self.scraper.scrape_products())
+
+        assert result.warnings == ["BanChile: product scrape crashed: ValueError"]
+        crash = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
+        assert crash and crash[0].levelname == "WARNING" and crash[0].exc_info
 
     def test_the_balance_only_fallback_reads_no_statement(self, monkeypatch):
         """Its card keeps the cupo figures alone; no statement field is set."""

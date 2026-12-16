@@ -101,13 +101,13 @@ from scrapers.backends.banchile_web import (
     _RENDER_TIMEOUTS_MS,
     _authenticated_session,
     _body_text,
+    _browser,
     _budget,
     _click_first,
     _deadline_passed,
     _dismiss_popup,
     _ensure_on_portal,
     _evaluate_bounded,
-    _launch_browser,
     _on_portal,
     _parse_date_ddmmyyyy,
     _press_escape,
@@ -121,8 +121,11 @@ from scrapers.backends.banchile_web import (
     parse_clp,
 )
 from scrapers.base import ScrapedExchangeRate, ScrapedProduct, TransactionLocation
+from scrapers.errors import log_unexpected, safe_location
 
 logger = logging.getLogger(__name__)
+
+_INSTITUTION = "BanChile"
 
 
 # --- What a movements read yields ---------------------------------------------
@@ -1663,8 +1666,8 @@ def _post_json(page, url: str, body: dict) -> tuple[int, dict | None]:
             {"url": url, "body": body, "timeoutMs": _POST_JSON_TIMEOUT_MS},
             _POST_JSON_CALL_TIMEOUT_MS,
         )
-    except Exception:
-        logger.debug("BanChile: POST %s failed", url, exc_info=True)
+    except Exception as exc:
+        log_unexpected(logger, _INSTITUTION, f"the POST to {safe_location(url)}", exc)
         return 0, None
     if not isinstance(result, dict):
         return 0, None
@@ -1848,8 +1851,11 @@ def _select_currency(page, currency: str, timeout_ms: int) -> _StepResult:
         select = page.locator(_CURRENCY_SELECT_SELECTOR).first
         try:
             select.wait_for(state="visible", timeout=timeout_ms)
-        except Exception:
-            logger.debug("BanChile: currency select never became visible", exc_info=True)
+        except Exception as error:
+            # Type only: a visibility wait's traceback is just the timeout.
+            logger.warning(
+                "BanChile: currency select never became visible (%s)", type(error).__name__
+            )
             return _StepResult(_STEP_FAILED, "currency select not visible")
         select.click()
         page.wait_for_timeout(_DIALOG_SETTLE_MS)
@@ -1871,7 +1877,7 @@ def _select_currency(page, currency: str, timeout_ms: int) -> _StepResult:
         page.wait_for_timeout(_DIALOG_SETTLE_MS)
         return _StepResult(_STEP_OK)
     except Exception as error:
-        logger.debug("BanChile: currency select not usable", exc_info=True)
+        log_unexpected(logger, _INSTITUTION, "the currency select", error)
         return _StepResult(_STEP_FAILED, f"currency select raised {type(error).__name__}")
 
 
@@ -1895,7 +1901,9 @@ def _click_account_radio(
             try:
                 radios.first.wait_for(state="visible", timeout=timeout_ms)
             except Exception:
-                logger.debug("BanChile: no account radio rendered", exc_info=True)
+                # No traceback: a Playwright call log can quote a radio's
+                # label, which carries the account number.
+                logger.debug("BanChile: no account radio rendered")
                 return _RadioPick(0, _STEP_FAILED, "no account radio rendered")
             labels = [radios.nth(i).inner_text() or "" for i in range(_visible_count(radios))]
             # Only the count is logged: a radio's label carries the account number.
@@ -1927,7 +1935,8 @@ def _click_account_radio(
         page.wait_for_timeout(_DIALOG_SETTLE_MS)
         return _RadioPick(count, _STEP_OK)
     except Exception as error:
-        logger.debug("BanChile: account radio %d not usable", index, exc_info=True)
+        # Type only, never the traceback: see "no account radio rendered" above.
+        logger.debug("BanChile: account radio %d not usable (%s)", index, type(error).__name__)
         return _RadioPick(0, _STEP_FAILED, f"account radio raised {type(error).__name__}")
 
 
@@ -2030,9 +2039,11 @@ def _open_cartola(
     remembers an account (`_open_dialog`); a re-drive that fails simply ends
     the loop with whatever was already read. The steps are route, dialog open,
     currency select, account radio, accept and cartola wait; a failure in any
-    of them is logged at INFO naming the step (DEBUG carries the detail). A
-    currency with no option in the list comes back as `no_account`, which is
-    a reading and not a failure.
+    of them is logged at INFO naming the step (an unexpected exception's
+    traceback goes to WARNING, `log_unexpected`; the account radio's never
+    does, since its labels carry account numbers). A currency with no option
+    in the list comes back as `no_account`, which is a reading and not a
+    failure.
 
     The capture is emptied right before Aceptar and every payload after it is
     checked (`cartola_mismatch`): a remembered account's automatic fetch must
@@ -2045,7 +2056,7 @@ def _open_cartola(
         try:
             _route_to(page, _MOVIMIENTOS_ROUTE)
         except Exception as error:
-            logger.debug("BanChile: could not route to the movements view", exc_info=True)
+            log_unexpected(logger, _INSTITUTION, "the route to the movements view", error)
             return _drive_failed(
                 currency, "route", f"routing raised {type(error).__name__}", index, attempt
             )
@@ -2329,8 +2340,8 @@ def _read_billed_leg(
                 return None
             try:
                 _route_to(page, _BILLED_ROUTE)
-            except Exception:
-                logger.debug("BanChile: could not route to the billed tab", exc_info=True)
+            except Exception as exc:
+                log_unexpected(logger, _INSTITUTION, "the route to the billed tab", exc)
                 return None
             payload = _wait_for_payload(page, billed_capture, budget)
             if payload is None:
@@ -2489,18 +2500,15 @@ def read_session(page) -> BanChileSessionResult:
 
 
 def _session_sync(rut: str, password: str, headless: bool) -> BanChileSessionResult:
-    """One login, every read (issue #28); see `read_session` for the order."""
-    from playwright.sync_api import sync_playwright  # lazy: keeps tests browser-free
+    """One login, every read (issue #28); see `read_session` for the order.
 
+    Failures are diagnosed by banchile_web's `_browser` (launch) and
+    `_authenticated_session` (login and these reads, snapshot included).
+    """
     _refuse_a_certain_login()
-    with sync_playwright() as playwright:
-        browser = _launch_browser(playwright, headless)
-        try:
-            with _authenticated_session(browser, rut, password) as page:
-                _dismiss_popup(page)
-                return read_session(page)
-        finally:
-            browser.close()
+    with _browser(headless) as browser, _authenticated_session(browser, rut, password) as page:
+        _dismiss_popup(page)
+        return read_session(page)
 
 
 async def fetch_session(rut: str, password: str, *, headless: bool = True) -> BanChileSessionResult:

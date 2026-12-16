@@ -35,6 +35,7 @@ from scrapers import session_account
 from scrapers.backends import banchile_web as banchile_web_mod
 from scrapers.backends.banchile_web import (
     BalanceFetchResult,
+    BanChileLoginError,
     BanChileWebError,
     LoginCooldownError,
     _authenticated_session,
@@ -68,7 +69,20 @@ from scrapers.backends.banchile_web import (
     parse_clp,
 )
 from scrapers.base import ScrapedProduct
+from scrapers.errors import LoginError, ScraperError
 from tests.narrowing import attributes_as, metrics_as, present
+
+
+@pytest.fixture(autouse=True)
+def snapshots(monkeypatch):
+    """Record failure snapshots instead of writing them under `local/`."""
+    taken: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        banchile_web_mod,
+        "save_failure_snapshot",
+        lambda page, institution, stage: taken.append((institution, stage)),
+    )
+    return taken
 
 
 class TestParseClp:
@@ -2645,3 +2659,324 @@ class TestClickFallback:
         password_field = locators[banchile_web_mod._PASSWORD_SELECTORS[0]].first
         password_field.press.assert_called_once_with("Enter")
         page.keyboard.press.assert_not_called()
+
+
+# --- Error standard: safe messages, tracebacks, snapshots ----------------------
+
+PORTAL_URL_WITH_QUERY = (
+    "https://portalpersonas.bancochile.cl/mibancochile-web/front/persona/index.html"
+    "?token=synthetic#/home"
+)
+
+
+class _TypingFails:
+    """A login field whose typing raises Playwright-like text quoting the value."""
+
+    def wait_for(self, **kwargs):
+        pass
+
+    def click(self, **kwargs):
+        pass
+
+    def fill(self, value):
+        pass
+
+    def press_sequentially(self, value, **kwargs):
+        raise TimeoutError(f'Locator.press_sequentially: typing "{value}" timed out')
+
+
+class TestLoginErrors:
+    def _page(self, *, rut_field=None, password_field=None):
+        page = Mock()
+        page.url = OAUTH_LOGIN_URL
+        locators = defaultdict(Mock)
+        if rut_field is not None:
+            locators[banchile_web_mod._RUT_SELECTORS[0]].first = rut_field
+        if password_field is not None:
+            locators[banchile_web_mod._PASSWORD_SELECTORS[0]].first = password_field
+        page.locator.side_effect = locators.__getitem__
+        return page
+
+    def test_typed_rut_never_reaches_the_error_or_the_log(self, caplog):
+        page = self._page(rut_field=_TypingFails())
+
+        with pytest.raises(BanChileLoginError) as raised:
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert str(raised.value) == (
+            "Could not type the RUT (TimeoutError), tab stopped at login.portales.bancochile.cl/login"
+        )
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+        assert RUT not in caplog.text
+        assert all(r.exc_info is None for r in caplog.records)
+
+    def test_typed_password_never_reaches_the_error_or_the_log(self, caplog):
+        page = self._page(password_field=_TypingFails())
+
+        with pytest.raises(BanChileLoginError) as raised:
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        message = str(raised.value)
+        assert message.startswith("Could not type the password or submit (TimeoutError)")
+        assert PASSWORD not in message and PASSWORD not in caplog.text
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+        assert all(r.exc_info is None for r in caplog.records)
+
+    def test_a_login_page_that_never_loads_is_a_login_error(self, caplog):
+        page = self._page()
+        page.goto.side_effect = TimeoutError("Page.goto: Timeout 45000ms exceeded")
+
+        with pytest.raises(BanChileLoginError) as raised:
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert str(raised.value) == (
+            "Login page did not load (TimeoutError), tab stopped at login.portales.bancochile.cl/login"
+        )
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+        crash = [r for r in caplog.records if "unexpected TimeoutError" in r.getMessage()]
+        assert crash and crash[0].levelname == "WARNING" and crash[0].exc_info
+
+    def test_a_missing_rut_field_is_named_with_where_the_tab_stopped(self, monkeypatch):
+        monkeypatch.setattr(banchile_web_mod, "_first_visible", lambda *a, **k: None)
+
+        with pytest.raises(BanChileLoginError) as raised:
+            banchile_web_mod._login(self._page(), RUT, PASSWORD)
+
+        assert str(raised.value) == (
+            "Could not find the RUT field on the login page, "
+            "tab stopped at login.portales.bancochile.cl/login"
+        )
+
+    def test_the_post_login_failure_keeps_no_playwright_chain(self):
+        page = self._page()
+        page.wait_for_function.side_effect = RuntimeError(f"synthetic {OAUTH_LOGIN_URL}")
+
+        with pytest.raises(BanChileLoginError) as raised:
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+    def test_the_post_login_failure_names_its_type_and_logs_the_traceback(self, caplog):
+        page = self._page()
+        page.wait_for_function.side_effect = TimeoutError("synthetic timeout")
+
+        with (
+            caplog.at_level(logging.WARNING, logger=banchile_web_mod.__name__),
+            pytest.raises(BanChileLoginError) as raised,
+        ):
+            banchile_web_mod._login(page, RUT, PASSWORD)
+
+        assert "(TimeoutError: bad credentials" in str(raised.value)
+        assert "synthetic timeout" not in str(raised.value)
+        assert any(record.exc_info for record in caplog.records)
+
+    def test_the_error_classes_join_the_shared_taxonomy(self):
+        assert issubclass(BanChileWebError, ScraperError)
+        assert issubclass(BanChileLoginError, BanChileWebError)
+        assert issubclass(BanChileLoginError, LoginError)
+        assert issubclass(LoginCooldownError, BanChileWebError)
+        assert issubclass(LoginCooldownError, banchile_web_mod.RunSkipped)
+
+
+class TestSessionFailureDiagnosis:
+    """`_authenticated_session` snapshots and types a failure before the close."""
+
+    def _run(self, monkeypatch, browser, reads):
+        monkeypatch.setattr(
+            "playwright.sync_api.sync_playwright", lambda: _fake_playwright(browser)
+        )
+        monkeypatch.setattr(banchile_web_mod, "_dismiss_popup", lambda page: None)
+        monkeypatch.setattr(banchile_web_mod, "_read_all_surfaces", reads)
+        return _scrape_sync(RUT, PASSWORD, headless=True)
+
+    def _browser(self, events, context=None):
+        browser = _fake_browser(context or _fake_context())
+        browser.close.side_effect = lambda: events.append(("close",))
+        return browser
+
+    def test_a_login_failure_is_snapshotted_with_its_stage(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+        login.side_effect = BanChileLoginError("Could not find the RUT field on the login page")
+
+        with pytest.raises(BanChileLoginError) as raised:
+            self._run(monkeypatch, self._browser(events), lambda page, deadline: None)
+
+        assert raised.value.stage == "login"
+        assert events == [("banchile", "login"), ("close",)]
+        assert str(raised.value).endswith("(stage: login)")
+
+    def test_a_read_crash_records_only_its_type_after_a_snapshot(
+        self, session_file, login, snapshots, monkeypatch, caplog
+    ):
+        events = snapshots
+        context = _fake_context(landing_url=PORTAL_URL_WITH_QUERY)
+        context.new_page.return_value.url = PORTAL_URL_WITH_QUERY
+
+        def reads(page, deadline):
+            raise ValueError(f"synthetic raw text {PORTAL_URL_WITH_QUERY}")
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events, context), reads)
+
+        assert str(raised.value) == (
+            "BanChile session failed (ValueError) (stage: session; "
+            "at portalpersonas.bancochile.cl/mibancochile-web/front/persona/index.html)"
+        )
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+        assert events == [("banchile", "session"), ("close",)]
+        crash = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
+        assert len(crash) == 1 and crash[0].levelname == "WARNING" and crash[0].exc_info
+
+    def test_a_typed_read_failure_gets_the_session_stage_and_a_snapshot(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+
+        def reads(page, deadline):
+            raise BanChileWebError("synthetic typed failure")
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events), reads)
+
+        assert raised.value.stage == "session"
+        assert events == [("banchile", "session"), ("close",)]
+
+    def test_an_interrupt_passes_through_unwrapped_and_still_closes(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+
+        def reads(page, deadline):
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            self._run(monkeypatch, self._browser(events), reads)
+
+        assert events == [("close",)]
+
+    def test_a_read_failure_on_a_restored_session_is_snapshotted(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+        _cache_session(session_file)
+
+        def reads(page, deadline):
+            raise ValueError("synthetic crash")
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events), reads)
+
+        login.assert_not_called()
+        assert raised.value.stage == "session"
+        assert events == [("banchile", "session"), ("close",)]
+
+    def test_a_crash_while_keeping_a_restored_session_is_labelled_restore(
+        self, session_file, login, snapshots, monkeypatch
+    ):
+        events = snapshots
+        _cache_session(session_file)
+
+        def save(context, path, rut):
+            raise RuntimeError("synthetic save crash")
+
+        monkeypatch.setattr(banchile_web_mod, "_save_session", save)
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, self._browser(events), lambda page, deadline: None)
+
+        login.assert_not_called()
+        assert str(raised.value).startswith(
+            "BanChile session failed (RuntimeError) (stage: restore"
+        )
+        assert events == [("banchile", "restore"), ("close",)]
+
+    def test_the_cooldown_refusal_passes_through_untouched(
+        self, session_file, login, attempted_ago, snapshots
+    ):
+        attempted_ago(60)
+
+        with pytest.raises(LoginCooldownError) as raised:
+            _authenticate(_fake_browser(_fake_context()))
+
+        assert raised.value.stage is None
+        assert str(raised.value).startswith("full login skipped")
+        assert snapshots == []
+
+    def test_a_launch_failure_takes_no_snapshot(self, session_file, monkeypatch, snapshots):
+        def launch(playwright, headless):
+            raise RuntimeError("synthetic launch failure /tmp/synthetic-profile")
+
+        monkeypatch.setattr(banchile_web_mod, "_launch_browser", launch)
+
+        with pytest.raises(BanChileWebError) as raised:
+            self._run(monkeypatch, MagicMock(), lambda page, deadline: None)
+
+        assert str(raised.value) == "BanChile session failed (RuntimeError) (stage: launch)"
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+        assert snapshots == []
+
+    def test_a_failed_close_does_not_replace_the_result(
+        self, session_file, login, monkeypatch, caplog
+    ):
+        browser = _fake_browser(_fake_context())
+        browser.close.side_effect = RuntimeError("synthetic close failure")
+        expected = BalanceFetchResult(products=[], failed_surfaces=())
+
+        result = self._run(monkeypatch, browser, lambda page, deadline: expected)
+
+        assert result is expected
+        assert "closing the browser failed (RuntimeError)" in caplog.text
+
+    def test_a_failed_playwright_stop_does_not_replace_the_result(
+        self, session_file, login, monkeypatch, caplog
+    ):
+        @contextmanager
+        def failing_stop():
+            yield MagicMock(chromium=MagicMock(launch=MagicMock(return_value=browser)))
+            raise RuntimeError("synthetic stop failure /tmp/synthetic-driver")
+
+        browser = _fake_browser(_fake_context())
+        expected = BalanceFetchResult(products=[], failed_surfaces=())
+        monkeypatch.setattr("playwright.sync_api.sync_playwright", failing_stop)
+        monkeypatch.setattr(banchile_web_mod, "_dismiss_popup", lambda page: None)
+        monkeypatch.setattr(banchile_web_mod, "_read_all_surfaces", lambda page, deadline: expected)
+
+        result = _scrape_sync(RUT, PASSWORD, headless=True)
+
+        assert result is expected
+        assert "stopping Playwright failed (RuntimeError)" in caplog.text
+        assert "synthetic-driver" not in caplog.text
+
+    def test_success_takes_no_snapshot(self, session_file, login, monkeypatch, snapshots):
+        expected = BalanceFetchResult(products=[], failed_surfaces=())
+
+        self._run(monkeypatch, _fake_browser(_fake_context()), lambda page, deadline: expected)
+
+        assert snapshots == []
+
+
+class TestPortalLogging:
+    def test_off_portal_warning_names_no_query(self, caplog):
+        page = MagicMock()
+        page.url = OAUTH_LOGIN_URL
+
+        with caplog.at_level(logging.WARNING, logger=banchile_web_mod.__name__):
+            banchile_web_mod._ensure_on_portal(page)
+
+        assert "off portal (login.portales.bancochile.cl/login)" in caplog.text
+        assert "state=" not in caplog.text and "?" not in caplog.text
+
+    def test_a_crashed_surface_attempt_logs_its_traceback_at_warning(self, caplog):
+        def read(page, attempt):
+            raise ValueError("synthetic crash")
+
+        page = MagicMock()
+        with caplog.at_level(logging.WARNING, logger=banchile_web_mod.__name__):
+            banchile_web_mod._read_surface_with_retries(page, "card", read)
+
+        crashes = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
+        assert len(crashes) == banchile_web_mod._SURFACE_ATTEMPTS
+        assert "the card surface (attempt 1/3)" in crashes[0].getMessage()
+        assert all(r.levelname == "WARNING" and r.exc_info for r in crashes)

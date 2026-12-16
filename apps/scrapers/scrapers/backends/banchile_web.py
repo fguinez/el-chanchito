@@ -37,7 +37,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -55,8 +55,9 @@ from product_model import (
     TermDepositMetrics,
 )
 from scrapers import session_account
-from scrapers.backends.failure_snapshot import page_location
+from scrapers.backends.failure_snapshot import page_location, save_failure_snapshot
 from scrapers.base import RunSkipped, ScrapedProduct
+from scrapers.errors import LoginError, ScraperError, log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
 
@@ -157,8 +158,20 @@ _POPUP_CLOSE_SELECTORS = [
 ]
 
 
-class BanChileWebError(RuntimeError):
+# Every message is safe for `scraper_runs.error_message` (shown on the
+# dashboard): no RUT, clave, URL query or raw Playwright text. See
+# `scrapers.errors` for the shared rules.
+
+_INSTITUTION = "BanChile"
+_SNAPSHOT_INSTITUTION = "banchile"
+
+
+class BanChileWebError(ScraperError):
     """Raised when the BdC web session can't log in or reach the balance."""
+
+
+class BanChileLoginError(BanChileWebError, LoginError):
+    """The login form was missing, could not be filled in, or never reached the portal."""
 
 
 class LoginCooldownError(BanChileWebError, RunSkipped):
@@ -746,8 +759,8 @@ def balances_from_page(page) -> list[ScrapedProduct]:
     """
     try:
         text = _body_text(page)
-    except Exception:
-        logger.exception("BanChile: could not read page text")
+    except Exception as exc:
+        log_unexpected(logger, _INSTITUTION, "the dashboard text read", exc)
         return []
     return dashboard_balances_from_text(text)
 
@@ -1274,12 +1287,24 @@ def _type_into(field, value: str) -> None:
 
 
 def _login(page, rut: str, password: str) -> None:
-    """Log into Banco de Chile with RUT + password."""
+    """Log into Banco de Chile with RUT + password.
+
+    Every failure of a named step is a `BanChileLoginError` naming the step and
+    where the tab stopped; anything else is typed by the session wrapper
+    (`_authenticated_session`), which also adds the stage.
+    """
     # "domcontentloaded", not the default "load": the public site pulls heavy
     # marketing/third-party resources whose "load" event can exceed 45s (it
     # timed out in-service right after fintself's session). The form is in the
     # DOM once HTML is parsed, and `_first_visible` waits for the RUT field.
-    page.goto(LOGIN_URL, timeout=LOGIN_TIMEOUT, wait_until="domcontentloaded")
+    try:
+        page.goto(LOGIN_URL, timeout=LOGIN_TIMEOUT, wait_until="domcontentloaded")
+    except Exception as exc:
+        log_unexpected(logger, _INSTITUTION, "login", exc)
+        raise BanChileLoginError(
+            f"Login page did not load ({safe_exception_summary(exc)}), "
+            f"tab stopped at {page_location(page)}"
+        ) from None
     # The public site gates the form behind an "Ingresar" access button.
     if _click_first(page, _LOGIN_ACCESS_SELECTORS, timeout=5000):
         page.wait_for_timeout(3000)
@@ -1290,25 +1315,46 @@ def _login(page, rut: str, password: str) -> None:
         pass  # older layouts: the fallback selectors below
     rut_field = _first_visible(page, _RUT_SELECTORS, timeout=15000)
     if rut_field is None:
-        raise BanChileWebError("Could not find the RUT field on the login page")
-    _type_into(rut_field, rut)
+        raise BanChileLoginError(
+            f"Could not find the RUT field on the login page, tab stopped at {page_location(page)}"
+        )
+    try:
+        _type_into(rut_field, rut)
+    except Exception as exc:
+        # Playwright's message can quote the text being typed: type only, no
+        # traceback, no chain.
+        raise BanChileLoginError(
+            f"Could not type the RUT ({safe_exception_summary(exc)}), "
+            f"tab stopped at {page_location(page)}"
+        ) from None
 
     password_field = _first_visible(page, _PASSWORD_SELECTORS, timeout=8000)
     if password_field is None:
-        raise BanChileWebError("Could not find the password field on the login page")
-    _type_into(password_field, password)
-    page.wait_for_timeout(_LOGIN_SUBMIT_DELAY_MS)
-
-    if not _click_first(page, _SUBMIT_SELECTORS, timeout=5000):
-        password_field.press("Enter")  # some layouts submit on Enter
+        raise BanChileLoginError(
+            "Could not find the password field on the login page, "
+            f"tab stopped at {page_location(page)}"
+        )
+    try:
+        _type_into(password_field, password)
+        page.wait_for_timeout(_LOGIN_SUBMIT_DELAY_MS)
+        if not _click_first(page, _SUBMIT_SELECTORS, timeout=5000):
+            password_field.press("Enter")  # some layouts submit on Enter
+    except Exception as exc:
+        # As above: the password was just typed into this field.
+        raise BanChileLoginError(
+            f"Could not type the password or submit ({safe_exception_summary(exc)}), "
+            f"tab stopped at {page_location(page)}"
+        ) from None
 
     try:
         page.wait_for_function(_LOGIN_SUCCESS_JS, arg=_PORTAL_HOST, timeout=LOGIN_TIMEOUT)
     except Exception as exc:
-        raise BanChileWebError(
-            "Login did not reach the post-login page (bad credentials, "
-            f"maintenance, or a changed layout), tab stopped at {page_location(page)}"
-        ) from exc
+        log_unexpected(logger, _INSTITUTION, "login", exc)
+        raise BanChileLoginError(
+            f"Login did not reach the post-login page ({safe_exception_summary(exc)}: bad "
+            "credentials, maintenance, or a changed layout), "
+            f"tab stopped at {page_location(page)}"
+        ) from None
     logger.info("BanChile login successful")
 
 
@@ -1424,12 +1470,13 @@ def _ensure_on_portal(page) -> bool:
     """
     if _on_portal(page):
         return True
-    logger.warning("BanChile: off portal (%s); returning to portal home", page.url)
+    # Host and path only: the URL's query can carry OAuth state or a token.
+    logger.warning("BanChile: off portal (%s); returning to portal home", page_location(page))
     try:
         page.goto(_PORTAL_HOME, timeout=LOGIN_TIMEOUT, wait_until="domcontentloaded")
         return _on_portal(page)
-    except Exception:
-        logger.exception("BanChile: could not return to portal home")
+    except Exception as exc:
+        log_unexpected(logger, _INSTITUTION, "the return to the portal home", exc)
         return False
 
 
@@ -1464,8 +1511,8 @@ def _recover_to_home(page) -> None:
     """
     try:
         page.goto(_PORTAL_HOME, timeout=LOGIN_TIMEOUT, wait_until="domcontentloaded")
-    except Exception:
-        logger.exception("BanChile: could not return to portal home")
+    except Exception as exc:
+        log_unexpected(logger, _INSTITUTION, "the return to the portal home", exc)
 
 
 def _budget(values: tuple[int, ...], index: int) -> int:
@@ -1542,13 +1589,9 @@ def _read_surface_with_retries(
             _recover_to_home(page)
         try:
             items = read(page, attempt)
-        except Exception:
-            logger.exception(
-                "BanChile: %s surface read failed (attempt %d/%d)",
-                surface,
-                attempt + 1,
-                _SURFACE_ATTEMPTS,
-            )
+        except Exception as exc:
+            stage = f"the {surface} surface (attempt {attempt + 1}/{_SURFACE_ATTEMPTS})"
+            log_unexpected(logger, _INSTITUTION, stage, exc)
             continue
         if items is None:
             continue
@@ -2002,6 +2045,18 @@ def _refuse_a_certain_login() -> None:
         raise _cooldown_error(remaining)
 
 
+def _unexpected_failure(exc: Exception, stage: str, page=None) -> BanChileWebError:
+    """The safe error that replaces an unexpected `exc`; raise it `from None`."""
+    log_unexpected(logger, _INSTITUTION, stage, exc)
+    if page is not None:
+        save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
+    return BanChileWebError(
+        f"BanChile session failed ({safe_exception_summary(exc)})",
+        stage=stage,
+        location=page_location(page) if page is not None else None,
+    )
+
+
 @contextmanager
 def _authenticated_session(browser, rut: str, password: str) -> Generator:
     """Yield a logged-in portal page, reusing the cached session when it is live.
@@ -2013,28 +2068,50 @@ def _authenticated_session(browser, rut: str, password: str) -> Generator:
     after the caller's reads, to keep rotated cookies, unless those reads
     outlasted the session read budget (`_SESSION_READ_BUDGET_MS`) and the page
     no longer answers.
+
+    This is also where a failed session is diagnosed, since only it holds the
+    page on every path: a failure in the restore (stage "restore"), the login
+    or the caller's reads (the body of the `with`, stage "session") is
+    snapshotted while the browser is still open, a `BanChileWebError` gets its
+    stage, and anything else is replaced by `_unexpected_failure`'s safe error.
+    The cooldown refusal passes through untouched.
     """
-    path = _session_file()
-    state, reason = _load_session_state(path)
-    if state is not None and not session_account.belongs_to(path, rut):
-        state, reason = None, "session not tied to this account"
-    context = page = None
-    if state is not None:
-        context, page, reason = _restore_session(browser, state)
-    if page is not None:
-        logger.info("BanChile session reused")
-    else:
-        logger.info("BanChile session cache miss (%s)", reason)
-        _discard_session(path)
-        session_account.discard(path)
-        context = _new_context(browser)
-        page = context.new_page()
-        page.set_default_timeout(DEFAULT_TIMEOUT)
-        _claim_login_attempt()
-        _login(page, rut, password)
-    _save_session(context, path, rut)
-    reads_deadline = _read_deadline()  # the callers' read budget starts here too
-    yield page
+    stage = "restore"  # until a cache miss turns it into a login
+    page = None
+    try:
+        path = _session_file()
+        state, reason = _load_session_state(path)
+        if state is not None and not session_account.belongs_to(path, rut):
+            state, reason = None, "session not tied to this account"
+        context = None
+        if state is not None:
+            context, page, reason = _restore_session(browser, state)
+        if page is not None:
+            logger.info("BanChile session reused")
+        else:
+            logger.info("BanChile session cache miss (%s)", reason)
+            stage = "login"
+            _discard_session(path)
+            session_account.discard(path)
+            context = _new_context(browser)
+            page = context.new_page()
+            page.set_default_timeout(DEFAULT_TIMEOUT)
+            _claim_login_attempt()
+            _login(page, rut, password)
+        _save_session(context, path, rut)
+        reads_deadline = _read_deadline()  # the callers' read budget starts here too
+        stage = "session"
+        yield page
+    except LoginCooldownError:
+        raise
+    except BanChileWebError as exc:
+        if exc.stage is None:
+            exc.stage = stage
+        if page is not None:
+            save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
+        raise
+    except Exception as exc:
+        raise _unexpected_failure(exc, stage, page) from None
     if _deadline_passed(reads_deadline) and not _page_answers(page):
         # `storage_state` takes no timeout and reads the page's storage, so on a
         # portal that stopped answering (the likely reason the budget ran out)
@@ -2054,19 +2131,48 @@ def _page_answers(page) -> bool:
     return True
 
 
-def _scrape_sync(rut: str, password: str, headless: bool) -> BalanceFetchResult:
-    """Synchronous Playwright flow (runs in a worker thread, no event loop)."""
+@contextmanager
+def _browser(headless: bool) -> Generator:
+    """Start Playwright and yield a launched Chromium, closed on the way out.
+
+    A start or launch failure is replaced by a safe "launch" error; there is no
+    page yet, so no snapshot. The close and the Playwright stop are
+    best-effort, so neither can replace the session's own result or error.
+    """
     from playwright.sync_api import sync_playwright  # lazy: keeps tests browser-free
 
-    _refuse_a_certain_login()
-    with sync_playwright() as playwright:
-        browser = _launch_browser(playwright, headless)
+    with ExitStack() as stack:
         try:
-            with _authenticated_session(browser, rut, password) as page:
-                _dismiss_popup(page)
-                return _read_all_surfaces(page, _read_deadline())
-        finally:
-            browser.close()
+            manager = sync_playwright()
+            playwright = manager.__enter__()
+            stack.callback(_stop_playwright, manager)
+            browser = _launch_browser(playwright, headless)
+        except Exception as exc:
+            raise _unexpected_failure(exc, "launch") from None
+        stack.callback(_close_browser, browser)
+        yield browser
+
+
+def _close_browser(browser) -> None:
+    try:
+        browser.close()
+    except Exception as exc:
+        logger.warning("BanChile: closing the browser failed (%s)", type(exc).__name__)
+
+
+def _stop_playwright(manager) -> None:
+    try:
+        manager.__exit__(None, None, None)
+    except Exception as exc:
+        logger.warning("BanChile: stopping Playwright failed (%s)", type(exc).__name__)
+
+
+def _scrape_sync(rut: str, password: str, headless: bool) -> BalanceFetchResult:
+    """Synchronous Playwright flow (runs in a worker thread, no event loop)."""
+    _refuse_a_certain_login()
+    with _browser(headless) as browser, _authenticated_session(browser, rut, password) as page:
+        _dismiss_popup(page)
+        return _read_all_surfaces(page, _read_deadline())
 
 
 async def fetch_balances(rut: str, password: str, *, headless: bool = True) -> BalanceFetchResult:
