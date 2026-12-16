@@ -1098,8 +1098,12 @@ class TestLoginOutcome:
         )
         monkeypatch.setattr(web.time, "monotonic", _ticking_clock())
 
-        with pytest.raises(SantanderLoginError):
+        with pytest.raises(SantanderLoginError) as info:
             self._login(page)
+
+        assert str(info.value) == (
+            "Santander rejected the RUT or password (stage: login; at banco.santander.cl/personas)"
+        )
 
     def test_new_step_up_prompt_raises(self, monkeypatch):
         """A second-factor prompt that appears after submit is a step-up."""
@@ -1110,8 +1114,13 @@ class TestLoginOutcome:
         )
         monkeypatch.setattr(web.time, "monotonic", _ticking_clock())
 
-        with pytest.raises(SantanderStepUpError):
+        with pytest.raises(SantanderStepUpError) as info:
             self._login(page)
+
+        assert str(info.value) == (
+            "Santander asked for a second factor; the scraper cannot answer it "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
 
 
 def _ticking_clock():
@@ -1136,6 +1145,10 @@ class TestSecretsNeverSurface:
         with pytest.raises(SantanderLoginError) as info:
             web._login(_PublicPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
 
+        assert str(info.value) == (
+            "Santander login form could not be filled in "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
         assert "synthetic-password" not in str(info.value)
         assert "00.000.000-0" not in str(info.value)
         assert info.value.__cause__ is None

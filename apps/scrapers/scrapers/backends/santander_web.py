@@ -766,8 +766,20 @@ def _login_iframe_text(page) -> str:
     return _frame_text(frame) if frame is not None else ""
 
 
-def _raise_step_up() -> None:
-    raise SantanderStepUpError("Santander asked for a second factor; the scraper cannot answer it")
+def _raise_step_up(page) -> None:
+    raise SantanderStepUpError(
+        "Santander asked for a second factor; the scraper cannot answer it",
+        stage="login",
+        location=page_location(page),
+    )
+
+
+def _raise_rejected(page) -> None:
+    raise SantanderLoginError(
+        "Santander rejected the RUT or password",
+        stage="login",
+        location=page_location(page),
+    )
 
 
 def _check_login_texts(page, baseline: str) -> None:
@@ -784,19 +796,19 @@ def _check_login_texts(page, baseline: str) -> None:
     after = _login_iframe_text(page)
     if after:
         if new_markers(baseline, after, _STEP_UP_MARKERS):
-            _raise_step_up()
+            _raise_step_up(page)
         if new_markers(baseline, after, _LOGIN_ERROR_MARKERS):
-            raise SantanderLoginError("Santander rejected the RUT or password")
+            _raise_rejected(page)
     url = page.url or ""
     if _PRIVATE_HOST in url:
         if find_marker(_frame_text(page), _PAGE_STEP_UP_MARKERS):
-            _raise_step_up()
+            _raise_step_up(page)
     elif _PUBLIC_HOST not in url:
         text = _frame_text(page)
         if find_marker(text, _STEP_UP_MARKERS):
-            _raise_step_up()
+            _raise_step_up(page)
         if find_marker(text, _LOGIN_ERROR_MARKERS):
-            raise SantanderLoginError("Santander rejected the RUT or password")
+            _raise_rejected(page)
 
 
 def _missing_login_fields(boxes) -> list[str]:
@@ -862,7 +874,9 @@ def _login(page, capture: SessionCapture, rut: str, password: str) -> None:
         # log only the type (no traceback).
         logger.warning("Santander: filling in the login form failed (%s)", type(exc).__name__)
         raise SantanderLoginError(
-            "Santander login form could not be filled in", stage="login"
+            "Santander login form could not be filled in",
+            stage="login",
+            location=page_location(page),
         ) from None
 
     # Success is the dashboard's product list arriving (it is fired on its own
