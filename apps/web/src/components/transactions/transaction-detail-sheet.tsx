@@ -28,6 +28,7 @@ import {
   formatPlainDateEs,
   formatTimestampEs,
 } from "@/lib/utils";
+import { OriginalAmountNote } from "./original-amount-note";
 import type { TransactionDetail } from "@/app/api/transactions/[id]/route";
 import type { TransactionLocation } from "@/lib/transaction-location";
 import { TransactionLocationField } from "@/components/transactions/transaction-location-field";
@@ -236,6 +237,13 @@ function TransactionDetailBody({
         >
           {txn.amount < 0 ? "-" : "+"}
           {formatAmount(txn.product.currency, Math.abs(txn.amount))}
+          <OriginalAmountNote
+            amount={txn.originalAmount}
+            currency={txn.originalCurrency}
+            billedAmount={txn.amount}
+            billedCurrency={txn.product.currency}
+            className="text-sm"
+          />
         </p>
         <SheetDescription>
           {formatPlainDateEs(txn.transactionDate)}

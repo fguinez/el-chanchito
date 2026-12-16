@@ -852,6 +852,8 @@ class _FakeTxConn:
                 *location,
                 billing_status,
                 statement_date,
+                original_amount,
+                original_currency,
             ) = p
             if ext in self.fail_on:
                 self.aborted = True
@@ -899,6 +901,7 @@ class _FakeTxConn:
                     "location": tuple(location),
                     "billing_status": billing_status,
                     "statement_date": statement_date,
+                    "original": (original_amount, original_currency),
                 }
             )
             return _FakeCursor(rowcount=1)

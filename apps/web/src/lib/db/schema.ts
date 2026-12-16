@@ -387,6 +387,14 @@ export const transactions = pgTable(
     // editable from the dashboard.
     billingStatus: text("billing_status").$type<BillingStatus>(),
     statementDate: date("statement_date"),
+    // What the merchant charged in its own currency (V054), for a purchase
+    // billed in another one; signed like amount. Both NULL or both set.
+    originalAmount: numeric("original_amount", {
+      precision: 18,
+      scale: 2,
+      mode: "number",
+    }),
+    originalCurrency: text("original_currency"),
     // Set when the user deletes an imported (external_id) row; NULL while
     // visible (V033). The row keeps its (product_id, external_id) key so
     // scrapers and CSV re-imports skip it instead of importing it again.

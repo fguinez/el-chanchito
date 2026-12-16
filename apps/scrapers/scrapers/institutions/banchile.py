@@ -311,6 +311,8 @@ class BanChileScraper(BaseScraper):
             location=movement.location,
             billing_status=billing_status,
             statement_date=statement_date,
+            original_amount=movement.original_amount,
+            original_currency=movement.original_currency,
         )
 
     def _superseded_for(

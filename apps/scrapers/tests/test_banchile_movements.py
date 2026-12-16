@@ -11,6 +11,7 @@ import datetime
 import re
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -3283,3 +3284,84 @@ class TestMovementLogging:
         (record,) = [r for r in caplog.records if "currency select" in r.getMessage()]
         assert record.levelname == "WARNING" and not record.exc_info
         assert record.getMessage().endswith("never became visible (TimeoutError)")
+
+
+def _foreign_row(monto, codigo, origen_monto, origen="INT"):
+    """An unbilled row carrying the merchant's currency fields (synthetic)."""
+    return {
+        **_unbilled_row(monto=monto, origen=origen),
+        "codigoMonedaOrigen": codigo,
+        "montoMonedaOrigen": origen_monto,
+    }
+
+
+class TestUnbilledOriginalCurrency:
+    """`codigoMonedaOrigen` / `montoMonedaOrigen` on the unbilled leg (synthetic)."""
+
+    @pytest.mark.parametrize(
+        ("row", "expected"),
+        [
+            pytest.param(
+                _foreign_row(50.5, 484, "1000.00"),
+                (Decimal("-1000.00"), "MXN"),
+                id="settled-mxn",
+            ),
+            pytest.param(_foreign_row(50.5, 484, "50.50"), (None, None), id="unsettled-mxn"),
+            pytest.param(
+                _foreign_row(10.0, 840, "9999.00"),
+                (Decimal("-9999"), "CLP"),
+                id="clp-reported-as-840",
+            ),
+            pytest.param(_foreign_row(12.34, 840, "12.34"), (None, None), id="plain-usd"),
+            pytest.param(
+                _foreign_row(-50.5, 484, "-1000.00"),
+                (Decimal("1000.00"), "MXN"),
+                id="refund-keeps-the-billed-sign",
+            ),
+            pytest.param(_foreign_row(50.5, 999, "1000.00"), (None, None), id="unknown-code"),
+            pytest.param(
+                _foreign_row(999999, 152, "999999.00", origen="NAC"),
+                (None, None),
+                id="national-clp",
+            ),
+            pytest.param(
+                _foreign_row(9999, 840, "10.00", origen="NAC"),
+                (Decimal("-10.00"), "USD"),
+                id="usd-merchant-billed-in-clp",
+            ),
+        ],
+    )
+    def test_original_pair(self, row, expected):
+        """Only a settled, trustworthy origin figure is recorded."""
+        movement = present(parse_unbilled_movement(row))
+
+        assert (movement.original_amount, movement.original_currency) == expected
+
+    def test_840_with_a_figure_not_like_pesos_is_skipped(self):
+        """A USD row whose 840 figure is neither the billed amount nor pesos."""
+        movement = present(parse_unbilled_movement(_foreign_row(10.0, 840, "11.00")))
+
+        assert movement.original_currency is None
+
+    def test_the_original_pair_is_never_identity(self):
+        """A run that sees the purchase settle keeps the unsettled run's key."""
+        unsettled = present(parse_unbilled_movement(_foreign_row(50.5, 484, "50.50")))
+        settled = present(parse_unbilled_movement(_foreign_row(50.5, 484, "1000.00")))
+
+        assert external_id_for(settled) == external_id_for(unsettled)
+
+    def test_a_dropped_unbilled_row_hands_its_pair_to_the_billed_one(self):
+        """The billed leg reports no currency, so the unbilled one's carries over."""
+        unbilled = present(parse_unbilled_movement(_foreign_row(50.5, 484, "1000.00")))
+        billed = replace(
+            unbilled,
+            source="card_billed",
+            operation_id="2008 12345678",
+            fingerprint=(),
+            original_amount=None,
+            original_currency=None,
+        )
+
+        kept = drop_unbilled_duplicates([unbilled, billed])
+
+        assert [(m.source, m.original_currency) for m in kept] == [("card_billed", "MXN")]

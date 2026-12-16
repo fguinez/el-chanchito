@@ -65,6 +65,10 @@ export interface TransactionDetail {
   location: TransactionLocation | null;
   /** The user set or cleared the location; scrapers no longer touch it. */
   locationIsManual: boolean;
+  /** What the merchant charged in its own currency (V054), signed like
+   *  `amount`; both null when the source did not report it. */
+  originalAmount: number | null;
+  originalCurrency: string | null;
   /** ISO timestamps. */
   createdAt: string;
   updatedAt: string;
@@ -120,6 +124,8 @@ const detailColumns = {
   locationIsManual: transactions.locationIsManual,
   billingStatus: transactions.billingStatus,
   statementDate: transactions.statementDate,
+  originalAmount: transactions.originalAmount,
+  originalCurrency: transactions.originalCurrency,
   createdAt: transactions.createdAt,
   updatedAt: transactions.updatedAt,
   productName: products.name,
@@ -218,6 +224,8 @@ async function loadTransactionDetail(id: string) {
     notes: row.notes,
     location: locationFromColumns(row),
     locationIsManual: row.locationIsManual,
+    originalAmount: row.originalAmount,
+    originalCurrency: row.originalCurrency,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     product: {
