@@ -329,11 +329,10 @@ async def _run_scraper(scraper: BaseScraper) -> None:
 
 
 def _failure_text(exc: BaseException) -> str:
-    """What of a failure may enter the run message: a `ScraperError`'s own
-    text, safe by construction; for anything else only
-    `safe_exception_summary` (type name, plus an HTTP status), since raw
-    Playwright, HTTP or database text can quote credentials, URLs with tokens
-    or row values."""
+    """Run-message text: a `ScraperError`'s own text, else `safe_exception_summary`.
+
+    Raw Playwright, HTTP or database text can quote credentials, tokens or row values.
+    """
     return str(exc) if isinstance(exc, ScraperError) else safe_exception_summary(exc)
 
 
@@ -347,9 +346,7 @@ def _log_failure(scraper: BaseScraper, step: str, exc: BaseException) -> None:
     if isinstance(exc, ScraperError):
         logger.error("Scraper %s: %s failed: %s", scraper.name, step, exc)
         if exc.__cause__ is not None:
-            # Raised `from exc` instead of `from None` (against the contract),
-            # so no backend may have logged its cause. Only `__cause__`, never
-            # `__context__`: a suppressed context can quote typed credentials.
+            # Off-contract `from exc`: log only `__cause__`; `__context__` can quote credentials.
             logger.debug("Scraper %s: %s failure cause", scraper.name, step, exc_info=exc.__cause__)
     else:
         logger.error(
