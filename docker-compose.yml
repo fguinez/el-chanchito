@@ -122,6 +122,11 @@ services:
       # All interfaces inside the container so `web` can reach it over the
       # compose network (the service defaults to loopback outside Compose).
       SCRAPER_CONTROL_HOST: 0.0.0.0
+      # Failure snapshots (screenshot + HTML of a failed Playwright leg) go to
+      # the repo's gitignored local/ through the bind mount below, so they
+      # survive rebuilds and sit where `make dev` puts them. Fixed on purpose:
+      # a host path in .env would not exist inside the container.
+      SCRAPER_FAILURE_DIR: /repo/local/scraper-failures
     # `expose` (not `ports`) keeps the control endpoint on the private compose
     # network only: it's an unauthenticated trigger, never publish it (see #23).
     expose:
@@ -140,6 +145,7 @@ services:
       start_period: 30s
     volumes:
       - scraper_state:/data
+      - ./local/scraper-failures:/repo/local/scraper-failures
     depends_on:
       postgres:
         condition: service_healthy
