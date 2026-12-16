@@ -1567,6 +1567,11 @@ class TestFailureDiagnostics:
             ("http://localhost:9222", "http://localhost:9222"),
             ("ws://127.0.0.1:9222/devtools/browser/synthetic-id", "127.0.0.1:9222"),
             ("http://localhost:9222/json?token=secret", "localhost:9222"),
+            ("http://user:secret@localhost:9222", "http://localhost:9222"),
+            ("ws://user:secret@127.0.0.1:9222/devtools/browser/id", "127.0.0.1:9222"),
+            ("http://[::1]:9222", "http://[::1]:9222"),
+            ("ws://[::1]:9222/devtools/browser/synthetic-id", "[::1]:9222"),
+            ("http://localhost:9222#token=secret", "localhost:9222"),
         ],
     )
     def test_the_debug_port_message_never_carries_a_websocket_path(
@@ -1582,6 +1587,7 @@ class TestFailureDiagnostics:
 
         assert f"debug port {label}." in str(info.value)
         assert "devtools" not in str(info.value) and "token" not in str(info.value)
+        assert "user" not in str(info.value) and "secret" not in str(info.value)
 
     def test_the_managed_retry_logs_no_raw_text(self, monkeypatch, caplog):
         monkeypatch.setattr(web.real_chrome, "port_in_use", lambda port: False)
@@ -1630,4 +1636,5 @@ class TestFailureDiagnostics:
 
         records = [r for r in caplog.records if r.name == bci_lider_mod.logger.name]
         assert [r.getMessage() for r in records] == ["BciLider scrape failed: BciLiderSessionError"]
+        assert records[0].levelname == "INFO"
         assert records[0].exc_info is None

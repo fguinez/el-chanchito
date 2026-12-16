@@ -1203,14 +1203,18 @@ def _ensure_logged_in(page, rut: str | None, password: str | None, deadline: flo
 
 def _cdp_label(cdp_url: str) -> str:
     """`cdp_url` as safe to show: a plain http(s)://host:port as is, anything
-    else (a ws:// URL with a browser id, a path or query) cut to host:port."""
+    else (a ws:// URL with a browser id, a path or query) cut to host:port.
+    Userinfo is always dropped; an IPv6 host keeps its brackets."""
     try:
         parts = urlparse(cdp_url)
         port = parts.port
     except ValueError:
         return "(unparseable URL)"
     host = parts.hostname or ""
-    if parts.scheme in ("http", "https") and parts.path in ("", "/") and not parts.query:
+    if ":" in host:
+        host = f"[{host}]"
+    plain = not (parts.query or parts.fragment or parts.params)
+    if parts.scheme in ("http", "https") and parts.path in ("", "/") and plain:
         return f"{parts.scheme}://{host}:{port}" if port else f"{parts.scheme}://{host}"
     return f"{host}:{port}" if port else host or "(no host)"
 

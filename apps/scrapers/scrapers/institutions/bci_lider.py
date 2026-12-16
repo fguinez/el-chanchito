@@ -151,8 +151,9 @@ class BciLiderScraper(BaseScraper):
         except Exception as exc:
             # BciLiderSessionError (Chrome unreachable) and any other failure
             # land here; cache so the products leg doesn't re-drive. The backend
-            # logged any traceback and main logs the leg: the type is enough.
-            logger.error("BciLider scrape failed: %s", type(exc).__name__)
+            # logged any traceback and main logs the leg's error: INFO and the type
+            # are enough here.
+            logger.info("BciLider scrape failed: %s", type(exc).__name__)
             self._error = exc
             raise
         self._cached = result
