@@ -2071,13 +2071,13 @@ def _authenticated_session(browser, rut: str, password: str) -> Generator:
     no longer answers.
 
     This is also where a failed session is diagnosed, since only it holds the
-    page on every path: a failure in the login or in the caller's reads (the
-    body of the `with`, stage "session") is snapshotted while the browser is
-    still open, a `BanChileWebError` gets its stage, and anything else is
-    replaced by `_unexpected_failure`'s safe error. The cooldown refusal passes
-    through untouched.
+    page on every path: a failure in the restore (stage "restore"), the login
+    or the caller's reads (the body of the `with`, stage "session") is
+    snapshotted while the browser is still open, a `BanChileWebError` gets its
+    stage, and anything else is replaced by `_unexpected_failure`'s safe error.
+    The cooldown refusal passes through untouched.
     """
-    stage = "login"
+    stage = "restore"  # until a cache miss turns it into a login
     page = None
     try:
         path = _session_file()
@@ -2091,6 +2091,7 @@ def _authenticated_session(browser, rut: str, password: str) -> Generator:
             logger.info("BanChile session reused")
         else:
             logger.info("BanChile session cache miss (%s)", reason)
+            stage = "login"
             _discard_session(path)
             session_account.discard(path)
             context = _new_context(browser)
