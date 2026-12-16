@@ -361,7 +361,7 @@ class BancoFalabellaScraper(BaseScraper):
             self._error = exc
             raise
         except Exception as exc:
-            logger.error("Banco Falabella scrape failed: %s", type(exc).__name__)
+            # main logs and records the failure once, for the leg that raised it.
             self._error = exc
             raise
         self._cached = result
