@@ -60,9 +60,8 @@ _VALUE_ATTRIBUTES = ("value", "checked", "selected")
 _REMOVED_ELEMENTS_SELECTOR = "script, noscript"
 _IFRAME_ATTRIBUTES = ("src", "srcdoc")
 _DATA_ATTRIBUTE_PREFIX = "data-"
-# URL-bearing attributes cut to scheme, host and path (no query, fragment or
-# `;` params, which can carry session ids or tokens); so are inline-style
-# `url(...)`s. `srcset` is cut per candidate.
+# Cut to scheme, host and path (query, fragment and `;` params can carry session
+# ids or tokens), as are inline-style `url(...)`s; `srcset` per candidate.
 _URL_ATTRIBUTES = ("href", "src", "srcset", "action", "formaction", "poster")
 
 # A function expression for `page.wait_for_function`: it returns the dump at
