@@ -1361,10 +1361,12 @@ statuses and are re-exported there. A failure leaves up to three traces:
   areas in every frame, iframes included. The HTML is a clone of the top
   document (a frame's DOM is not in it) without field values,
   contenteditable content, `<script>`, `<noscript>`, `<meta>` (its charset
-  kept), iframe `src`/`srcdoc` or any `data-*` attribute. A snapshot of a
-  post-login stage still shows the account data the page displayed, so it
-  never leaves that directory: never copy one into the repo, an issue or a
-  commit. The capture is taken before the logout and the browser close,
+  kept), HTML comments, iframe `src`/`srcdoc` or any `data-*` attribute, and
+  every URL in an attribute (`href`, `src`, `srcset`, `action`, `formaction`,
+  `poster`) or an inline-style `url(...)` is cut to scheme, host and path. A
+  snapshot of a post-login stage still shows the account data the page
+  displayed, so it never leaves that directory: never copy one into the
+  repo, an issue or a commit. The capture is taken before the logout and the browser close,
   never raises, and runs under one 15 s budget enforced by Playwright's own
   timeouts. `SCRAPER_FAILURE_DIR` overrides the parent directory when
   running on the host (`make dev`); under Docker Compose the scrapers

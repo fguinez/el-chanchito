@@ -226,6 +226,14 @@ class TestStripping:
         assert "value" in snap._VALUE_ATTRIBUTES
         assert set(snap._IFRAME_ATTRIBUTES) == {"src", "srcdoc"}
         assert snap._DATA_ATTRIBUTE_PREFIX == "data-"
+        assert set(snap._URL_ATTRIBUTES) == {
+            "href",
+            "src",
+            "srcset",
+            "action",
+            "formaction",
+            "poster",
+        }
 
     @pytest.mark.parametrize(
         "needle",
@@ -245,6 +253,13 @@ class TestStripping:
             "querySelectorAll(EDITABLE)) node.textContent = ''",
             "frame.removeAttribute(name)",
             "name.startsWith(DATA_PREFIX)",
+            json.dumps(list(snap._URL_ATTRIBUTES)),
+            "url.split('#')[0].split('?')[0]",
+            "cut.split(';')[0]",
+            "cutSrcset(value) : cutUrl(value)",
+            "NodeFilter.SHOW_COMMENT",
+            "comment.remove()",
+            "url(${quote}${cutUrl(url)}${quote})",
         ],
     )
     def test_script_applies_each_removal(self, needle):
