@@ -61,7 +61,16 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from scrapers.backends.failure_snapshot import page_location, save_failure_snapshot
 from scrapers.backends.user_agent import user_agent_for
+from scrapers.errors import (
+    LoginError,
+    PayloadError,
+    ScraperError,
+    UpstreamError,
+    log_unexpected,
+    safe_exception_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,25 +79,29 @@ logger = logging.getLogger(__name__)
 #
 # Every message is safe for `scraper_runs.error_message` (shown on the
 # dashboard): no RUT, password, token, account number, URL with ids or body.
+# See `scrapers.errors` for the shared rules.
+
+_INSTITUTION = "Santander"
+_SNAPSHOT_INSTITUTION = "santander"
 
 
-class SantanderError(RuntimeError):
+class SantanderError(ScraperError):
     """A Santander session failed in a way that cost the whole leg."""
 
 
-class SantanderBlockedError(SantanderError):
+class SantanderBlockedError(SantanderError, UpstreamError):
     """Santander's edge served its block page; never retried."""
 
 
-class SantanderLoginError(SantanderError):
+class SantanderLoginError(SantanderError, LoginError):
     """The login was rejected or never reached the private site."""
 
 
-class SantanderStepUpError(SantanderError):
+class SantanderStepUpError(SantanderError, LoginError):
     """The login asked for a second factor; the scraper cannot answer it."""
 
 
-class SantanderPayloadError(SantanderError):
+class SantanderPayloadError(SantanderError, PayloadError):
     """A response the scraper depends on had an unrecognisable shape."""
 
 
@@ -705,7 +718,10 @@ class SessionCapture:
 
 def _raise_if_blocked(page, capture: SessionCapture) -> None:
     if capture.blocked or _BLOCK_FRAGMENT in (page.url or ""):
-        raise SantanderBlockedError("Santander's edge served its block page; not retrying this run")
+        raise SantanderBlockedError(
+            "Santander's edge served its block page; not retrying this run",
+            location=page_location(page),
+        )
 
 
 def _launch_browser(playwright, headless: bool):
@@ -783,6 +799,21 @@ def _check_login_texts(page, baseline: str) -> None:
             raise SantanderLoginError("Santander rejected the RUT or password")
 
 
+def _missing_login_fields(boxes) -> list[str]:
+    """The labels of the login boxes that never became visible.
+
+    The first visible box makes the rest instant; once one is missing the
+    others get a short wait, so a dead form fails in one budget, not several.
+    """
+    missing: list[str] = []
+    for label, box in boxes:
+        try:
+            box.wait_for(state="visible", timeout=2_000 if missing else _LOGIN_FORM_TIMEOUT_MS)
+        except Exception:
+            missing.append(label)
+    return missing
+
+
 def _login(page, capture: SessionCapture, rut: str, password: str) -> None:
     """The one login attempt of a run: public site, login iframe, private site."""
     page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=_GOTO_TIMEOUT_MS)
@@ -797,29 +828,39 @@ def _login(page, capture: SessionCapture, rut: str, password: str) -> None:
     )
     if enter is None:
         _raise_if_blocked(page, capture)
-        raise SantanderLoginError("Santander login button did not appear")
+        raise SantanderLoginError(
+            "Santander login button did not appear: missing Ingresar al sitio privado",
+            stage="login",
+            location=page_location(page),
+        )
     enter.click(timeout=_CLICK_TIMEOUT_MS)
 
     frame = page.frame_locator("iframe#login-frame")
     rut_box = frame.get_by_role("textbox", name="RUT")
-    try:
-        rut_box.wait_for(state="visible", timeout=_LOGIN_FORM_TIMEOUT_MS)
-    except Exception:
+    clave_box = frame.get_by_role("textbox", name="Clave")
+    missing = _missing_login_fields((("RUT box", rut_box), ("clave box", clave_box)))
+    if missing:
         _raise_if_blocked(page, capture)
-        raise SantanderLoginError("Santander login form did not load") from None
+        raise SantanderLoginError(
+            f"Santander login form did not load: missing {' and '.join(missing)}",
+            stage="login",
+            location=page_location(page),
+        )
     try:
         rut_box.press_sequentially(rut, delay=_TYPE_DELAY_MS)
-        frame.get_by_role("textbox", name="Clave").press_sequentially(
-            password, delay=_TYPE_DELAY_MS
-        )
+        clave_box.press_sequentially(password, delay=_TYPE_DELAY_MS)
         submit = frame.get_by_role("button", name="Ingresar", exact=True)
         if submit.count() == 0:
             submit = frame.get_by_role("button", name="Ingresar")
         baseline = _login_iframe_text(page)
         submit.first.click(timeout=_CLICK_TIMEOUT_MS)
-    except Exception:
-        # Playwright's message can quote the text being typed: drop it.
-        raise SantanderLoginError("Santander login form could not be filled in") from None
+    except Exception as exc:
+        # Playwright's message can quote the text being typed: drop it, and
+        # log only the type (no traceback).
+        logger.warning("Santander: filling in the login form failed (%s)", type(exc).__name__)
+        raise SantanderLoginError(
+            "Santander login form could not be filled in", stage="login"
+        ) from None
 
     # Success is the dashboard's product list arriving (it is fired on its own
     # right after login), not a URL: a step-up screen can live on the private
@@ -841,8 +882,16 @@ def _login(page, capture: SessionCapture, rut: str, password: str) -> None:
                 _login_frame(page) is not None,
             )
             if _PRIVATE_HOST in (page.url or ""):
-                raise SantanderPayloadError("Santander dashboard did not load the product list")
-            raise SantanderLoginError("Santander login did not reach the private site")
+                raise SantanderPayloadError(
+                    "Santander dashboard did not load the product list",
+                    stage="login",
+                    location=page_location(page),
+                )
+            raise SantanderLoginError(
+                "Santander login did not reach the private site",
+                stage="login",
+                location=page_location(page),
+            )
         page.wait_for_timeout(_POLL_MS)
 
 
@@ -1044,6 +1093,9 @@ def _session_sync(rut: str, password: str, headless: bool) -> SantanderSessionRe
     capture = SessionCapture()
     with sync_playwright() as playwright:
         browser = None
+        page = None
+        stage = "launch"
+        logged_in = False
         try:
             browser = _launch_browser(playwright, headless)
             context = browser.new_context(
@@ -1057,19 +1109,32 @@ def _session_sync(rut: str, password: str, headless: bool) -> SantanderSessionRe
             capture.main_frame = page.main_frame
             page.on("request", capture.on_request)
             page.on("response", capture.on_response)
+            stage = "login"
             _login(page, capture, rut, password)
-            try:
-                return read_session(page, capture, dt.datetime.now(_SANTIAGO).date())
-            finally:
-                _logout(page)
-        except SantanderError:
+            logged_in = True
+            stage = "session"
+            return read_session(page, capture, dt.datetime.now(_SANTIAGO).date())
+        except SantanderError as exc:
+            if exc.stage is None:
+                exc.stage = stage
+            if page is not None:
+                save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
             raise
         except Exception as exc:
-            # A raw Playwright error can carry URLs and call logs; the run
-            # records only its type. The traceback stays in the local log.
-            logger.debug("Santander: session crashed", exc_info=True)
-            raise SantanderError(f"Santander session failed ({type(exc).__name__})") from None
+            # A raw Playwright error can carry URLs, call logs and typed
+            # text: the run records only its type; the traceback is logged.
+            log_unexpected(logger, _INSTITUTION, stage, exc)
+            if page is not None:
+                save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
+            raise SantanderError(
+                f"Santander session failed ({safe_exception_summary(exc)})",
+                stage=stage,
+                location=page_location(page) if page is not None else None,
+            ) from None
         finally:
+            # After the snapshot above, so it shows the failed page, not the logout.
+            if logged_in and page is not None:
+                _logout(page)
             if browser is not None:
                 try:
                     browser.close()
