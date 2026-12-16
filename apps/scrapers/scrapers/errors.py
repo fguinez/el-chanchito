@@ -118,6 +118,8 @@ def safe_location(raw: str | None) -> str | None:
     text = text.split(";", 1)[0]
     # The host (first segment unless it is an API path) is never an id.
     host, *path = text.split("/")
+    # A scheme-less "host:8443/path" parses with no netloc: drop the port here.
+    host = re.sub(r":\d+$", "", host)
     text = "/".join(
         [host]
         + [_ID_PLACEHOLDER if segment and _is_id_segment(segment) else segment for segment in path]
