@@ -72,8 +72,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from urllib.parse import urlsplit
 
+from scrapers.backends.failure_snapshot import page_location, save_failure_snapshot
 from scrapers.backends.percent import parse_percent
 from scrapers.backends.user_agent import user_agent_for
+from scrapers.errors import LoginError, ScraperError, log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
 
@@ -82,13 +84,17 @@ logger = logging.getLogger(__name__)
 #
 # Every message is safe for `scraper_runs.error_message` (shown on the
 # dashboard): no RUT, clave, token, card number, URL with ids or figures.
+# See `scrapers.errors` for the shared rules.
+
+_INSTITUTION = "Banco Falabella"
+_SNAPSHOT_INSTITUTION = "banco_falabella"
 
 
-class BancoFalabellaError(RuntimeError):
+class BancoFalabellaError(ScraperError):
     """A Banco Falabella session failed in a way that cost the whole leg."""
 
 
-class BancoFalabellaLoginError(BancoFalabellaError):
+class BancoFalabellaLoginError(BancoFalabellaError, LoginError):
     """The login was rejected or never reached the private site."""
 
 
@@ -1079,7 +1085,11 @@ def _open_login_panel(page) -> None:
         _LOGIN_FORM_TIMEOUT_MS,
     )
     if button is None:
-        raise BancoFalabellaLoginError("Banco Falabella login button did not appear")
+        raise BancoFalabellaLoginError(
+            "Banco Falabella login button did not appear",
+            stage="login",
+            location=page_location(page),
+        )
     button.click(timeout=_CLICK_TIMEOUT_MS)
 
 
@@ -1104,8 +1114,15 @@ def _login(page, rut: str, password: str) -> None:
         ),
         _LOGIN_FORM_TIMEOUT_MS,
     )
-    if rut_box is None or clave_box is None:
-        raise BancoFalabellaLoginError("Banco Falabella login form did not load")
+    missing = [
+        label for label, box in (("RUT box", rut_box), ("clave box", clave_box)) if box is None
+    ]
+    if missing:
+        raise BancoFalabellaLoginError(
+            f"Banco Falabella login form did not load: missing {' and '.join(missing)}",
+            stage="login",
+            location=page_location(page),
+        )
 
     try:
         rut_box.press_sequentially(rut, delay=_TYPE_DELAY_MS)
@@ -1115,7 +1132,7 @@ def _login(page, rut: str, password: str) -> None:
     except Exception:
         # Playwright's message can quote the text being typed: drop it.
         raise BancoFalabellaLoginError(
-            "Banco Falabella login form could not be filled in"
+            "Banco Falabella login form could not be filled in", stage="login"
         ) from None
 
     try:
@@ -1127,9 +1144,13 @@ def _login(page, rut: str, password: str) -> None:
     except Exception:
         marker = _find_marker(_body_text(page), _LOGIN_ERROR_MARKERS)
         if marker is not None:
-            raise BancoFalabellaLoginError("Banco Falabella rejected the RUT or clave") from None
+            raise BancoFalabellaLoginError(
+                "Banco Falabella rejected the RUT or clave", stage="login"
+            ) from None
         raise BancoFalabellaLoginError(
-            "Banco Falabella login did not reach the private site"
+            "Banco Falabella login did not reach the private site",
+            stage="login",
+            location=page_location(page),
         ) from None
     logger.info("Banco Falabella login successful")
 
@@ -1781,6 +1802,9 @@ def _session_sync(rut: str, password: str, headless: bool) -> FalabellaSession:
 
     with sync_playwright() as playwright:
         browser = None
+        page = None
+        stage = "launch"
+        logged_in = False
         try:
             browser = _launch_browser(playwright, headless)
             context = browser.new_context(
@@ -1791,21 +1815,32 @@ def _session_sync(rut: str, password: str, headless: bool) -> FalabellaSession:
             )
             context.add_init_script(_WEBDRIVER_MASK_JS)
             page = context.new_page()
+            stage = "login"
             _login(page, rut, password)
-            try:
-                return read_session(page)
-            finally:
-                _logout(page)
-        except BancoFalabellaError:
+            logged_in = True
+            stage = "session"
+            return read_session(page)
+        except BancoFalabellaError as exc:
+            if exc.stage is None:
+                exc.stage = stage
+            if page is not None:
+                save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
             raise
         except Exception as exc:
-            # A raw Playwright error can carry URLs and call logs; the run
-            # records only its type. The traceback stays in the local log.
-            logger.debug("Banco Falabella: session crashed", exc_info=True)
+            # A raw Playwright error can carry URLs, call logs and typed
+            # text: the run records only its type; the traceback is logged.
+            log_unexpected(logger, _INSTITUTION, stage, exc)
+            if page is not None:
+                save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
             raise BancoFalabellaError(
-                f"Banco Falabella session failed ({type(exc).__name__})"
+                f"Banco Falabella session failed ({safe_exception_summary(exc)})",
+                stage=stage,
+                location=page_location(page) if page is not None else None,
             ) from None
         finally:
+            # After the snapshot above, so it shows the failed page, not the logout.
+            if logged_in and page is not None:
+                _logout(page)
             if browser is not None:
                 try:
                     browser.close()
