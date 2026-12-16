@@ -1532,14 +1532,26 @@ class TestFailureDiagnostics:
         assert "clave box failed (RuntimeError)" in caplog.text
         assert all(record.exc_info is None for record in caplog.records)
 
+    @staticmethod
+    def _login_state_page(state=None, error=None):
+        """A /login tab whose bounded login-state read returns `state` or raises."""
+        calls = []
+
+        class _StatePage(_SignedOutPage):
+            def evaluate(self, js):
+                raise AssertionError("page.evaluate has no timeout")
+
+            def wait_for_function(self, js, *, timeout):
+                calls.append(timeout)
+                if error is not None:
+                    raise error
+                return SimpleNamespace(json_value=lambda: state, dispose=lambda: None)
+
+        return _StatePage(), calls
+
     def test_an_unsent_login_names_what_held_it_and_where(self, monkeypatch):
         monkeypatch.setattr(web, "_autofill_and_submit", lambda *args: False)
-
-        class _NoTokenPage(_SignedOutPage):
-            def evaluate(self, js):
-                return 0
-
-        page = _NoTokenPage()
+        page, _ = self._login_state_page({"token": False, "enabled": True})
 
         with pytest.raises(web.BciLiderSignInRequired) as info:
             web._login_via_autofill(page, None, None, time.monotonic() - 1)
@@ -1560,6 +1572,123 @@ class TestFailureDiagnostics:
 
         assert "no clave box" in str(info.value)
         assert info.value.stage == "login"
+
+    def test_an_unsent_login_can_blame_a_disabled_ingresar(self):
+        page, calls = self._login_state_page({"token": True, "enabled": False})
+
+        assert web._unsent_login_reason(page) == "Ingresar stayed disabled"
+        assert calls == [web._LOGIN_STATE_TIMEOUT_MS]
+
+    @pytest.mark.parametrize("state", [{"token": True, "enabled": True}, None])
+    def test_a_ready_or_unreadable_form_names_no_reason(self, state):
+        page, _ = self._login_state_page(state)
+
+        assert web._unsent_login_reason(page) is None
+
+    def test_a_hung_page_bounds_the_reason_and_never_raises(self):
+        page, calls = self._login_state_page(error=TimeoutError(_RAW_TEXT))
+
+        assert web._unsent_login_reason(page) is None
+        assert calls == [web._LOGIN_STATE_TIMEOUT_MS]
+
+    def test_a_login_failure_off_the_login_page_takes_no_snapshot(self, monkeypatch, snapshots):
+        """At login the tab may already be signed in to another account."""
+        import contextlib
+
+        import playwright.sync_api
+
+        page = SimpleNamespace(
+            url="https://www.liderbciserviciosfinancieros.cl/private-home/my-card"
+        )
+        monkeypatch.setattr(
+            playwright.sync_api, "sync_playwright", lambda: contextlib.nullcontext(object())
+        )
+        monkeypatch.setattr(web, "_connect_cdp", lambda *args, **kwargs: object())
+        monkeypatch.setattr(web, "_find_page_matching", lambda browser, needle: page)
+
+        def ensure(*args):
+            raise web.BciLiderSessionError("synthetic")
+
+        monkeypatch.setattr(web, "_ensure_logged_in", ensure)
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            web._scrape_over_cdp("http://localhost:9222", None, None)
+
+        assert snapshots == []
+        assert info.value.stage == "login"
+
+    @pytest.mark.parametrize(
+        ("url", "allowed"),
+        [
+            ("https://www.liderbciserviciosfinancieros.cl/login?next=x", True),
+            ("https://www.liderbciserviciosfinancieros.cl/private-home", False),
+            ("https://example.invalid/?next=/login", False),
+            ("", False),
+        ],
+    )
+    def test_the_login_stage_snapshots_only_the_login_page(self, url, allowed):
+        page = SimpleNamespace(url=url)
+
+        assert web._may_snapshot(page, "login") is allowed
+        assert web._may_snapshot(page, "account") is False
+        assert web._may_snapshot(page, "session") is True
+
+    def test_a_tab_lost_after_the_clave_was_sent_is_marked_submitted(self, monkeypatch, caplog):
+        monkeypatch.setattr(web, "_autofill_and_submit", lambda *args: True)
+
+        class _ClosingPage(_SignedOutPage):
+            def wait_for_timeout(self, ms):
+                raise RuntimeError(_RAW_TEXT)
+
+        with caplog.at_level("INFO"), pytest.raises(web.BciLiderSessionError) as info:
+            web._login_via_autofill(_ClosingPage(), None, None, time.monotonic() + 60)
+
+        assert info.value.submitted is True
+        assert not isinstance(info.value, SignInRequired)
+        assert info.value.stage == "login"
+        assert "(RuntimeError)" in str(info.value)
+        assert "token" not in str(info.value) and "ws://" not in str(info.value)
+
+    def test_a_tab_lost_before_any_clave_was_sent_propagates_as_is(self, monkeypatch):
+        monkeypatch.setattr(web, "_autofill_and_submit", lambda *args: False)
+        lost = RuntimeError("synthetic")
+
+        class _ClosingPage(_SignedOutPage):
+            def wait_for_timeout(self, ms):
+                raise lost
+
+        with pytest.raises(RuntimeError) as info:
+            web._login_via_autofill(_ClosingPage(), None, None, time.monotonic() + 60)
+
+        assert info.value is lost
+
+    def test_the_session_wrapper_keeps_the_submitted_fact(self, monkeypatch, snapshots):
+        sent = web.BciLiderSessionError("synthetic", submitted=True, stage="login")
+
+        def ensure(*args):
+            raise sent
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            self._drive(monkeypatch, ensure=ensure)
+
+        assert info.value is sent and info.value.submitted is True
+
+    def test_a_sent_clave_is_never_retried_whatever_the_error(self, monkeypatch):
+        monkeypatch.setattr(web.real_chrome, "port_in_use", lambda port: False)
+        calls = []
+        sent = web.BciLiderSessionError("synthetic", submitted=True)
+
+        def fake_once(port, cdp_url, rut, password, offscreen):
+            calls.append(offscreen)
+            raise sent
+
+        monkeypatch.setattr(web, "_scrape_managed_once", fake_once)
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            web._scrape_managed_sync(None, None)
+
+        assert info.value is sent
+        assert calls == [True]
 
     @pytest.mark.parametrize(
         ("cdp_url", "label"),

@@ -429,7 +429,23 @@ class BciLiderWebError(ScraperError):
 
 
 class BciLiderSessionError(ScraperError):
-    """Raised when the debuggable Chrome is unreachable or sign-in didn't complete."""
+    """Raised when the debuggable Chrome is unreachable or sign-in didn't complete.
+
+    `submitted` is True once this run sent the clave, whatever happened next
+    (a rejection, a closed tab): sending it again in the same run would only
+    push toward the bank's lockout, so the managed retry never does.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        submitted: bool = False,
+        stage: str | None = None,
+        location: str | None = None,
+    ) -> None:
+        super().__init__(message, stage=stage, location=location)
+        self.submitted = submitted
 
 
 class BciLiderAccountMismatch(BciLiderSessionError):
@@ -455,20 +471,8 @@ _ACCOUNT_FORMAT_MESSAGE = (
 class BciLiderSignInRequired(BciLiderSessionError, SignInRequired):
     """Chrome was reachable but the portal stayed signed out: a human must sign in.
 
-    `submitted` is True when the clave was sent and the portal rejected it, so
-    sending it again in the same run would only push toward the bank's lockout.
+    `submitted` is True when the clave was sent and the portal rejected it.
     """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        submitted: bool = False,
-        stage: str | None = None,
-        location: str | None = None,
-    ) -> None:
-        super().__init__(message, stage=stage, location=location)
-        self.submitted = submitted
 
 
 def _first_visible(page, selectors: list[str], timeout: int = 5000):
@@ -1112,10 +1116,24 @@ def _login_via_autofill(page, rut: str | None, password: str | None, deadline: f
     if "/login" not in (page.url or ""):
         page.goto(LOGIN_URL, timeout=LOGIN_TIMEOUT, wait_until="domcontentloaded")
     submitted = _autofill_and_submit(page, rut, password, deadline)
-    while time.monotonic() < deadline:
-        if "/private-home" in page.url:
-            return
-        page.wait_for_timeout(1000)
+    try:
+        while time.monotonic() < deadline:
+            if "/private-home" in page.url:
+                return
+            page.wait_for_timeout(1000)
+    except Exception as exc:
+        if not submitted:
+            raise
+        # The tab or Chrome went away after the clave was sent: record that, so
+        # no wrapper or retry sends it again this run.
+        log_unexpected(logger, _LOG_NAME, "login", exc)
+        raise BciLiderSessionError(
+            f"BciLider sign-in was cut off after the clave was sent "
+            f"({safe_exception_summary(exc)}); it is not sent again this run.",
+            submitted=True,
+            stage="login",
+            location=page_location(page),
+        ) from None
     where = page_location(page)
     if submitted:
         # Whatever the portal shows now (the form, an error modal, a lock page), the
@@ -1146,16 +1164,39 @@ def _login_via_autofill(page, rut: str | None, password: str | None, deadline: f
     )
 
 
+# Always truthy, so `wait_for_function` returns it at once; Playwright bounds
+# that call in its driver, unlike `page.evaluate`.
+_LOGIN_STATE_JS = (
+    "() => { const el = document.querySelector("
+    '\'input[name="cf-turnstile-response"],textarea[name="cf-turnstile-response"]\');'
+    " const b = [...document.querySelectorAll('button')]"
+    ".find(x => /ingresar/i.test(x.textContent || ''));"
+    " return {token: el ? (el.value || '').length > 0 : false,"
+    " enabled: b ? !b.disabled : false}; }"
+)
+_LOGIN_STATE_TIMEOUT_MS = 2000
+
+
 def _unsent_login_reason(page) -> str | None:
     """What kept a visible login form from being submitted, read without
     touching the page: the Turnstile token or an enabled Ingresar; None when
-    it can't be told."""
+    it can't be told. Bounded, and never raises."""
     try:
-        if not page.evaluate(_TURNSTILE_TOKEN_JS):
-            return "no Cloudflare Turnstile token"
+        handle = page.wait_for_function(_LOGIN_STATE_JS, timeout=_LOGIN_STATE_TIMEOUT_MS)
+        try:
+            state = handle.json_value()
+        finally:
+            try:
+                handle.dispose()
+            except Exception:
+                pass
     except Exception:
         return None
-    if not _submit_enabled(page):
+    if not isinstance(state, dict):
+        return None
+    if not state.get("token"):
+        return "no Cloudflare Turnstile token"
+    if not state.get("enabled"):
         return "Ingresar stayed disabled"
     return None
 
@@ -1244,6 +1285,20 @@ def _connect_cdp(
         ) from exc
 
 
+def _may_snapshot(page, stage: str) -> bool:
+    """Whether a failure at `stage` may capture `page`: never at the account
+    check, and at login only on the login page, so a tab signed in to another
+    account is never captured."""
+    if stage == "account":
+        return False
+    if stage != "login":
+        return True
+    try:
+        return "/login" in urlparse(page.url or "").path
+    except Exception:
+        return False
+
+
 def _scrape_over_cdp(
     cdp_url: str,
     rut: str | None,
@@ -1260,8 +1315,9 @@ def _scrape_over_cdp(
     is the managed profile (None in reuse mode), tied to `rut` once verified.
 
     A failure saves a snapshot of the tab (screenshot and DOM read only, so the
-    user's Chrome is left as it was), except at the account check: a tab of
-    another account is never captured. An unexpected exception is logged once
+    user's Chrome is left as it was), except at the account check or off the
+    login page at login (`_may_snapshot`): a tab of another account is never
+    captured. An unexpected exception is logged once
     and recorded by type only, as a `BciLiderSessionError`.
     """
     from playwright.sync_api import sync_playwright
@@ -1312,7 +1368,7 @@ def _scrape_over_cdp(
                 failed_at = getattr(exc, "stage", None) or stage
                 if page is not None:
                     location = page_location(page)
-                    if failed_at != "account":
+                    if _may_snapshot(page, failed_at):
                         save_failure_snapshot(page, INSTITUTION, failed_at)
                 raise
             # Do NOT close the browser here: in reuse mode it's the user's live
@@ -1360,21 +1416,20 @@ def _scrape_managed_sync(rut: str | None, password: str | None) -> BciLiderCardR
     _prepare_profile(rut)
     # Prefer an off-screen window (no flash); if that misbehaves, fall back once to a
     # normal visible window, which is the most reliable. `terminate_chrome` waits
-    # for exit, so the port is free again before the fallback launch. A clave the
-    # portal already rejected is never resent: that would push toward a lockout.
+    # for exit, so the port is free again before the fallback launch. A clave this
+    # run already sent is never resent: that would push toward a lockout.
     # A tab of another account resets the profile (that Chrome has exited by
     # then) and the fallback signs in on a fresh one.
     try:
         return _scrape_managed_once(port, cdp_url, rut, password, offscreen=True)
-    except BciLiderSignInRequired as exc:
-        if exc.submitted:
-            raise
-        first_error: Exception = exc
     except BciLiderAccountFormatError:
         raise
-    except BciLiderAccountMismatch as exc:
-        _reset_profile()
-        first_error = exc
+    except BciLiderSessionError as exc:
+        if exc.submitted:
+            raise
+        if isinstance(exc, BciLiderAccountMismatch):
+            _reset_profile()
+        first_error: Exception = exc
     except Exception as exc:
         first_error = exc
     logger.warning(
