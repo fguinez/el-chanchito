@@ -29,6 +29,13 @@ from scrapers.base import ProductRef, ScrapedExchangeRate, ScrapedProduct, SignI
 from scrapers.institutions import bci_lider as bci_lider_mod
 from scrapers.institutions.bci_lider import BciLiderScraper
 
+
+@pytest.fixture(autouse=True)
+def _failure_snapshots_in_tmp(tmp_path, monkeypatch):
+    """No test writes a failure snapshot into the checkout's local/."""
+    monkeypatch.setenv("SCRAPER_FAILURE_DIR", str(tmp_path / "scraper-failures"))
+
+
 # Synthetic "Saldos de tu tarjeta" page text (Autorizado/Utilizado/Disponible).
 SALDOS_TEXT = """Lider Bci Tradicional
 Tarjeta N° XXXX XXXX XXXX 1234
@@ -1391,3 +1398,236 @@ class TestLoginProfileMarker:
 
         assert answers == []
         assert web.session_account.marker_path(profile).exists()
+
+
+# A raw Playwright-style message: a URL with a token, a websocket and a call log.
+_RAW_TEXT = (
+    "synthetic raw text https://example.invalid/private-home?token=secret "
+    "ws://127.0.0.1:9222/devtools/browser/synthetic Call log: waiting"
+)
+
+
+class TestFailureDiagnostics:
+    """Run messages carry only our own text; tracebacks go to the log once;
+    a failing tab is snapshotted read-only, never one of another account."""
+
+    @pytest.fixture
+    def snapshots(self, monkeypatch):
+        taken = []
+        monkeypatch.setattr(
+            web,
+            "save_failure_snapshot",
+            lambda page, institution, stage: taken.append((page, institution, stage)),
+        )
+        return taken
+
+    @staticmethod
+    def _drive(monkeypatch, *, ensure=None, verdict="match", read=None, connect=None):
+        import contextlib
+
+        import playwright.sync_api
+
+        page = SimpleNamespace(url="https://www.liderbciserviciosfinancieros.cl/login?next=x")
+        monkeypatch.setattr(
+            playwright.sync_api, "sync_playwright", lambda: contextlib.nullcontext(object())
+        )
+        monkeypatch.setattr(web, "_connect_cdp", connect or (lambda *args, **kwargs: object()))
+        monkeypatch.setattr(web, "_find_page_matching", lambda browser, needle: page)
+        monkeypatch.setattr(web, "_ensure_logged_in", ensure or (lambda *args: True))
+        monkeypatch.setattr(web, "_account_check", lambda page, rut: verdict)
+        monkeypatch.setattr(web, "_read_card", read or (lambda *args: None))
+        return web._scrape_over_cdp("http://localhost:9222", "00.000.000-0", "synthetic-clave")
+
+    def test_a_login_failure_snapshots_the_login_stage(self, monkeypatch, snapshots):
+        def ensure(*args):
+            raise web.BciLiderSignInRequired("Run `make bci-lider-login`.")
+
+        with pytest.raises(web.BciLiderSignInRequired) as info:
+            self._drive(monkeypatch, ensure=ensure)
+
+        assert [stage for _, institution, stage in snapshots] == ["login"]
+        assert snapshots[0][1] == "bci_lider"
+        assert info.value.stage == "login"
+        assert info.value.location == "www.liderbciserviciosfinancieros.cl/login"
+        assert "make bci-lider-login" in str(info.value)[:120]
+
+    def test_a_crash_records_only_its_type_and_logs_the_traceback(
+        self, monkeypatch, snapshots, caplog
+    ):
+        def read(*args):
+            raise ValueError(_RAW_TEXT)
+
+        with caplog.at_level("INFO"), pytest.raises(web.BciLiderSessionError) as info:
+            self._drive(monkeypatch, read=read)
+
+        assert str(info.value) == (
+            "BciLider session failed (ValueError) "
+            "(stage: session; at www.liderbciserviciosfinancieros.cl/login)"
+        )
+        assert info.value.__cause__ is None and info.value.__suppress_context__
+        assert not isinstance(info.value, SignInRequired)
+        assert [stage for _, _, stage in snapshots] == ["session"]
+        crash = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
+        assert len(crash) == 1
+        assert crash[0].levelname == "WARNING" and crash[0].exc_info
+
+    @pytest.mark.parametrize("verdict", ["mismatch", "unknown"])
+    def test_a_tab_of_another_account_is_never_snapshotted(self, monkeypatch, snapshots, verdict):
+        monkeypatch.setattr(web, "_ACCOUNT_SETTLE_S", 0)
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            self._drive(monkeypatch, ensure=lambda *args: False, verdict=verdict)
+
+        assert snapshots == []
+        assert info.value.stage == "account"
+        assert "00" not in str(info.value)
+
+    def test_an_unreachable_chrome_takes_no_snapshot(self, monkeypatch, snapshots):
+        def connect(*args, **kwargs):
+            raise web.BciLiderSessionError("Could not reach the Chrome debug port.")
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            self._drive(monkeypatch, connect=connect)
+
+        assert snapshots == []
+        assert info.value.stage == "connect"
+        assert info.value.location is None
+
+    def test_a_failed_movements_read_is_a_type_only_warning(self, monkeypatch, snapshots, caplog):
+        page = object()
+        monkeypatch.setattr(web, "_read_balances", lambda page: [])
+
+        def movements(page):
+            raise RuntimeError(_RAW_TEXT)
+
+        monkeypatch.setattr(web, "_read_movements", movements)
+        monkeypatch.setattr(web, "_read_billing_into", lambda *args: None)
+        result = BciLiderCardResult()
+
+        with caplog.at_level("INFO"):
+            web._read_card(page, result)
+
+        assert "BciLider: movements failed (RuntimeError)" in result.warnings
+        assert not any("token" in w or "ws://" in w for w in result.warnings)
+        assert snapshots == [(page, "bci_lider", "movements")]
+        crash = [r for r in caplog.records if "unexpected RuntimeError" in r.getMessage()]
+        assert len(crash) == 1 and crash[0].levelname == "WARNING" and crash[0].exc_info
+
+    def test_a_typing_failure_logs_its_type_only(self, monkeypatch, caplog):
+        clave = "synthetic-clave-0000"
+
+        def typing(page, selectors, value, timeout):
+            if value == clave:
+                raise RuntimeError(f"press_sequentially failed typing {value!r}")
+            return True
+
+        monkeypatch.setattr(web, "_fill_by_keystrokes", typing)
+        page = SimpleNamespace(evaluate=lambda js: 0, wait_for_timeout=lambda ms: None)
+
+        with caplog.at_level("DEBUG"):
+            submitted = web._autofill_and_submit(page, "00.000.000-0", clave, time.monotonic())
+
+        assert submitted is False
+        assert clave not in caplog.text
+        assert "clave box failed (RuntimeError)" in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+
+    def test_an_unsent_login_names_what_held_it_and_where(self, monkeypatch):
+        monkeypatch.setattr(web, "_autofill_and_submit", lambda *args: False)
+
+        class _NoTokenPage(_SignedOutPage):
+            def evaluate(self, js):
+                return 0
+
+        page = _NoTokenPage()
+
+        with pytest.raises(web.BciLiderSignInRequired) as info:
+            web._login_via_autofill(page, None, None, time.monotonic() - 1)
+
+        message = str(info.value)
+        assert "make bci-lider-login" in message[:120]
+        assert "Never submitted: no Cloudflare Turnstile token." in message
+        assert message.endswith("(stage: login; at example.invalid/login)")
+        assert info.value.submitted is False
+
+    def test_a_login_page_without_its_form_names_the_missing_box(self, monkeypatch):
+        monkeypatch.setattr(web, "_autofill_and_submit", lambda *args: False)
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            web._login_via_autofill(
+                _SignedOutPage(login_form=False), None, None, time.monotonic() - 1
+            )
+
+        assert "no clave box" in str(info.value)
+        assert info.value.stage == "login"
+
+    @pytest.mark.parametrize(
+        ("cdp_url", "label"),
+        [
+            ("http://localhost:9222", "http://localhost:9222"),
+            ("ws://127.0.0.1:9222/devtools/browser/synthetic-id", "127.0.0.1:9222"),
+            ("http://localhost:9222/json?token=secret", "localhost:9222"),
+        ],
+    )
+    def test_the_debug_port_message_never_carries_a_websocket_path(
+        self, monkeypatch, cdp_url, label
+    ):
+        def unreachable(playwright, cdp_url, *, deadline, process=None):
+            raise web.real_chrome.ChromeUnreachableError("synthetic")
+
+        monkeypatch.setattr(web.real_chrome, "connect_over_cdp", unreachable)
+
+        with pytest.raises(web.BciLiderSessionError) as info:
+            web._connect_cdp(object(), cdp_url, deadline=123.0)
+
+        assert f"debug port {label}." in str(info.value)
+        assert "devtools" not in str(info.value) and "token" not in str(info.value)
+
+    def test_the_managed_retry_logs_no_raw_text(self, monkeypatch, caplog):
+        monkeypatch.setattr(web.real_chrome, "port_in_use", lambda port: False)
+        outcomes = [RuntimeError(_RAW_TEXT), "result"]
+
+        def fake_once(port, cdp_url, rut, password, offscreen):
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        monkeypatch.setattr(web, "_scrape_managed_once", fake_once)
+
+        with caplog.at_level("INFO"):
+            assert web._scrape_managed_sync(None, None) == "result"
+
+        assert "off-screen Chrome scrape failed (RuntimeError)" in caplog.text
+        assert "token" not in caplog.text and "ws://" not in caplog.text
+
+    def test_a_kept_sign_in_error_drops_the_retry_chain(self, monkeypatch, caplog):
+        monkeypatch.setattr(web.real_chrome, "port_in_use", lambda port: False)
+        unsent = web.BciLiderSignInRequired("Run `make bci-lider-login`.")
+        outcomes = [unsent, RuntimeError(_RAW_TEXT)]
+
+        def fake_once(port, cdp_url, rut, password, offscreen):
+            raise outcomes.pop(0)
+
+        monkeypatch.setattr(web, "_scrape_managed_once", fake_once)
+
+        with caplog.at_level("INFO"), pytest.raises(web.BciLiderSignInRequired) as info:
+            web._scrape_managed_sync(None, None)
+
+        assert info.value is unsent
+        assert info.value.__cause__ is None
+        assert "visible-window retry failed too (RuntimeError)" in caplog.text
+        assert "token" not in caplog.text
+
+    def test_the_institution_logs_no_traceback_of_a_failed_scrape(self, monkeypatch, caplog):
+        async def failing(rut=None, password=None, cdp_url=None):
+            raise web.BciLiderSessionError("synthetic")
+
+        monkeypatch.setattr(bci_lider_mod, "scrape_card", failing)
+
+        with caplog.at_level("INFO"), pytest.raises(web.BciLiderSessionError):
+            asyncio.run(BciLiderScraper().scrape_transactions())
+
+        records = [r for r in caplog.records if r.name == bci_lider_mod.logger.name]
+        assert [r.getMessage() for r in records] == ["BciLider scrape failed: BciLiderSessionError"]
+        assert records[0].exc_info is None

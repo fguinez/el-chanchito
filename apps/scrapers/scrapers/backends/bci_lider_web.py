@@ -76,7 +76,9 @@ from scrapers.backends.bci_lider_billing import (
     billing_metrics,
     read_billing,
 )
+from scrapers.backends.failure_snapshot import page_location, save_failure_snapshot
 from scrapers.base import ScrapedExchangeRate, ScrapedProduct, SignInRequired
+from scrapers.errors import ScraperError, log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +88,8 @@ BALANCES_URL = "https://www.liderbciserviciosfinancieros.cl/private-home/my-card
 MOVEMENTS_URL = "https://www.liderbciserviciosfinancieros.cl/private-home/my-card/movements"
 
 INSTITUTION = "bci_lider"
+# The name the logs use (`INSTITUTION` names the failure snapshots).
+_LOG_NAME = "BciLider"
 
 # apps/scrapers/, resolved from this file so cwd doesn't matter.
 _APP_DIR = Path(__file__).resolve().parents[2]
@@ -416,11 +420,15 @@ class BciLiderCardResult:
 _REUSE_HINT = f"then set {CDP_URL_ENV} so scrapes reuse that Chrome."
 
 
-class BciLiderWebError(RuntimeError):
+# Every message below is safe for `scraper_runs.error_message`: no RUT, clave,
+# account id, Chrome path, CDP websocket URL or figure. See `scrapers.errors`.
+
+
+class BciLiderWebError(ScraperError):
     """Raised when the Lider Bci web session hits an unexpected page/layout."""
 
 
-class BciLiderSessionError(RuntimeError):
+class BciLiderSessionError(ScraperError):
     """Raised when the debuggable Chrome is unreachable or sign-in didn't complete."""
 
 
@@ -451,8 +459,15 @@ class BciLiderSignInRequired(BciLiderSessionError, SignInRequired):
     sending it again in the same run would only push toward the bank's lockout.
     """
 
-    def __init__(self, message: str, *, submitted: bool = False) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        submitted: bool = False,
+        stage: str | None = None,
+        location: str | None = None,
+    ) -> None:
+        super().__init__(message, stage=stage, location=location)
         self.submitted = submitted
 
 
@@ -671,8 +686,9 @@ def _prepare_profile(rut: str | None) -> None:
     _reset_profile()
 
 
-def _fill_by_keystrokes(page, selectors: list[str], value: str, timeout: int) -> None:
-    """Type `value` into the first matching field with real keystrokes.
+def _fill_by_keystrokes(page, selectors: list[str], value: str, timeout: int) -> bool:
+    """Type `value` into the first matching field with real keystrokes; False
+    when no field matched.
 
     `.fill()` sets the DOM value without driving Angular's reactive form or the
     RUT input mask, leaving the form model empty and Ingresar inert; typing
@@ -680,11 +696,12 @@ def _fill_by_keystrokes(page, selectors: list[str], value: str, timeout: int) ->
     """
     field = _first_visible(page, selectors, timeout=timeout)
     if field is None:
-        return
+        return False
     field.click()
     field.fill("")  # clear any prior value before typing
     field.press_sequentially(value, delay=60)
     field.press("Tab")  # blur triggers Angular validation
+    return True
 
 
 def _submit_enabled(page) -> bool:
@@ -708,14 +725,20 @@ def _autofill_and_submit(page, rut: str | None, password: str | None, deadline: 
     ticks the "Verifique que es un ser humano" check; we never tick it ourselves.
     If it never clears, we never submit (the caller then times out) and return False.
     """
+    box = "RUT box"
     try:
-        if rut:
-            _fill_by_keystrokes(page, _RUT_SELECTORS, rut, timeout=15000)
-        if password:
-            _fill_by_keystrokes(page, _PASSWORD_SELECTORS, password, timeout=8000)
-    except Exception:
+        if rut and not _fill_by_keystrokes(page, _RUT_SELECTORS, rut, timeout=15000):
+            logger.info("BciLider: no RUT box on the login page (%s)", page_location(page))
+        box = "clave box"
+        if password and not _fill_by_keystrokes(page, _PASSWORD_SELECTORS, password, timeout=8000):
+            logger.info("BciLider: no clave box on the login page (%s)", page_location(page))
+    except Exception as exc:
+        # Its text and traceback can quote the keystrokes being typed: the
+        # type alone is logged, never `exc_info`.
         logger.info(
-            "BciLider: autofill hit an issue; finish the login in the window", exc_info=True
+            "BciLider: typing into the %s failed (%s); finish the login in the window",
+            box,
+            type(exc).__name__,
         )
 
     while time.monotonic() < deadline:
@@ -1020,8 +1043,11 @@ def _read_card(page, result: BciLiderCardResult, browser=None, rut: str | None =
     try:
         result.movements = _read_movements(page)
     except Exception as exc:
-        logger.exception("BciLider: movements leg failed")
-        result.warnings.append(f"BciLider: movements failed: {exc}")
+        # Raw Playwright text can carry URLs and call logs: the run's warning
+        # keeps the type; the traceback goes to the local log.
+        log_unexpected(logger, _LOG_NAME, "movements", exc)
+        save_failure_snapshot(page, INSTITUTION, "movements")
+        result.warnings.append(f"BciLider: movements failed ({safe_exception_summary(exc)})")
     reacquire = (lambda: _live_portal_tab(browser, page, rut)) if browser is not None else None
     _read_billing_into(page, result, reacquire)
 
@@ -1040,8 +1066,8 @@ def _live_portal_tab(browser, failed=None, rut: str | None = None):
         if not browser.is_connected():
             return None
         pages = [page for context in browser.contexts for page in context.pages]
-    except Exception:
-        logger.info("BciLider: could not look for a live portal tab", exc_info=True)
+    except Exception as exc:
+        logger.info("BciLider: could not look for a live portal tab (%s)", type(exc).__name__)
         return None
     for page in pages:
         if page is failed:
@@ -1090,6 +1116,7 @@ def _login_via_autofill(page, rut: str | None, password: str | None, deadline: f
         if "/private-home" in page.url:
             return
         page.wait_for_timeout(1000)
+    where = page_location(page)
     if submitted:
         # Whatever the portal shows now (the form, an error modal, a lock page), the
         # clave already went out: never let a retry send it again.
@@ -1097,18 +1124,40 @@ def _login_via_autofill(page, rut: str | None, password: str | None, deadline: f
             "BciLider sign-in rejected: run `make bci-lider-login` (the clave may be "
             f"wrong); {_REUSE_HINT}",
             submitted=True,
+            stage="login",
+            location=where,
         )
     if not _login_form_visible(page):
         # No login form to sign in on (a maintenance or error page, or a portal too
         # slow to render it): a human sign-in would not help.
         raise BciLiderSessionError(
-            "BciLider sign-in page did not load (the portal may be down or slow); "
-            "the next run retries."
+            "BciLider sign-in page did not load: no clave box (the portal may be down "
+            "or slow); the next run retries.",
+            stage="login",
+            location=where,
         )
+    missing = _unsent_login_reason(page)
     raise BciLiderSignInRequired(
         "BciLider sign-in didn't complete: run `make bci-lider-login` (Cloudflare may "
         f"need a human to tick the check); {_REUSE_HINT}"
+        + (f" Never submitted: {missing}." if missing else ""),
+        stage="login",
+        location=where,
     )
+
+
+def _unsent_login_reason(page) -> str | None:
+    """What kept a visible login form from being submitted, read without
+    touching the page: the Turnstile token or an enabled Ingresar; None when
+    it can't be told."""
+    try:
+        if not page.evaluate(_TURNSTILE_TOKEN_JS):
+            return "no Cloudflare Turnstile token"
+    except Exception:
+        return None
+    if not _submit_enabled(page):
+        return "Ingresar stayed disabled"
+    return None
 
 
 def _login_form_visible(page) -> bool:
@@ -1152,6 +1201,20 @@ def _ensure_logged_in(page, rut: str | None, password: str | None, deadline: flo
     return False
 
 
+def _cdp_label(cdp_url: str) -> str:
+    """`cdp_url` as safe to show: a plain http(s)://host:port as is, anything
+    else (a ws:// URL with a browser id, a path or query) cut to host:port."""
+    try:
+        parts = urlparse(cdp_url)
+        port = parts.port
+    except ValueError:
+        return "(unparseable URL)"
+    host = parts.hostname or ""
+    if parts.scheme in ("http", "https") and parts.path in ("", "/") and not parts.query:
+        return f"{parts.scheme}://{host}:{port}" if port else f"{parts.scheme}://{host}"
+    return f"{host}:{port}" if port else host or "(no host)"
+
+
 def _connect_cdp(
     playwright,
     cdp_url: str,
@@ -1171,7 +1234,7 @@ def _connect_cdp(
         raise BciLiderSessionError(f"{exc} {_CHROME_EXITED_HINT}") from exc
     except real_chrome.RealChromeError as exc:
         raise BciLiderSessionError(
-            f"Could not reach the Chrome debug port {cdp_url}. In managed mode Chrome "
+            f"Could not reach the Chrome debug port {_cdp_label(cdp_url)}. In managed mode Chrome "
             "failed to start (a machine with a display is required); in reuse mode start "
             "it with `make bci-lider-login`."
         ) from exc
@@ -1191,42 +1254,79 @@ def _scrape_over_cdp(
     genuine-Chrome tab when the session has expired: that is what clears Cloudflare.
     The tab must be `rut`'s (`_verify_account`) before anything is read. `profile`
     is the managed profile (None in reuse mode), tied to `rut` once verified.
+
+    A failure saves a snapshot of the tab (screenshot and DOM read only, so the
+    user's Chrome is left as it was), except at the account check: a tab of
+    another account is never captured. An unexpected exception is logged once
+    and recorded by type only, as a `BciLiderSessionError`.
     """
     from playwright.sync_api import sync_playwright
 
     result = BciLiderCardResult()
     deadline = time.monotonic() + _LOGIN_WAIT_S
-    with sync_playwright() as playwright:
-        browser = _connect_cdp(
-            playwright, cdp_url, min(deadline, time.monotonic() + 30), process=process
-        )
-        # Prefer an already-authenticated tab (keeps its sessionStorage), else any
-        # existing tab, else a new one; then ensure it's signed in before reading.
-        page = _find_page_matching(browser, "/private-home") or _find_page_matching(
-            browser, "liderbciserviciosfinancieros"
-        )
-        if page is None:
-            context = browser.contexts[0] if browser.contexts else browser.new_context()
-            page = context.pages[0] if context.pages else context.new_page()
-        managed = profile is not None
-        signed_in_now = _ensure_logged_in(page, rut, password, deadline)
-        _confirm_account(
-            page, rut, password, deadline, signed_in_now=signed_in_now, managed=managed
-        )
-        if managed and rut:
-            session_account.write_account(profile, rut)
-        try:
-            _read_card(page, result, browser, rut)  # navigates the authenticated tab in place
-        except BciLiderSessionError:
-            # A late route-guard redirect bounced us to /login mid-read: sign in
-            # and retry once (belt-and-braces with _ensure_logged_in's probe).
-            logger.info("BciLider: session bounced mid-read; re-logging in and retrying")
-            _login_via_autofill(page, rut, password, time.monotonic() + _LOGIN_WAIT_S)
-            _verify_account(page, rut, signed_in_now=True, managed=managed)
-            result = BciLiderCardResult()
-            _read_card(page, result, browser, rut)
-        # Do NOT close the browser here: in reuse mode it's the user's live Chrome;
-        # in managed mode _scrape_managed_sync terminates the process it launched.
+    page = None
+    stage = "connect"
+    location: str | None = None
+    try:
+        with sync_playwright() as playwright:
+            try:
+                browser = _connect_cdp(
+                    playwright, cdp_url, min(deadline, time.monotonic() + 30), process=process
+                )
+                stage = "login"
+                # Prefer an already-authenticated tab (keeps its sessionStorage), else
+                # any existing tab, else a new one; then ensure it's signed in.
+                page = _find_page_matching(browser, "/private-home") or _find_page_matching(
+                    browser, "liderbciserviciosfinancieros"
+                )
+                if page is None:
+                    context = browser.contexts[0] if browser.contexts else browser.new_context()
+                    page = context.pages[0] if context.pages else context.new_page()
+                managed = profile is not None
+                signed_in_now = _ensure_logged_in(page, rut, password, deadline)
+                stage = "account"
+                _confirm_account(
+                    page, rut, password, deadline, signed_in_now=signed_in_now, managed=managed
+                )
+                if managed and rut:
+                    session_account.write_account(profile, rut)
+                stage = "session"
+                try:
+                    _read_card(page, result, browser, rut)  # navigates the tab in place
+                except BciLiderSessionError:
+                    # A late route-guard redirect bounced us to /login mid-read: sign
+                    # in and retry once (belt-and-braces with _ensure_logged_in's probe).
+                    logger.info("BciLider: session bounced mid-read; re-logging in and retrying")
+                    stage = "login"
+                    _login_via_autofill(page, rut, password, time.monotonic() + _LOGIN_WAIT_S)
+                    stage = "account"
+                    _verify_account(page, rut, signed_in_now=True, managed=managed)
+                    stage = "session"
+                    result = BciLiderCardResult()
+                    _read_card(page, result, browser, rut)
+            except Exception as exc:
+                failed_at = getattr(exc, "stage", None) or stage
+                if page is not None:
+                    location = page_location(page)
+                    if failed_at != "account":
+                        save_failure_snapshot(page, INSTITUTION, failed_at)
+                raise
+            # Do NOT close the browser here: in reuse mode it's the user's live
+            # Chrome; in managed mode _scrape_managed_sync terminates the process.
+    except ScraperError as exc:
+        if exc.stage is None:
+            exc.stage = stage
+        if exc.location is None:
+            exc.location = location
+        raise
+    except Exception as exc:
+        # Raw Playwright text can carry URLs, the CDP websocket and call logs.
+        log_unexpected(logger, _LOG_NAME, stage, exc)
+        raise BciLiderSessionError(
+            f"BciLider session failed ({safe_exception_summary(exc)})",
+            stage=stage,
+            location=location,
+        ) from None
     return result
 
 
@@ -1275,7 +1375,7 @@ def _scrape_managed_sync(rut: str | None, password: str | None) -> BciLiderCardR
         first_error = exc
     logger.warning(
         "BciLider: off-screen Chrome scrape failed (%s); retrying with a visible window",
-        first_error,
+        _safe_reason(first_error),
     )
     try:
         return _scrape_managed_once(port, cdp_url, rut, password, offscreen=False)
@@ -1283,9 +1383,14 @@ def _scrape_managed_sync(rut: str | None, password: str | None) -> BciLiderCardR
         # The retry dying for another reason (Chrome exited, connect timeout) must not
         # hide that the portal needs a sign-in: keep the run `needs_sign_in`.
         if isinstance(first_error, BciLiderSignInRequired) and not isinstance(exc, SignInRequired):
-            logger.warning("BciLider: visible-window retry failed too (%s)", exc)
-            raise first_error from exc
+            logger.warning("BciLider: visible-window retry failed too (%s)", _safe_reason(exc))
+            raise first_error from None
         raise
+
+
+def _safe_reason(exc: BaseException) -> str:
+    """An error as safe to log or show: our own message, else its type."""
+    return str(exc) if isinstance(exc, ScraperError) else safe_exception_summary(exc)
 
 
 def _scrape_managed_once(
