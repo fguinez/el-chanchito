@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { PendingBadge } from "@/components/transactions/pending-badge";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/use-debounced-value";
 import {
@@ -77,6 +78,8 @@ interface Transaction {
   currency: string;
   /** Linked to an internal transfer: listed, but left out of the totals. */
   isInternalTransfer: boolean;
+  /** A card authorization not settled yet (V055). */
+  isPending: boolean;
   notes: string | null;
   /** The merchant's own amount and currency (V054); null when not reported. */
   originalAmount: number | null;
@@ -822,6 +825,7 @@ function ExpensesView() {
                     </TableCell>
                     <TableCell>
                       {txn.description}
+                      {txn.isPending && <PendingBadge className="ml-2" />}
                       {txn.isInternalTransfer && (
                         <Badge variant="secondary" className="ml-2 text-xs">
                           Transferencia interna

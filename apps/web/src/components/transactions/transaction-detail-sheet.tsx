@@ -39,6 +39,8 @@ import { CategorySuggestionHint } from "@/components/transactions/category-sugge
 import { CATEGORY_PATH_SEPARATOR } from "@/lib/category-tree";
 import { SUGGESTIONS_ANCHOR } from "@/lib/transfer-suggestions";
 import { BILLING_STATUS_LABELS } from "@/lib/card-billing";
+import { merchantCategoryText } from "@/lib/merchant-category";
+import { PendingBadge } from "@/components/transactions/pending-badge";
 
 type LoadResult =
   | { id: string; status: "ok"; data: TransactionDetail }
@@ -250,6 +252,7 @@ function TransactionDetailBody({
         </p>
         <SheetDescription>
           {formatPlainDateEs(txn.transactionDate)}
+          {txn.isPending && <PendingBadge className="ml-2 align-middle" />}
         </SheetDescription>
       </SheetHeader>
 
@@ -337,6 +340,11 @@ function TransactionDetailBody({
                   {formatPlainDateEs(txn.billing.statementDate)}
                 </span>
               )}
+            </Field>
+          )}
+          {txn.merchantCategoryCode && (
+            <Field label="Rubro del comercio">
+              {merchantCategoryText(txn.merchantCategoryCode, txn.merchantCategoryLabel)}
             </Field>
           )}
           <Field label="Categoría">

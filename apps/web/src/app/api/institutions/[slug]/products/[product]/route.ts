@@ -68,6 +68,8 @@ export interface ProductTransaction {
   /** Linked to an internal transfer: left out of Ingresos/Gastos, still part
    *  of the balance. */
   isInternalTransfer: boolean;
+  /** A card authorization the merchant has not settled yet (V055). */
+  isPending: boolean;
   /** A credit card movement's effective billing status (lib/card-billing);
    *  null on other kinds or when nothing tells it. */
   billing: TransactionBilling | null;
@@ -164,6 +166,7 @@ export async function GET(_request: Request, { params }: Context) {
         source: transactions.source,
         externalId: transactions.externalId,
         isInternalTransfer: transactions.isInternalTransfer,
+        isPending: transactions.isPending,
         locationName: transactions.locationName,
         locationCity: transactions.locationCity,
         locationCountry: transactions.locationCountry,
@@ -227,6 +230,7 @@ export async function GET(_request: Request, { params }: Context) {
     source: t.source,
     externalId: t.externalId,
     isInternalTransfer: t.isInternalTransfer,
+    isPending: t.isPending ?? false,
     location: formatLocationText({
       name: t.locationName,
       city: t.locationCity,

@@ -36,6 +36,8 @@ from scrapers.backends.banchile_movements import (
     drop_unbilled_duplicates,
     international_statement_dates,
     is_international,
+    is_pending_authorization,
+    merchant_category_code,
     merge_locations,
     needs_detail_glosa,
     operation_id_from_detail,
@@ -118,6 +120,7 @@ def _unbilled_row(
     origen="NAC",
     ciudad="CIUDAD SINTETICA",
     pais="PAIS SINTETICO",
+    rubro="5999",
 ):
     """One unbilled row; `origen="INT"` makes it a USD row (synthetic)."""
     return {
@@ -129,7 +132,7 @@ def _unbilled_row(
         "codigoComercioTBK": tbk,
         "codigoComercioINT": "000001",
         "nombreComercio": comercio,
-        "rubroComercio": "RETAIL",
+        "rubroComercio": rubro,
         # The portal puts the country's NAME under this key.
         "codigoPaisComercio": pais,
         "ciudad": ciudad,
@@ -344,6 +347,102 @@ class TestParseUnbilled:
         payload = {"listaMovNoFactur": [_unbilled_row(), _unbilled_row(monto=2500000)]}
         assert len(parse_unbilled_movements(payload)) == 2
         assert parse_unbilled_movements({}) == []
+
+
+class TestMerchantCategoryCode:
+    """`rubroComercio` -> a four-digit MCC; 0 (an unsettled row) is no code."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("5812", "5812"),
+            (" 5812 ", "5812"),
+            ("742", "0742"),
+            (5999, "5999"),
+            ("0", None),
+            ("", None),
+            (None, None),
+            ("RETAIL", None),
+            ("12345", None),
+            ("-581", None),
+            ("\uff15\uff18\uff11\uff12", None),
+            ("\u00b2", None),
+        ],
+    )
+    def test_reads_the_code(self, raw, expected):
+        """Only one to four digits, not all zero, make a code."""
+        assert merchant_category_code(raw) == expected
+
+    def test_the_unbilled_row_carries_it(self):
+        """CLP and USD rows alike."""
+        assert parse_unbilled_movement(_unbilled_row(rubro="5812")).merchant_category_code == (
+            "5812"
+        )
+        usd = parse_unbilled_movement(_unbilled_row(monto=12.3, origen="INT", rubro="7011"))
+        assert usd.merchant_category_code == "7011"
+
+    def test_it_is_not_identity(self):
+        """A code filled in later must not re-key the charge."""
+        assert parse_unbilled_movement(_unbilled_row(rubro="0")).fingerprint == (
+            parse_unbilled_movement(_unbilled_row(rubro="5812")).fingerprint
+        )
+
+
+def _pending_row(**kwargs):
+    """An authorization not yet settled: the observed shape, every value synthetic."""
+    row = _unbilled_row(hora="11:11:11", comercio="", ciudad="", pais="", rubro="0", tbk=0)
+    row.update(codigoComercioINT="0", **kwargs)
+    return row
+
+
+class TestPendingAuthorization:
+    """A real authorization time and no merchant mark an unsettled row."""
+
+    def test_an_unsettled_authorization_is_pending(self):
+        """The movement says so and still parses as an unbilled charge."""
+        movement = parse_unbilled_movement(_pending_row())
+
+        assert movement.is_pending is True
+        assert movement.source == "card_unbilled"
+        assert movement.merchant_category_code is None
+
+    @pytest.mark.parametrize(
+        ("hora", "comercio"),
+        [
+            ("00:00:00", ""),
+            ("", ""),
+            ("11:11:11", "COMERCIO SINTETICO"),
+            ("00:00:00", "COMERCIO SINTETICO"),
+        ],
+    )
+    def test_a_settled_row_is_not_pending(self, hora, comercio):
+        """Both marks are required."""
+        assert is_pending_authorization(_unbilled_row(hora=hora, comercio=comercio)) is False
+
+    def test_a_settled_unbilled_charge_reports_not_pending(self):
+        """False, not None: the leg does report it."""
+        movement = parse_unbilled_movement(_unbilled_row(hora="00:00:00"))
+
+        assert movement.is_pending is False
+
+    def test_a_usd_authorization_is_pending_too(self):
+        movement = parse_unbilled_movement(_pending_row(origenTransaccion="INT", montoCompra=12.3))
+
+        assert (movement.currency, movement.is_pending) == ("USD", True)
+
+    def test_other_legs_do_not_say(self):
+        (billed,) = parse_billed_movements(_billed_payload([_billed_row()]))
+
+        assert billed.is_pending is None
+        assert billed.merchant_category_code is None
+
+    @pytest.mark.parametrize("monto", [-999999, 0, None])
+    def test_a_payment_or_credit_is_never_pending(self, monto):
+        """Only a charge can be an unsettled authorization."""
+        assert is_pending_authorization(_pending_row(montoCompra=monto)) is False
+
+    def test_garbage_is_not_pending(self):
+        assert is_pending_authorization(None) is False
 
 
 class TestBilledReference:
@@ -1096,6 +1195,19 @@ class TestDropUnbilledDuplicates:
 
         assert [m.source for m in kept] == ["card_billed"]
 
+    def test_the_dropped_twin_hands_over_its_merchant_category(self):
+        """Statement rows report no MCC; the unbilled reading had it."""
+        movements = [
+            replace(
+                self._card("card_unbilled", fingerprint=("fp",)), merchant_category_code="5812"
+            ),
+            self._card("card_billed", operation_id="2008 12345678"),
+        ]
+
+        (kept,) = drop_unbilled_duplicates(movements)
+
+        assert (kept.source, kept.merchant_category_code) == ("card_billed", "5812")
+
     def test_matching_is_one_to_one(self):
         """Two identical unbilled charges, one billed: one survives unbilled."""
         movements = [
@@ -1667,6 +1779,8 @@ class TestStatementSummary:
             payment_due_date=datetime.date(2026, 8, 19),
             billed_amount=999999.0,
             minimum_payment=99999.0,
+            previous_balance=999999.0,
+            payments=999999.0,
         )
 
     def test_clp_figures_are_whole_pesos(self):
@@ -1703,6 +1817,43 @@ class TestStatementSummary:
         )
         assert summary is not None
         assert (summary.billed_amount, summary.minimum_payment) == (None, None)
+
+    def test_payments_are_positive_and_a_zero_stays_zero(self):
+        """The bank signs `totalPagos` negative; no -0.0 may reach the metrics."""
+        payload = _statement_payload()
+        payload["resumen"]["totalPagos"] = 0
+
+        summary = parse_statement_summary(payload, "CLP")
+
+        assert summary is not None
+        assert str(summary.payments) == "0.0"
+
+    def test_a_positive_payments_total_stays_positive(self):
+        payload = _statement_payload()
+        payload["resumen"]["totalPagos"] = 999999.0
+
+        summary = parse_statement_summary(payload, "CLP")
+
+        assert summary is not None
+        assert summary.payments == 999999.0
+
+    def test_the_national_statement_reports_no_transfer(self):
+        payload = _statement_payload()
+        payload["resumen"]["traspasoMonedaNac"] = 999999.0
+
+        summary = parse_statement_summary(payload, "CLP")
+
+        assert summary is not None
+        assert summary.transferred_to_local_currency is None
+
+    def test_the_usd_statement_reads_its_transfer_to_pesos(self):
+        payload = _statement_payload(facturado=1234.56, minimo=None)
+        payload["resumen"]["traspasoMonedaNac"] = 1234.56
+
+        summary = parse_statement_summary(payload, "USD")
+
+        assert summary is not None
+        assert summary.transferred_to_local_currency == 1234.56
 
     def test_no_closing_date_is_no_statement(self):
         """Its figures could not be tied to a statement."""

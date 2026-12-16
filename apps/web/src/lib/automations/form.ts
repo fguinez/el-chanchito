@@ -59,6 +59,7 @@ export type ConditionDraft =
       /** The picked place's name (display only). */
       label: string;
     }
+  | { field: "merchant_category_code"; values: string[] }
   | { field: "category"; op: "is_empty" | "in"; values: string[] };
 
 /** A builder row: the draft plus a stable React key. */
@@ -112,6 +113,7 @@ export const CONDITION_FIELD_LABELS: Record<ConditionField, string> = {
   day_of_month: "Día del mes",
   weekday: "Día de la semana",
   location: "Ubicación",
+  merchant_category_code: "Rubro del comercio (MCC)",
   category: "Categoría actual",
 };
 
@@ -187,6 +189,7 @@ export function emptyConditionDraft(field: ConditionField): ConditionDraft {
     case "product":
     case "institution":
     case "product_kind":
+    case "merchant_category_code":
       return { field, values: [] };
     case "weekday":
       return { field, values: [] };
@@ -252,6 +255,7 @@ export function conditionToDraft(cond: AutomationCondition): ConditionDraft {
     case "product":
     case "institution":
     case "product_kind":
+    case "merchant_category_code":
       return { field: cond.field, values: [...cond.values] } as ConditionDraft;
     case "weekday":
       return { field: "weekday", values: [...cond.values] };
@@ -537,6 +541,7 @@ const MESSAGES: Record<string, string> = {
   "Expected a YYYY-MM-DD date": "Fecha inválida",
   "Must be on or after 1000-01-01": "La fecha debe ser desde el año 1000",
   "Expected a uuid": "Elige un valor válido",
+  "Expected a 4-digit merchant category code": "El código MCC debe tener 4 dígitos",
 };
 
 /** Spanish refusals the API writes itself (lib/automations/db), passed on. */

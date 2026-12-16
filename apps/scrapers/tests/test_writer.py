@@ -852,6 +852,8 @@ class _FakeTxConn:
                 *location,
                 billing_status,
                 statement_date,
+                merchant_category_code,
+                is_pending,
                 original_amount,
                 original_currency,
             ) = p
@@ -881,6 +883,8 @@ class _FakeTxConn:
                         "location": (None,) * 5,
                         "billing_status": None,
                         "statement_date": None,
+                        "merchant_category_code": None,
+                        "is_pending": False,
                     }
                 )
                 return _FakeCursor(rowcount=0)
@@ -901,6 +905,8 @@ class _FakeTxConn:
                     "location": tuple(location),
                     "billing_status": billing_status,
                     "statement_date": statement_date,
+                    "merchant_category_code": merchant_category_code,
+                    "is_pending": is_pending,
                     "original": (original_amount, original_currency),
                 }
             )
@@ -915,12 +921,34 @@ class _FakeTxConn:
                     return _FakeCursor((row.get("billing_status"), row.get("statement_date")))
             return _FakeCursor(None)
         if "UPDATE transactions SET billing_status" in q:
-            status, statement_date, row_id = p
-            self.billing_fills.append(p)
+            status, statement_date, _, row_id = p
+            self.billing_fills.append((status, statement_date, row_id))
             for row in self.rows:
                 if row["id"] == row_id:
-                    row.update(billing_status=status, statement_date=statement_date)
+                    row.update(
+                        billing_status=status,
+                        statement_date=statement_date,
+                        is_pending=row.get("is_pending", False) and status != "billed",
+                    )
             return _FakeCursor(rowcount=1)
+        if "UPDATE transactions SET merchant_category_code" in q:
+            code, row_id = p
+            for row in self.rows:
+                if row["id"] == row_id and row.get("merchant_category_code") is None:
+                    row["merchant_category_code"] = code
+                    return _FakeCursor(rowcount=1)
+            return _FakeCursor(rowcount=0)
+        if "UPDATE transactions SET is_pending" in q:
+            pending, row_id, *_ = p
+            for row in self.rows:
+                if (
+                    row["id"] == row_id
+                    and row.get("is_pending", False) != pending
+                    and not (pending and row.get("billing_status") == "billed")
+                ):
+                    row["is_pending"] = pending
+                    return _FakeCursor(rowcount=1)
+            return _FakeCursor(rowcount=0)
         return _FakeCursor()
 
 

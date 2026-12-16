@@ -281,6 +281,9 @@ Net-worth role: **liability** · balance convention: **available** · family: **
 | `payment_due_date` | `date?` |  | Payment due date of the latest statement (Pagar hasta / Vencimiento). |
 | `billed_amount` | `float?` | currency | Amount billed on the latest statement, in product currency (Monto facturado). |
 | `minimum_payment` | `float?` | currency | Minimum payment of the latest statement, in product currency (Pago mínimo). |
+| `previous_balance` | `float?` | currency | Amount the previous statement billed, as the latest statement carries it over, in product currency (Saldo anterior facturado). |
+| `payments` | `float?` | currency | Payments credited during the latest statement's period, as a positive amount in product currency (Total pagos). |
+| `transferred_to_local_currency` | `float?` | currency | Foreign-currency debt the latest statement moved to the local-currency statement, to be paid in local currency, in product currency (Traspaso a moneda nacional). |
 
 ## Tarjeta de débito (`debit_card`)
 

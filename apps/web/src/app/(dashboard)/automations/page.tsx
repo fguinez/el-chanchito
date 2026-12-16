@@ -80,16 +80,20 @@ function AutomationsView() {
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const [automationsRes, categoriesRes, optionsRes] = await Promise.all([
+      const [automationsRes, categoriesRes, optionsRes, mccRes] = await Promise.all([
         fetch("/api/automations"),
         fetch("/api/categories"),
         fetch("/api/automations/options"),
+        fetch("/api/merchant-categories"),
       ]);
       if (!automationsRes.ok) throw new Error("failed");
       const list: ApiAutomation[] = await automationsRes.json();
       // Categories and options only name things; the list still shows without them.
       const cats: ApiCategory[] = categoriesRes.ok ? await categoriesRes.json() : [];
-      const opts: AutomationOptions = optionsRes.ok ? await optionsRes.json() : EMPTY_OPTIONS;
+      const opts: AutomationOptions = {
+        ...(optionsRes.ok ? await optionsRes.json() : EMPTY_OPTIONS),
+        merchantCategories: mccRes.ok ? await mccRes.json() : [],
+      };
       if (seq !== loadSeq.current) return;
       setAutomations(list);
       setCategories(cats);

@@ -88,6 +88,8 @@ export interface ProductTransaction {
   /** Linked to an internal transfer: left out of Ingresos/Gastos, still part
    *  of the balance walk. */
   isInternalTransfer: boolean;
+  /** A card authorization the merchant has not settled yet (V055). */
+  isPending?: boolean;
   /** A credit card movement's effective billing status; null on other kinds
    *  or when nothing tells it. */
   billing: TransactionBilling | null;

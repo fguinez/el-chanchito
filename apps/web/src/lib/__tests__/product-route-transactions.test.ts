@@ -71,7 +71,12 @@ const PRODUCT_ROW = {
 };
 
 /** A transaction row as the route selects it. */
-function txnRow(id: string, description: string, rawDescription: string) {
+function txnRow(
+  id: string,
+  description: string,
+  rawDescription: string,
+  overrides: Record<string, unknown> = {}
+) {
   return {
     id,
     description,
@@ -84,6 +89,8 @@ function txnRow(id: string, description: string, rawDescription: string) {
     locationName: null,
     locationCity: null,
     locationCountry: null,
+    isPending: false,
+    ...overrides,
   };
 }
 
@@ -131,5 +138,29 @@ describe("GET /api/institutions/[slug]/products/[product] transactions", () => {
     const txnFields = selectedFields.find((fields) => "rawDescription" in fields);
     expect(txnFields?.rawDescription).toBe(transactions.description);
     expect(txnFields?.description).toBe(displayDescription);
+  });
+
+  it("returns each row's pending flag, read from is_pending", async () => {
+    queuedRows.push(
+      [PRODUCT_ROW],
+      [],
+      [
+        txnRow("00000000-0000-4000-8000-000000000012", "Compra", "COMPRA", {
+          isPending: true,
+        }),
+        txnRow("00000000-0000-4000-8000-000000000013", "Compra", "COMPRA"),
+      ],
+      []
+    );
+
+    const body = await (await call()).json();
+
+    expect(body.transactions.map((t: { isPending: boolean }) => t.isPending)).toEqual([
+      // Returned oldest first: the reverse of the newest-first read.
+      false,
+      true,
+    ]);
+    const txnFields = selectedFields.find((fields) => "rawDescription" in fields);
+    expect(txnFields?.isPending).toBe(transactions.isPending);
   });
 });

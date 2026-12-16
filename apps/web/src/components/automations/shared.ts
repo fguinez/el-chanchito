@@ -1,9 +1,11 @@
 // Shared pieces of the Automatizaciones page: the builder's options (GET
-// /api/automations/options), the summary lookups and small fetch helpers.
+// /api/automations/options plus GET /api/merchant-categories), the summary
+// lookups and small fetch helpers.
 
 import { categoryPath, type TreeCategory } from "@/lib/category-tree";
 import type { SummaryLookups } from "@/lib/automations";
 import { apiIssues, type FormIssue } from "@/lib/automations/form";
+import type { MerchantCategory } from "@/lib/merchant-category";
 
 export interface AutomationOptions {
   products: {
@@ -18,6 +20,9 @@ export interface AutomationOptions {
   institutions: { slug: string; name: string }[];
   currencies: string[];
   locations: { countries: string[]; cities: string[] };
+  /** Labelled merchant category codes, ordered by code (GET
+   *  /api/merchant-categories). */
+  merchantCategories: MerchantCategory[];
 }
 
 export const EMPTY_OPTIONS: AutomationOptions = {
@@ -25,6 +30,7 @@ export const EMPTY_OPTIONS: AutomationOptions = {
   institutions: [],
   currencies: [],
   locations: { countries: [], cities: [] },
+  merchantCategories: [],
 };
 
 /** Names for the ids a summary shows; categories by their full path. */
@@ -35,6 +41,7 @@ export function summaryLookups(
   const categoriesById = new Map(categories.map((c) => [c.id, c]));
   const productsById = new Map(options.products.map((p) => [p.id, p]));
   const institutionsBySlug = new Map(options.institutions.map((i) => [i.slug, i.name]));
+  const mccLabels = new Map(options.merchantCategories.map((m) => [m.code, m.label]));
   return {
     categoryName: (id) => {
       const category = categoriesById.get(id);
@@ -45,6 +52,7 @@ export function summaryLookups(
       return product ? `${product.name} (${product.institutionName})` : undefined;
     },
     institutionName: (slug) => institutionsBySlug.get(slug),
+    merchantCategoryLabel: (code) => mccLabels.get(code),
   };
 }
 

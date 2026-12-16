@@ -179,6 +179,12 @@ export interface CreditCardMetrics {
   billed_amount?: number | null;
   /** Minimum payment of the latest statement, in product currency (Pago mínimo). */
   minimum_payment?: number | null;
+  /** Amount the previous statement billed, as the latest statement carries it over, in product currency (Saldo anterior facturado). */
+  previous_balance?: number | null;
+  /** Payments credited during the latest statement's period, as a positive amount in product currency (Total pagos). */
+  payments?: number | null;
+  /** Foreign-currency debt the latest statement moved to the local-currency statement, to be paid in local currency, in product currency (Traspaso a moneda nacional). */
+  transferred_to_local_currency?: number | null;
 }
 
 /** Identity fields for a debit card; money lives in the parent checking. */
@@ -495,6 +501,9 @@ export const METRIC_FIELDS: Record<
     owed: { denomination: "currency" },
     billed_amount: { denomination: "currency" },
     minimum_payment: { denomination: "currency" },
+    previous_balance: { denomination: "currency" },
+    payments: { denomination: "currency" },
+    transferred_to_local_currency: { denomination: "currency" },
   },
   debit_card: {},
   prepaid_card: {

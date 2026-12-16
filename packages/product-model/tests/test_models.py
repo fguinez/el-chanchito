@@ -694,6 +694,32 @@ def _card_txn(**fields) -> ScrapedTransaction:
     return ScrapedTransaction.model_validate(values)
 
 
+class TestTransactionMerchantCategoryAndPending:
+    """V055: an optional four-digit MCC and an optional pending flag."""
+
+    @pytest.mark.parametrize("code", ["5812", "0742"])
+    def test_a_four_digit_code_is_accepted(self, code):
+        assert _card_txn(merchant_category_code=code).merchant_category_code == code
+
+    @pytest.mark.parametrize("code", ["581", "58120", "58a2", "", " 5812"])
+    def test_anything_else_is_rejected(self, code):
+        with pytest.raises(ValidationError):
+            _card_txn(merchant_category_code=code)
+
+    def test_both_default_to_not_reported(self):
+        txn = _card_txn()
+
+        assert (txn.merchant_category_code, txn.is_pending) == (None, None)
+
+    @pytest.mark.parametrize("status", ["unbilled", None])
+    def test_an_unbilled_or_unreported_movement_may_be_pending(self, status):
+        assert _card_txn(billing_status=status, is_pending=True).is_pending is True
+
+    def test_a_billed_movement_cannot_be_pending(self):
+        with pytest.raises(ValidationError, match="cannot be pending"):
+            _card_txn(billing_status="billed", is_pending=True)
+
+
 class TestTransactionBillingStatus:
     """`billing_status` and `statement_date` are optional, and a statement
     date only travels with a billed movement (V044)."""

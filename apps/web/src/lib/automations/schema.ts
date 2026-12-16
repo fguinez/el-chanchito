@@ -65,6 +65,7 @@ export const CONDITION_FIELDS = [
   "day_of_month",
   "weekday",
   "location",
+  "merchant_category_code",
   "category",
 ] as const;
 export type ConditionField = (typeof CONDITION_FIELDS)[number];
@@ -141,6 +142,13 @@ const isoDate = z.iso
     error: `Must be on or after ${DATE_CONDITION_MIN}`,
   });
 const dayOfMonth = z.int().min(1).max(31);
+
+/** An ISO 18245 merchant category code: exactly four digits (V055). */
+export const MCC_PATTERN = /^\d{4}$/;
+const merchantCategoryCode = z
+  .string()
+  .trim()
+  .regex(MCC_PATTERN, { error: "Expected a 4-digit merchant category code" });
 
 /** A WGS84 coordinate within ±`bound` degrees, rounded as the columns store it. */
 function coordinate(bound: number) {
@@ -316,6 +324,13 @@ export const locationConditionSchema = z.discriminatedUnion("op", [
   locationNearConditionSchema,
 ]);
 
+/** The row's merchant category code is one of `values` (V055); a row whose
+ *  source reported no code never matches. */
+export const merchantCategoryCodeConditionSchema = z.object({
+  field: z.literal("merchant_category_code"),
+  values: list(merchantCategoryCode),
+});
+
 export const categoryConditionSchema = z.discriminatedUnion("op", [
   z.object({ field: z.literal("category"), op: z.literal("is_empty") }),
   z.object({
@@ -337,6 +352,7 @@ export const conditionSchema = z.discriminatedUnion("field", [
   dayOfMonthConditionSchema,
   weekdayConditionSchema,
   locationConditionSchema,
+  merchantCategoryCodeConditionSchema,
   categoryConditionSchema,
 ]);
 

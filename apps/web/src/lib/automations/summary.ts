@@ -14,6 +14,8 @@ export interface SummaryLookups {
   categoryName?: (id: string) => string | undefined;
   productName?: (id: string) => string | undefined;
   institutionName?: (slug: string) => string | undefined;
+  /** A merchant category code's Spanish label (GET /api/merchant-categories). */
+  merchantCategoryLabel?: (code: string) => string | undefined;
 }
 
 const WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
@@ -131,6 +133,10 @@ export function describeCondition(
       return `${LOCATION_LABELS[cond.subfield]} ${
         cond.op === "exact" ? "es" : "contiene"
       } ${quote(cond.value)}`;
+    case "merchant_category_code":
+      return `Rubro ${either(
+        cond.values.map((code) => lookups.merchantCategoryLabel?.(code) ?? code)
+      )}`;
     case "category":
       return cond.op === "is_empty"
         ? "Sin categoría"

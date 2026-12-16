@@ -253,6 +253,9 @@ def with_statements(
                         "payment_due_date": due,
                         "billed_amount": statement.billed_amount,
                         "minimum_payment": statement.minimum_payment,
+                        "previous_balance": statement.previous_balance,
+                        "payments": statement.payments,
+                        "transferred_to_local_currency": (statement.transferred_to_local_currency),
                     }
                 ),
                 "attributes": CreditCardAttributes.model_validate(
@@ -311,6 +314,8 @@ class BanChileScraper(BaseScraper):
             location=movement.location,
             billing_status=billing_status,
             statement_date=statement_date,
+            merchant_category_code=movement.merchant_category_code,
+            is_pending=movement.is_pending,
             original_amount=movement.original_amount,
             original_currency=movement.original_currency,
         )

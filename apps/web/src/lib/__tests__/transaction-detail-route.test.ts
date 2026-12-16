@@ -140,6 +140,9 @@ function joinedRow(overrides: Record<string, unknown> = {}) {
     categoryName: "Categoría de prueba",
     billingStatus: null,
     statementDate: null,
+    merchantCategoryCode: null,
+    merchantCategoryLabel: null,
+    isPending: false,
     productAttributes: { kind: "checking" },
     productMetrics: null,
     ...overrides,
@@ -235,9 +238,32 @@ describe("GET /api/transactions/[id]", () => {
       category: { id: CATEGORY_ID, name: "Categoría de prueba", parentName: null },
       transfer: null,
       billing: null,
+      merchantCategoryCode: null,
+      merchantCategoryLabel: null,
+      isPending: false,
     });
     // Only a credit card movement reads its card's other movements.
     expect(selectMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns the merchant category, its label and the pending flag", async () => {
+    queuedRows.push([
+      joinedRow({
+        merchantCategoryCode: "5812",
+        merchantCategoryLabel: "Restaurantes",
+        isPending: true,
+      }),
+    ]);
+    const res = await call(TXN_ID);
+    expect(await res.json()).toMatchObject({
+      merchantCategoryCode: "5812",
+      merchantCategoryLabel: "Restaurantes",
+      isPending: true,
+    });
+    // The label comes from SQL, so the network ranges resolve there too.
+    const columns = selectMock.mock.calls[0][0] as Record<string, unknown>;
+    const label = new PgDialect().sqlToQuery(columns.merchantCategoryLabel as SQL).sql;
+    expect(label).toContain("merchant_category_label(");
   });
 
   it("returns the internal transfer that links the row", async () => {

@@ -387,6 +387,12 @@ export const transactions = pgTable(
     // editable from the dashboard.
     billingStatus: text("billing_status").$type<BillingStatus>(),
     statementDate: date("statement_date"),
+    // ISO 18245 MCC (4 digits, V055), NULL when unreported; scrapers only fill a NULL code.
+    // Labels: merchant_category_label().
+    merchantCategoryCode: text("merchant_category_code"),
+    // A card authorization the merchant has not settled yet (V055), as the
+    // source last reported it. Never true on a billed row (CHECK).
+    isPending: boolean("is_pending").notNull().default(false),
     // What the merchant charged in its own currency (V054), for a purchase
     // billed in another one; signed like amount. Both NULL or both set.
     originalAmount: numeric("original_amount", {
@@ -442,6 +448,12 @@ export const transactions = pgTable(
     index("idx_transactions_scheduled_month").on(table.scheduledMonth),
   ]
 );
+
+// MCC -> Spanish label reference (V055); prefer merchant_category_label(), which adds the network ranges.
+export const merchantCategoryCodes = pgTable("merchant_category_codes", {
+  code: text("code").primaryKey(),
+  label: text("label").notNull(),
+});
 
 // ---------------------------------------------------------------------------
 // Wealth & recurring items

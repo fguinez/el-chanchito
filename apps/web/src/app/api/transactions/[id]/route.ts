@@ -98,6 +98,14 @@ export interface TransactionDetail {
    *  movement list shows (lib/card-billing); null on other kinds or when
    *  nothing tells it. */
   billing: TransactionBilling | null;
+  /** The ISO 18245 merchant category code (4 digits) the source reported
+   *  (V055), or null. */
+  merchantCategoryCode: string | null;
+  /** Its Spanish label (merchant_category_label: the code's row or its
+   *  network range), or null when unknown or there is no code. */
+  merchantCategoryLabel: string | null;
+  /** A card authorization the merchant has not settled yet (V055). */
+  isPending: boolean;
 }
 
 const detailColumns = {
@@ -124,6 +132,9 @@ const detailColumns = {
   locationIsManual: transactions.locationIsManual,
   billingStatus: transactions.billingStatus,
   statementDate: transactions.statementDate,
+  merchantCategoryCode: transactions.merchantCategoryCode,
+  merchantCategoryLabel: sql<string | null>`merchant_category_label(${transactions.merchantCategoryCode})`,
+  isPending: transactions.isPending,
   originalAmount: transactions.originalAmount,
   originalCurrency: transactions.originalCurrency,
   createdAt: transactions.createdAt,
@@ -261,6 +272,9 @@ async function loadTransactionDetail(id: string) {
         }
       : null,
     billing,
+    merchantCategoryCode: row.merchantCategoryCode ?? null,
+    merchantCategoryLabel: row.merchantCategoryLabel ?? null,
+    isPending: row.isPending ?? false,
   };
   return NextResponse.json(detail);
 }
