@@ -554,7 +554,9 @@ apps/scrapers/scrapers/
   base.py                  # BaseScraper; re-exports the ScrapedProduct /
                            # ScrapedTransaction / ScrapedExchangeRate /
                            # ScrapedPriceHistory envelopes from product_model
+  errors.py                # the standard error taxonomy (ScraperError and kinds)
   backends/
+    failure_snapshot.py    # page_location + best-effort Playwright failure snapshots
     email.py               # ImapSession (shared login + NOOP keepalive),
                            # EmailPattern, fetch_transactions_for_pattern
     banchile_web.py        # own BdC Playwright login -> fetch_balances()
@@ -1319,6 +1321,33 @@ Both `method` and `institution` are stored per `scraper_runs` row, and
   deduplicated like `SignInRequired`, after which its message follows; a
   sign-in need wins over it, and alongside another failure it counts as an
   error the same way.
+
+**Error standard** (`scrapers/errors.py`; Banco Falabella is the first
+adopter, the other scrapers move to it later). Leg-fatal failures raise a
+`ScraperError` subclass: `LoginError`, `PageChangedError` (an expected
+element is missing), `UpstreamError` (site or API unavailable) or
+`PayloadError` (unparseable response). Each carries an optional `stage`
+("login", "session", "fetch") and `location` (host and path, or an API path;
+any query, fragment or `;` path params are cut off), rendered as `<message>
+(stage: X; at <location>)`. `SignInRequired` and `RunSkipped` keep their
+statuses and are re-exported there. A failure leaves up to three traces:
+
+- the run message: only a `ScraperError`'s own text; an unexpected exception
+  enters it only as `safe_exception_summary(exc)` (type name, plus an HTTP
+  status), raised `from None`, since raw Playwright or HTTP text can quote
+  typed credentials, tokens or response bodies;
+- the local log: its traceback, through `log_unexpected` (WARNING with
+  `exc_info`; the service logs at INFO, so a DEBUG traceback is lost);
+- for Playwright scrapers, a snapshot of the tab
+  (`backends/failure_snapshot.py`): a full-page screenshot with inputs
+  masked, the HTML with input values stripped, and a `meta.json` with
+  location, title, stage and UTC time, in
+  `local/scraper-failures/<institution>-<yyyymmdd-HHMMSS>-<stage>/`
+  (gitignored, owner-only; `SCRAPER_FAILURE_DIR` overrides the parent, and
+  the newest 20 per institution are kept). It is taken before the logout and
+  the browser close, never raises, and bounds every Playwright call.
+
+Credentials and query strings go into none of the three.
 
 Writes are isolated per row: `run_scraper` writes each product separately, and
 `write_transactions` runs each transaction (and each product resolution) in

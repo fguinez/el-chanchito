@@ -55,6 +55,7 @@ from product_model import (
     TermDepositMetrics,
 )
 from scrapers import session_account
+from scrapers.backends.failure_snapshot import page_location
 from scrapers.base import RunSkipped, ScrapedProduct
 
 logger = logging.getLogger(__name__)
@@ -1306,7 +1307,7 @@ def _login(page, rut: str, password: str) -> None:
     except Exception as exc:
         raise BanChileWebError(
             "Login did not reach the post-login page (bad credentials, "
-            f"maintenance, or a changed layout), tab stopped at {_page_location(page)}"
+            f"maintenance, or a changed layout), tab stopped at {page_location(page)}"
         ) from exc
     logger.info("BanChile login successful")
 
@@ -1405,16 +1406,6 @@ def _is_portal_url(url: str | None) -> bool:
         return urlsplit(url or "").hostname == _PORTAL_HOST
     except ValueError:
         return False
-
-
-def _page_location(page) -> str:
-    """Host and path of the tab, for errors; the query is dropped (OAuth state, nonce)."""
-    try:
-        parts = urlsplit(page.url or "")
-    except Exception:
-        return "an unknown page"
-    path = parts.path.split(";", 1)[0]  # path params can carry a session id
-    return f"{parts.hostname or ''}{path}" or "an unknown page"
 
 
 def _on_portal(page) -> bool:

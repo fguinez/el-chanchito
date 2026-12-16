@@ -2577,7 +2577,7 @@ class TestPortalHost:
         page = Mock()
         page.url = "https://portalpersonas.bancochile.cl/persona/;jsessionid=synthetic?x=1"
 
-        location = banchile_web_mod._page_location(page)
+        location = banchile_web_mod.page_location(page)
 
         assert location == "portalpersonas.bancochile.cl/persona/"
 

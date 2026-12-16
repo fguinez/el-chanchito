@@ -257,8 +257,13 @@ Three levels:
    (`<Institution>SessionError(SignInRequired)`): `run_scraper` then records
    the run as `needs_sign_in`, not `error`. When the scraper deliberately
    declines to read (a login cooldown, a rate gate), subclass `RunSkipped`
-   instead: the run is `skipped`. Other leg-fatal failures subclass
-   `RuntimeError` and are recorded as errors.
+   instead: the run is `skipped`. Other leg-fatal failures subclass a kind
+   from `scrapers/errors.py` (`<Institution>Error(ScraperError)`, and e.g.
+   `<Institution>LoginError(<Institution>Error, LoginError)`; the other
+   kinds are `PageChangedError`, `UpstreamError` and `PayloadError`), pass
+   `stage=` and `location=` instead of hand-building "at <url>" strings, and
+   are recorded as errors. Import `SignInRequired` and `RunSkipped` from
+   `scrapers.errors` too: it is the one import point.
 2. **Partial coverage: warn.** One surface failed after its retries, a page
    cap was hit, entries without ids were skipped. Add a short string to
    `ProductScrapeResult.warnings` (the run becomes `partial`) and log a
@@ -282,6 +287,16 @@ amounts. Some older modules log balances; don't add more of that. httpx
 logs every request URL at INFO, so send tokens and API keys in headers,
 never in the query string, and keep user or account ids out of paths
 where the API allows it.
+
+The session wrapper (the function that owns the browser or HTTP client)
+follows the Banco Falabella `_session_sync` pattern: track the current
+`stage` in a variable; on a `ScraperError` fill in its stage if unset and
+re-raise; on any other exception call `log_unexpected(logger, institution,
+stage, exc)` (the one place tracebacks go) and raise the institution error
+with `safe_exception_summary(exc)` `from None`. A Playwright scraper also
+calls `save_failure_snapshot(page, "<slug>", stage)` from
+`scrapers/backends/failure_snapshot.py` in both branches, before logging out
+or closing the browser, and builds locations with its `page_location(page)`.
 
 Idiom: `logger = logging.getLogger(__name__)` with %-style arguments
 (`logger.warning("Buda %s failed: %s", tx_type, e)`), as in every existing
