@@ -148,6 +148,10 @@ class TestDefinitionValidation:
                 _label("X"),
             ),
             ("all", [{"field": "weekday", "values": [8]}], _label("X")),
+            ("all", [{"field": "merchant_category_code", "values": []}], _label("X")),
+            ("all", [{"field": "merchant_category_code", "values": ["581"]}], _label("X")),
+            ("all", [{"field": "merchant_category_code", "values": [5812]}], _label("X")),
+            ("all", [{"field": "merchant_category_code", "values": ["58a2"]}], _label("X")),
             ("all", [{"field": "product", "values": []}], _label("X")),
             (
                 "all",
@@ -184,6 +188,7 @@ class TestDefinitionValidation:
                 {"field": "day_of_month", "from": 1, "to": 5},
                 {"field": "weekday", "values": [1, 7]},
                 {"field": "location", "subfield": "city", "op": "contains", "value": "Ciudad"},
+                {"field": "merchant_category_code", "values": ["5812", "0742"]},
                 {"field": "category", "op": "is_empty"},
                 {"field": "category", "op": "in", "values": [str(category)]},
             ],
@@ -373,6 +378,34 @@ class TestLocationAndCategoryConditions:
 
         assert (empty["notes"], empty["auto_description"]) == ("Vacia", None)
         assert (categorized["notes"], categorized["auto_description"]) == (None, "En categoria")
+
+
+class TestMerchantCategoryCondition:
+    """V055: the row's MCC is one of the listed codes; no code, no match."""
+
+    def test_matches_a_listed_code_only(self, db_conn, product):
+        condition = {"field": "merchant_category_code", "values": ["5812", "5814"]}
+        _automation(db_conn, [condition], _label("Comida"))
+
+        assert _txn(db_conn, product, merchant_category_code="5814")["auto_description"] == (
+            "Comida"
+        )
+        assert _txn(db_conn, product, merchant_category_code="5411")["auto_description"] is None
+        assert _txn(db_conn, product)["auto_description"] is None
+
+    def test_a_code_filled_later_is_recomputed(self, db_conn, product):
+        """A pending row gains its code when it settles under the same key."""
+        _automation(
+            db_conn, [{"field": "merchant_category_code", "values": ["5812"]}], _label("Comida")
+        )
+        row = _txn(db_conn, product)
+
+        db_conn.execute(
+            "UPDATE transactions SET merchant_category_code = '5812' WHERE id = %s", (row["id"],)
+        )
+        db_conn.execute("SELECT recompute_automations(ARRAY[%s]::uuid[])", (row["id"],))
+
+        assert _row(db_conn, row["id"])["auto_description"] == "Comida"
 
 
 class TestMatchMode:

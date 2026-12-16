@@ -761,8 +761,41 @@ def _fill_billing(conn, row_id, txn: ScrapedTransaction) -> None:
         return
     conn.execute(
         "UPDATE transactions SET billing_status = %s, statement_date = %s, "
-        "updated_at = now() WHERE id = %s",
-        (*fill, row_id),
+        "is_pending = is_pending AND %s <> 'billed', updated_at = now() WHERE id = %s",
+        (*fill, fill[0], row_id),
+    )
+
+
+def _fill_merchant_category(conn, row_id, code: str | None) -> bool:
+    """Fill the stored row's merchant category code while it is NULL (V055).
+
+    A stored code is never replaced, so a code that changes between readings
+    cannot flip an automation's match back and forth. Returns whether the row
+    was written.
+    """
+    if code is None:
+        return False
+    cur = conn.execute(
+        "UPDATE transactions SET merchant_category_code = %s, updated_at = now() "
+        "WHERE id = %s AND merchant_category_code IS NULL",
+        (code, row_id),
+    )
+    return cur.rowcount > 0
+
+
+def _fill_pending(conn, row_id, is_pending: bool | None) -> None:
+    """Take the source's latest pending reading (V055); None leaves the row.
+
+    A billed row is never pending, so it is never set back to pending. A row
+    with nothing to change is not written.
+    """
+    if is_pending is None:
+        return
+    conn.execute(
+        "UPDATE transactions SET is_pending = %s, updated_at = now() "
+        "WHERE id = %s AND is_pending IS DISTINCT FROM %s "
+        "AND (NOT %s OR billing_status IS DISTINCT FROM 'billed')",
+        (is_pending, row_id, is_pending, is_pending),
     )
 
 
@@ -794,12 +827,16 @@ def _fill_stored_row(conn, row_id, txn: ScrapedTransaction, *, rekeyed: bool = F
     """Give a stored row what a later scrape may still add to it.
 
     Automations (V052) only run on insert, so a row whose date (`rekeyed`),
-    location or deletion changed here has them re-applied.
+    location, merchant category code or deletion changed here has them
+    re-applied. The pending flag is filled before the billing status, which
+    clears it when the row moves to billed.
     """
     restored = _restore_scraper_deleted(conn, row_id)
     located = _fill_location(conn, row_id, txn.location)
+    categorized = _fill_merchant_category(conn, row_id, txn.merchant_category_code)
+    _fill_pending(conn, row_id, txn.is_pending)
     _fill_billing(conn, row_id, txn)
-    if rekeyed or restored or located:
+    if rekeyed or restored or located or categorized:
         conn.execute("SELECT recompute_automations(ARRAY[%s]::uuid[])", (str(row_id),))
 
 
@@ -827,7 +864,9 @@ def _write_transaction(
 
     `billing_status` and `statement_date` are inserted as given; a stored or
     adopted row only has them moved forward (`_fill_billing`), so a charge
-    seen billed is never read back as unbilled. A "kept" row is not filled at
+    seen billed is never read back as unbilled. `merchant_category_code` and
+    `is_pending` (V055) are inserted as given (no reading is not pending); a
+    stored row fills a NULL code and takes the latest pending reading. A "kept" row is not filled at
     all, location included: the movement is only presumed to be that row.
     """
     source = f"scraper_{txn.institution}"
@@ -887,9 +926,10 @@ def _write_transaction(
              is_internal_transfer,
              location_name, location_city, location_country,
              location_latitude, location_longitude,
-             billing_status, statement_date)
+             billing_status, statement_date,
+             merchant_category_code, is_pending)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (product_id, external_id) DO NOTHING
         """,
         (
@@ -906,6 +946,8 @@ def _write_transaction(
             *_location_values(txn.location),
             txn.billing_status,
             txn.statement_date,
+            txn.merchant_category_code,
+            bool(txn.is_pending),
         ),
     )
     if cur.rowcount and cur.rowcount > 0:
@@ -1482,7 +1524,8 @@ def mark_billed_statements(statements: list[BilledStatement]) -> int:
                         continue
                     conn.execute(
                         "UPDATE transactions SET billing_status = %s, "
-                        "statement_date = %s, updated_at = now() WHERE id = %s",
+                        "statement_date = %s, is_pending = false, "
+                        "updated_at = now() WHERE id = %s",
                         (*fill, row_id),
                     )
                     changed += 1

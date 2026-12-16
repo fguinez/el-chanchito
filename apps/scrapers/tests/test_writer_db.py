@@ -124,6 +124,7 @@ def _txn(
     billing_status=None,
     statement_date=None,
     description="COMPRA SINTETICA",
+    **extra,
 ):
     return ScrapedTransaction(
         institution=institution,
@@ -138,6 +139,7 @@ def _txn(
         location=location,
         billing_status=billing_status,
         statement_date=statement_date,
+        **extra,
     )
 
 
@@ -703,6 +705,150 @@ class TestTransactionBillingStatus:
 
         with pytest.raises(psycopg.errors.CheckViolation):
             db_conn.execute(f"UPDATE transactions SET {assignment}")
+
+
+def _card_fields(conn, external_id="bch_fp_a1b2c3d4e5f60718"):
+    return conn.execute(
+        "SELECT merchant_category_code, is_pending, billing_status, updated_at "
+        "FROM transactions WHERE external_id = %s",
+        (external_id,),
+    ).fetchone()
+
+
+class TestMerchantCategoryAndPending:
+    """V055: the MCC fills only a NULL; the pending flag follows the source."""
+
+    _KEY = "bch_fp_a1b2c3d4e5f60718"
+
+    def _unbilled(self, **fields):
+        return _card_txn(self._KEY, billing_status="unbilled", **fields)
+
+    def test_a_new_row_stores_both(self, db_conn):
+        upsert_transactions([self._unbilled(merchant_category_code="5812", is_pending=True)])
+
+        row = _card_fields(db_conn)
+        assert (row["merchant_category_code"], row["is_pending"]) == ("5812", True)
+
+    def test_an_unreported_flag_is_not_pending(self, db_conn):
+        upsert_transactions([self._unbilled()])
+
+        row = _card_fields(db_conn)
+        assert (row["merchant_category_code"], row["is_pending"]) == (None, False)
+
+    def test_a_later_reading_settles_the_row_and_fills_its_code(self, db_conn):
+        upsert_transactions([self._unbilled(is_pending=True)])
+        before = _card_fields(db_conn)
+
+        upsert_transactions([self._unbilled(merchant_category_code="5812", is_pending=False)])
+
+        after = _card_fields(db_conn)
+        assert (after["merchant_category_code"], after["is_pending"]) == ("5812", False)
+        assert after["updated_at"] > before["updated_at"]
+
+    def test_a_stored_code_is_never_replaced(self, db_conn):
+        upsert_transactions([self._unbilled(merchant_category_code="5812")])
+
+        upsert_transactions([self._unbilled(merchant_category_code="5814")])
+
+        assert _card_fields(db_conn)["merchant_category_code"] == "5812"
+
+    def test_a_source_that_does_not_say_leaves_the_flag(self, db_conn):
+        upsert_transactions([self._unbilled(is_pending=True)])
+
+        upsert_transactions([self._unbilled()])
+
+        assert _card_fields(db_conn)["is_pending"] is True
+
+    def test_an_unchanged_row_keeps_its_updated_at(self, db_conn):
+        batch = [self._unbilled(merchant_category_code="5812", is_pending=True)]
+        upsert_transactions(batch)
+        before = _card_fields(db_conn)
+
+        upsert_transactions(batch)
+
+        assert _card_fields(db_conn) == before
+
+    def test_adoption_onto_the_billed_key_clears_pending_and_keeps_the_code(self, db_conn):
+        """The billed leg reports no MCC; the adopted row keeps the unbilled one's."""
+        upsert_transactions([self._unbilled(merchant_category_code="5812", is_pending=True)])
+
+        upsert_transactions([_card_txn(billing_status="billed", statement_date=_CLOSED)])
+
+        row = _card_fields(db_conn, "bch_ref_200812345678")
+        assert (row["merchant_category_code"], row["is_pending"], row["billing_status"]) == (
+            "5812",
+            False,
+            "billed",
+        )
+
+    def test_a_statement_mark_clears_pending(self, db_conn):
+        upsert_transactions(
+            [
+                _txn(
+                    "bcl_00000000000000a1",
+                    institution="bci_lider",
+                    kind="credit_card",
+                    billing_status="unbilled",
+                    is_pending=True,
+                )
+            ]
+        )
+
+        mark_billed_statements(
+            [
+                BilledStatement(
+                    institution="bci_lider",
+                    product_kind="credit_card",
+                    currency="CLP",
+                    statement_date=_CLOSED,
+                    external_ids=frozenset({"bcl_00000000000000a1"}),
+                )
+            ]
+        )
+
+        row = _card_fields(db_conn, "bcl_00000000000000a1")
+        assert (row["is_pending"], row["billing_status"]) == (False, "billed")
+
+    def test_a_billed_row_never_turns_pending(self, db_conn):
+        upsert_transactions([_card_txn(billing_status="billed", statement_date=_CLOSED)])
+
+        upsert_transactions([_card_txn(is_pending=True)])
+
+        assert _card_fields(db_conn, "bch_ref_200812345678")["is_pending"] is False
+
+    def test_the_schema_rejects_a_pending_billed_row(self, db_conn):
+        upsert_transactions([_card_txn(billing_status="billed", statement_date=_CLOSED)])
+
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db_conn.execute("UPDATE transactions SET is_pending = true")
+
+    def test_the_schema_rejects_a_malformed_code(self, db_conn):
+        upsert_transactions([self._unbilled()])
+
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db_conn.execute("UPDATE transactions SET merchant_category_code = '581'")
+
+
+class TestMerchantCategoryLabels:
+    @pytest.mark.parametrize(
+        ("code", "label"),
+        [
+            ("5812", "Restaurantes"),
+            ("3001", "Aerolíneas"),
+            ("3400", "Arriendo de autos"),
+            ("3700", "Hoteles y alojamiento"),
+            ("0001", None),
+            ("abc", None),
+            (None, None),
+        ],
+    )
+    def test_a_code_or_its_network_range_has_a_label(self, db_conn, code, label):
+        assert (
+            db_conn.execute("SELECT merchant_category_label(%s) AS label", (code,)).fetchone()[
+                "label"
+            ]
+            == label
+        )
 
 
 class TestCardAdoptionWindow:

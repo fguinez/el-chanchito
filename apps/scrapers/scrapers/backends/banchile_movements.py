@@ -195,6 +195,11 @@ class BanChileMovement:
     reference, and "" on every operations row and on every other leg, whose
     keys are therefore unchanged. It is part of the identity together with
     `operation_id` (see `external_id_for`).
+
+    `merchant_category_code` is the unbilled row's MCC (`rubroComercio`) as
+    four digits, None when the row reports 0 or nothing; `is_pending` is set
+    on unbilled rows only (None elsewhere): True for an authorization the
+    merchant has not settled (`is_pending_authorization`). Neither is identity.
     """
 
     source: str
@@ -213,6 +218,8 @@ class BanChileMovement:
     later_installment: bool = False
     billing_unknown: bool = False
     reference_tag: str = ""
+    merchant_category_code: str | None = None
+    is_pending: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +233,12 @@ class BanChileStatement:
     `montoFacturado` and `pagoMinimo`, whole pesos on the national statement
     and cents on the USD one, whose `pagoMinimo` is null.
 
+    `previous_balance` (`saldoAnteriorFacturado`) is the previous statement's
+    billed amount carried over; `payments` (`totalPagos`, which the bank signs
+    negative) is the period's payments as a positive amount (its magnitude);
+    `transferred_to_local_currency` (`traspasoMonedaNac`, USD statement only)
+    is the USD debt moved to the national statement to be paid in pesos.
+
     `leg_complete` is False when another statement its leg requested did not
     answer, or answered without a usable `resumen` for its own closing date:
     the leg then cannot vouch for every period it meant to read.
@@ -237,6 +250,9 @@ class BanChileStatement:
     payment_due_date: datetime.date | None = None
     billed_amount: float | None = None
     minimum_payment: float | None = None
+    previous_balance: float | None = None
+    payments: float | None = None
+    transferred_to_local_currency: float | None = None
     leg_complete: bool = True
 
 
@@ -643,6 +659,41 @@ def is_international(raw) -> bool:
     return isinstance(raw, dict) and _text(raw.get("origenTransaccion")).upper() == "INT"
 
 
+_UNSET_AUTHORIZATION_TIME = "00:00:00"
+
+
+def merchant_category_code(raw_code) -> str | None:
+    """An MCC as four digits ("742" -> "0742"); None for 0, blank or garbage.
+
+    The portal sends a string; a bare integer is read the same way.
+    """
+    if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+        raw_code = str(raw_code)
+    text = _text(raw_code)
+    if not re.fullmatch(r"[0-9]{1,4}", text) or int(text) == 0:
+        return None
+    return text.zfill(4)
+
+
+def is_pending_authorization(raw) -> bool:
+    """True for an unbilled row that is an authorization not yet settled.
+
+    Observed live (2026-12): such a row carries a real `horaAutorizacion`
+    and an empty `nombreComercio` and `ciudad`, with `rubroComercio` and both
+    merchant codes 0; every settled row reports "00:00:00" and its merchant.
+    Both marks are required, so a settled row with a time is not misread,
+    and only a charge (positive `montoCompra`) qualifies: a payment or credit
+    is never pending.
+    """
+    if not isinstance(raw, dict):
+        return False
+    monto = _number(raw.get("montoCompra"))
+    if monto is None or monto <= 0:
+        return False
+    hora = _text(raw.get("horaAutorizacion"))
+    return bool(hora) and hora != _UNSET_AUTHORIZATION_TIME and not _text(raw.get("nombreComercio"))
+
+
 def parse_unbilled_movement(raw):
     """One `movimientos-no-facturados` row -> a BanChileMovement (or None).
 
@@ -684,6 +735,8 @@ def parse_unbilled_movement(raw):
     clp_fingerprint = tuple(_fingerprint_value(raw.get(key)) for key in _UNBILLED_IDENTITY)
     # `codigoPaisComercio` holds the country's NAME despite its key.
     location = card_location(raw.get("ciudad"), raw.get("codigoPaisComercio"))
+    mcc = merchant_category_code(raw.get("rubroComercio"))
+    pending = is_pending_authorization(raw)
     if not is_international(raw):
         return BanChileMovement(
             source="card_unbilled",
@@ -694,6 +747,8 @@ def parse_unbilled_movement(raw):
             operation_id=None,
             fingerprint=clp_fingerprint,
             location=location,
+            merchant_category_code=mcc,
+            is_pending=pending,
         )
 
     usd = _usd(raw.get("montoCompra"))
@@ -714,6 +769,8 @@ def parse_unbilled_movement(raw):
         legacy_fingerprint=clp_fingerprint,
         legacy_amount=_legacy_clp_amount(monto),
         location=location,
+        merchant_category_code=mcc,
+        is_pending=pending,
     )
 
 
@@ -1136,6 +1193,7 @@ def parse_statement_summary(payload, currency: str) -> BanChileStatement | None:
     statement_date = _parse_date_ddmmyyyy(_text(resumen.get("fechaFacturacionActual")))
     if statement_date is None:
         return None
+    payments = _statement_amount(resumen.get("totalPagos"), currency)
     return BanChileStatement(
         currency=currency,
         statement_date=statement_date,
@@ -1143,6 +1201,13 @@ def parse_statement_summary(payload, currency: str) -> BanChileStatement | None:
         payment_due_date=_parse_date_ddmmyyyy(_text(resumen.get("fechaVencimientoFacturacion"))),
         billed_amount=_statement_amount(resumen.get("montoFacturado"), currency),
         minimum_payment=_statement_amount(resumen.get("pagoMinimo"), currency),
+        previous_balance=_statement_amount(resumen.get("saldoAnteriorFacturado"), currency),
+        payments=None if payments is None else abs(payments),
+        transferred_to_local_currency=(
+            _statement_amount(resumen.get("traspasoMonedaNac"), currency)
+            if currency == "USD"
+            else None
+        ),
     )
 
 
@@ -1230,7 +1295,8 @@ def drop_unbilled_duplicates(
     A dropped USD unbilled row hands its legacy key to the billed row that
     replaced it, so the misrouted-row cleanup can still match it exactly, and
     any dropped row fills the gaps in the billed row's location
-    (`merge_locations`).
+    (`merge_locations`) and hands it its merchant category code, which the
+    statement rows do not report.
     """
 
     def key_of(movement: BanChileMovement) -> tuple:
@@ -1267,6 +1333,10 @@ def drop_unbilled_duplicates(
         merged = merge_locations(result[twin].location, movement.location)
         if merged != result[twin].location:
             result[twin] = replace(result[twin], location=merged)
+        if result[twin].merchant_category_code is None and movement.merchant_category_code:
+            result[twin] = replace(
+                result[twin], merchant_category_code=movement.merchant_category_code
+            )
     kept = [movement for index, movement in enumerate(result) if index not in dropped]
     if dropped:
         logger.info(

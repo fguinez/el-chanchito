@@ -79,16 +79,24 @@ def _cartola_row(
     }
 
 
-def _unbilled_row(monto=999999, comercio="COMERCIO SINTETICO", tbk="000000000001", origen="NAC"):
+def _unbilled_row(
+    monto=999999,
+    comercio="COMERCIO SINTETICO",
+    tbk="000000000001",
+    origen="NAC",
+    hora="12:41:33",
+    rubro="5999",
+):
     return {
         "origenTransaccion": origen,
         "fechaTransaccionString": "20/08/2026",
         "fechaAutorizacionString": "20/08/2026",
-        "horaAutorizacion": "12:41:33",
+        "horaAutorizacion": hora,
         "montoCompra": monto,
         "numeroTarjeta": CARD_LAST4,
         "codigoComercioTBK": tbk,
         "nombreComercio": comercio,
+        "rubroComercio": rubro,
     }
 
 
@@ -308,6 +316,19 @@ class TestCardMapping:
         txn = self._billed(referencia="2008 00000000", monto=-2500000, grupo="pagos")
         assert txn.external_id.startswith("bch_fp_")
         assert txn.amount == 2500000
+
+    def test_an_unbilled_charge_carries_its_merchant_category_and_pending_flag(self):
+        txn = self._unbilled()
+
+        assert (txn.merchant_category_code, txn.is_pending) == ("5999", False)
+
+    def test_a_pending_authorization_reaches_the_transaction(self):
+        txn = self._unbilled(hora="11:11:11", comercio="", rubro="0")
+
+        assert (txn.merchant_category_code, txn.is_pending) == (None, True)
+
+    def test_a_billed_row_does_not_say_whether_it_is_pending(self):
+        assert self._billed().is_pending is None
 
     def test_the_two_card_legs_key_differently_by_construction(self):
         """They share no identity field, which is why the writer adopts (#56)."""
@@ -657,6 +678,23 @@ class TestStatementsReachTheCards:
         assert usd_metrics.statement_date == date(2026, 8, 6)
         assert usd_metrics.billed_amount == 1234.56
         assert usd_metrics.minimum_payment is None
+
+    def test_the_statement_carryover_figures_reach_the_card(self):
+        statement = _statement(
+            "USD",
+            previous_balance=1234.56,
+            payments=1234.56,
+            transferred_to_local_currency=1234.56,
+        )
+
+        (card,) = with_statements([_card("USD", available=1234.56)], [statement])
+
+        metrics = metrics_as(card, CreditCardMetrics)
+        assert (
+            metrics.previous_balance,
+            metrics.payments,
+            metrics.transferred_to_local_currency,
+        ) == (1234.56, 1234.56, 1234.56)
 
     def test_the_cupo_figures_and_last4_survive(self):
         (card,) = with_statements([_card()], [_statement()])
