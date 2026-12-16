@@ -21,6 +21,7 @@ os.environ.setdefault("BUDA_API_KEY", "test_key")
 os.environ.setdefault("BUDA_API_SECRET", "test_secret")
 
 from scrapers import retry
+from scrapers.errors import LoginError, PayloadError, UpstreamError
 from scrapers.institutions import buda as buda_mod
 from scrapers.institutions.buda import BudaScraper, _parse_movement
 
@@ -338,6 +339,44 @@ class TestScrapeTransactions:
         assert len(txns) == 100
         assert "stopped after 2 pages" in caplog.text
 
+    def test_failed_page_is_a_safe_warning_on_the_products_leg(self, monkeypatch):
+        """A swallowed failure still reaches the run, as a warning that names
+        the status and the bare path, never the URL with its query."""
+        monkeypatch.setattr(retry, "BASE_DELAY_SECONDS", 0.0)
+        fake = _Buda({("deposits", 1): _clp_page(1, 1)}, fail={("withdrawals", 1)})
+        _install(monkeypatch, fake)
+        scraper = BudaScraper()
+
+        asyncio.run(scraper.scrape_transactions())
+        warnings = asyncio.run(scraper.scrape_products()).warnings
+
+        assert warnings == [
+            "Buda withdrawals incomplete: Buda answered HTTP 500 "
+            "(at /api/v2/currencies/clp/withdrawals.json)"
+        ]
+        assert asyncio.run(scraper.scrape_products()).warnings == []
+
+    def test_transport_failure_warns_with_the_type_only(self, monkeypatch, caplog):
+        monkeypatch.setattr(retry, "BASE_DELAY_SECONDS", 0.0)
+        fake = _Buda()
+
+        def refuse(request):
+            raise httpx.ConnectError(f"synthetic failure for {request.url}")
+
+        fake.handler = refuse
+        _install(monkeypatch, fake)
+        scraper = BudaScraper()
+
+        with caplog.at_level(logging.WARNING, logger=buda_mod.__name__):
+            assert asyncio.run(scraper.scrape_transactions()) == []
+
+        assert scraper._transaction_warnings == [
+            "Buda deposits incomplete (ConnectError)",
+            "Buda withdrawals incomplete (ConnectError)",
+        ]
+        tracebacks = [r for r in caplog.records if r.exc_info]
+        assert len(tracebacks) == 2
+
     def test_failed_page_keeps_earlier_pages(self, monkeypatch):
         """A page that errors keeps what was already read and lets the other leg run."""
         fake = _Buda(
@@ -387,3 +426,35 @@ class TestScrapeProducts:
             identities[(p.kind, p.currency)] = p.metrics.units
         assert identities == {("crypto", "CLP"): 2_500_000.0, ("crypto", "BTC"): 0.5}
         assert (txn.product_kind, txn.currency) == ("crypto", "CLP")
+
+    def test_an_error_status_is_an_upstream_error_without_the_url(self, monkeypatch):
+        monkeypatch.setattr(retry, "BASE_DELAY_SECONDS", 0.0)
+        request = httpx.Request("GET", "https://www.buda.com/api/v2/balances.json")
+        client = _SequencedClient([httpx.Response(503, request=request)] * 3)
+        monkeypatch.setattr(buda_mod.httpx, "AsyncClient", lambda **kwargs: client)
+
+        with pytest.raises(UpstreamError) as excinfo:
+            asyncio.run(BudaScraper().scrape_products())
+
+        assert str(excinfo.value) == "Buda answered HTTP 503 (at /api/v2/balances.json)"
+
+    def test_a_rejected_key_is_a_login_error(self, monkeypatch):
+        request = httpx.Request("GET", "https://www.buda.com/api/v2/balances.json")
+        client = _SequencedClient([httpx.Response(401, request=request)])
+        monkeypatch.setattr(buda_mod.httpx, "AsyncClient", lambda **kwargs: client)
+
+        with pytest.raises(LoginError, match=r"rejected the API key \(HTTP 401\)"):
+            asyncio.run(BudaScraper().scrape_products())
+
+    def test_an_unreadable_balance_never_quotes_the_value(self, monkeypatch):
+        fake = _Buda(balances=[{"id": "BTC", "available_amount": ["9.99.999", "BTC"]}])
+        _install(monkeypatch, fake)
+
+        with pytest.raises(PayloadError) as excinfo:
+            asyncio.run(BudaScraper().scrape_products())
+
+        assert str(excinfo.value) == (
+            "Buda balances unreadable (ValueError) (at /api/v2/balances.json)"
+        )
+        assert "9.99.999" not in str(excinfo.value)
+        assert excinfo.value.__cause__ is None

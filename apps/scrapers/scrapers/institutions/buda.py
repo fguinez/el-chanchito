@@ -30,11 +30,20 @@ from scrapers.base import (
     ScrapedProduct,
     ScrapedTransaction,
 )
+from scrapers.errors import (
+    LoginError,
+    PayloadError,
+    ScraperError,
+    UpstreamError,
+    log_unexpected,
+    safe_exception_summary,
+)
 from scrapers.retry import send_with_retry
 
 logger = logging.getLogger(__name__)
 
 BUDA_BASE = "https://www.buda.com"
+BALANCES_PATH = "/api/v2/balances.json"
 
 # Both legs file under this kind, so a CLP movement lands on the same product
 # as the CLP balance (the writer resolves products by kind and currency).
@@ -46,6 +55,18 @@ MAX_PAGES = 20
 # Movements that never moved money. Both spellings of "annulled" are listed
 # because Buda's own (thought to be "anulled") is not verified live.
 FAILED_STATES = frozenset({"anulled", "annulled", "rejected", "cancelled", "canceled"})
+
+
+def _check(resp: httpx.Response, path: str) -> None:
+    """Raise a run-safe error for a non-2xx answer. httpx's own error text
+    carries the full URL; this names the status and the bare path only."""
+    if resp.is_success:
+        return
+    status = resp.status_code
+    location = path.split("?", 1)[0]
+    if status in (401, 403):
+        raise LoginError(f"Buda rejected the API key (HTTP {status})", location=location)
+    raise UpstreamError(f"Buda answered HTTP {status}", location=location)
 
 
 def _parse_movement(item: dict, tx_type: str) -> ScrapedTransaction | None:
@@ -118,6 +139,9 @@ class BudaScraper(BaseScraper):
         self.api_key = os.environ["BUDA_API_KEY"]
         self.api_secret = os.environ["BUDA_API_SECRET"]
         self._last_nonce = 0
+        # The transactions leg's non-fatal failures, reported by the products
+        # leg (the one that can carry warnings), which runs right after it.
+        self._transaction_warnings: list[str] = []
 
     def _sign(self, request_method: str, path: str, body: str = "") -> dict[str, str]:
         """Generate HMAC-SHA384 auth headers for a request.
@@ -169,7 +193,7 @@ class BudaScraper(BaseScraper):
                 lambda p=path: client.get(f"{BUDA_BASE}{p}", headers=self._sign("GET", p)),
                 label=f"Buda GET {path}",
             )
-            resp.raise_for_status()
+            _check(resp, path)
             data = resp.json()
             items = data.get(tx_type) or []
             yield items
@@ -189,45 +213,77 @@ class BudaScraper(BaseScraper):
     async def scrape_transactions(self) -> list[ScrapedTransaction]:
         """Fetch CLP deposits and withdrawals, up to MAX_PAGES pages each."""
         transactions: list[ScrapedTransaction] = []
+        self._transaction_warnings = []
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             for tx_type in ("deposits", "withdrawals"):
+                # A failed direction keeps the pages already read and lets the
+                # other one run; the run records it as a warning.
                 try:
                     async for items in self._pages(client, tx_type):
                         for item in items:
                             txn = _parse_movement(item, tx_type)
                             if txn is not None:
                                 transactions.append(txn)
-                except httpx.HTTPStatusError as e:
+                except ScraperError as e:
                     logger.warning("Buda %s failed: %s", tx_type, e)
-                except Exception:
-                    logger.exception("Buda %s error", tx_type)
+                    self._transaction_warnings.append(f"Buda {tx_type} incomplete: {e}")
+                except Exception as e:
+                    log_unexpected(logger, "Buda", tx_type, e)
+                    self._transaction_warnings.append(
+                        f"Buda {tx_type} incomplete ({safe_exception_summary(e)})"
+                    )
 
         return transactions
 
     async def scrape_products(self) -> ProductScrapeResult:
-        """Fetch all currency balances as crypto products."""
+        """Fetch all currency balances as crypto products, plus the warnings
+        of the transactions leg that ran before."""
+        warnings, self._transaction_warnings = self._transaction_warnings, []
+        try:
+            products = _balance_products(await self._balances())
+        except ScraperError:
+            raise
+        except (ValueError, TypeError, LookupError, AttributeError) as e:
+            # The text of these can quote a balance: only the type goes out.
+            log_unexpected(logger, "Buda", "balances", e)
+            raise PayloadError(
+                f"Buda balances unreadable ({safe_exception_summary(e)})",
+                location=BALANCES_PATH,
+            ) from None
+        except Exception as e:
+            log_unexpected(logger, "Buda", "balances", e)
+            raise UpstreamError(
+                f"Buda balances failed ({safe_exception_summary(e)})", location=BALANCES_PATH
+            ) from None
+        return ProductScrapeResult(products, warnings)
+
+    async def _balances(self) -> list[dict]:
+        """Every wallet's balance entry, as Buda lists them."""
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await self._get(client, "/api/v2/balances.json")
-            resp.raise_for_status()
+            resp = await self._get(client, BALANCES_PATH)
+            _check(resp, BALANCES_PATH)
+            return resp.json().get("balances", [])
 
-            products: list[ScrapedProduct] = []
-            for bal in resp.json().get("balances", []):
-                currency_id = bal.get("id", "")
-                available = bal.get("available_amount", ["0"])
-                # Keep fractional amounts: 0.5 BTC must not truncate to 0.
-                amount = float(available[0])
 
-                if amount > 0:
-                    logger.info("Buda balance %s: %s", currency_id, f"{amount:,}")
-                    products.append(
-                        ScrapedProduct(
-                            institution="buda",
-                            kind=PRODUCT_KIND,
-                            # One product per currency (BTC, CLP, ...)
-                            currency=currency_id.upper() or "CLP",
-                            metrics=CryptoMetrics(units=amount),
-                        )
-                    )
+def _balance_products(balances: list[dict]) -> list[ScrapedProduct]:
+    """One crypto product per currency with a positive balance."""
+    products: list[ScrapedProduct] = []
+    for bal in balances:
+        currency_id = bal.get("id", "")
+        available = bal.get("available_amount", ["0"])
+        # Keep fractional amounts: 0.5 BTC must not truncate to 0.
+        amount = float(available[0])
 
-            return ProductScrapeResult(products)
+        if amount > 0:
+            logger.info("Buda balance %s: %s", currency_id, f"{amount:,}")
+            products.append(
+                ScrapedProduct(
+                    institution="buda",
+                    kind=PRODUCT_KIND,
+                    # One product per currency (BTC, CLP, ...)
+                    currency=currency_id.upper() or "CLP",
+                    metrics=CryptoMetrics(units=amount),
+                )
+            )
+    return products
