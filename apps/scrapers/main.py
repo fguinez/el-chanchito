@@ -262,7 +262,7 @@ async def _run_scraper(scraper: BaseScraper) -> None:
         skipped.append(str(e))
     except Exception as e:
         logger.exception("Scraper %s: products failed", scraper.name)
-        errors.append(f"products: {e}")
+        _append_leg_error(errors, "products", str(e))
     else:
         n_prod = len(result.products)
         warnings.extend(result.warnings)
@@ -329,6 +329,17 @@ async def _run_scraper(scraper: BaseScraper) -> None:
     )
     status, message = run_outcome(errors, warnings, landed, notes, sign_in, skipped)
     finish_scraper_run(run_id, status, transactions_imported=inserted, error_message=message)
+
+
+def _append_leg_error(errors: list[str], leg: str, message: str) -> None:
+    """Record `leg`'s failure; one identical to the transactions leg's is merged
+    into it ("transactions, products: <message>"), since products usually reuse
+    the transactions session and fail with the same error."""
+    shared = f"transactions: {message}"
+    if shared in errors:
+        errors[errors.index(shared)] = f"transactions, {leg}: {message}"
+    else:
+        errors.append(f"{leg}: {message}")
 
 
 def _write_exchange_rates(scraper: BaseScraper, rates: list[ScrapedExchangeRate]) -> list[str]:

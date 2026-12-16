@@ -1322,6 +1322,12 @@ Both `method` and `institution` are stored per `scraper_runs` row, and
   sign-in need wins over it, and alongside another failure it counts as an
   error the same way.
 
+When both legs fail with the identical message (products usually reuse the
+transactions session, so a failed login fails both), it is recorded once as
+`transactions, products: <message>`; distinct messages stay `transactions:
+...; products: ...`. The dashboard shows the message as is and never parses
+it.
+
 **Error standard** (`scrapers/errors.py`; Banco Falabella is the first
 adopter, the other scrapers move to it later). Leg-fatal failures raise a
 `ScraperError` subclass: `LoginError`, `PageChangedError` (an expected
