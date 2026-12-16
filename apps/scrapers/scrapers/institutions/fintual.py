@@ -966,9 +966,7 @@ class FintualScraper(BaseScraper):
         try:
             await self.login(lambda: self._email_code_provider(received_after))
         except Exception as exc:
-            # The mailbox being unreachable says nothing about the credentials:
-            # the next run may try again. A certificate failure persists, so it
-            # blocks like any other (each attempt e-mails a new code).
+            # An IMAP outage says nothing about the credentials; a certificate failure persists.
             transient = isinstance(exc, ImapConnectionError) and not isinstance(
                 exc, ImapCertificateError
             )
