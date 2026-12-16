@@ -214,11 +214,6 @@ class MercadoPagoScraper(BaseScraper):
         self._error = None
         try:
             account = await scrape_account(movement_pages=self.movement_pages)
-        except ImportError as exc:
-            # A missing runtime dep is a broken deployment, not a clean run.
-            logger.exception("Playwright not installed. Run: make install-py")
-            self._error = exc
-            raise
         except MercadoPagoSessionError as exc:
             # A human must sign in again (the skip included): no traceback.
             # Cached so the products leg neither drives again nor retries a
@@ -227,8 +222,9 @@ class MercadoPagoScraper(BaseScraper):
             self._error = exc
             raise
         except Exception as exc:
-            # Cached so the products leg does not drive again.
-            logger.exception("MercadoPago read failed")
+            # Cached so the products leg does not drive again. Not logged
+            # here: the backend logged any unexpected traceback once, and
+            # main logs the leg failure (a missing Playwright included).
             self._error = exc
             raise
         self._cached = account

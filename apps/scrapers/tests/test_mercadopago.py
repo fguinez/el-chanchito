@@ -51,9 +51,23 @@ from scrapers.backends.mercadopago_web import (
     Pot,
 )
 from scrapers.backends.real_chrome import TargetSummary
+from scrapers.errors import PageChangedError, ScraperError, UpstreamError
 from scrapers.institutions import mercadopago as mp_mod
 from scrapers.institutions.mercadopago import MercadoPagoScraper
 from tests.narrowing import metrics_as, present
+
+
+@pytest.fixture(autouse=True)
+def snapshots(monkeypatch) -> list[tuple]:
+    """Failure snapshots this test asked for; none is written to disk."""
+    taken: list[tuple] = []
+    monkeypatch.setattr(
+        web,
+        "save_failure_snapshot",
+        lambda page, institution, stage: taken.append((page, institution, stage)),
+    )
+    return taken
+
 
 POT_ID = "00000000-0000-0000-0000-000000000001"
 POT_ID_2 = "00000000-0000-0000-0000-000000000002"
@@ -4325,3 +4339,213 @@ class TestNothingLeaks:
 
         for secret in self.SECRETS:
             assert secret not in caplog.text
+
+
+# --- The error standard (scrapers.errors) ---------------------------------------
+
+
+class _KillSwitch:
+    """A fired `DriverKillSwitch` stand-in: `_check_killed` raises, `fired` is set."""
+
+    fired = True
+
+    def raise_if_fired(self):
+        raise real_chrome.DriverKilledError("synthetic kill")
+
+
+class TestErrorStandard:
+    BALANCE_AT = "www.mercadopago.cl/banking/balance"
+
+    def test_the_error_classes_are_scraper_error_kinds(self):
+        """Existing names and bases are kept; each also carries its kind."""
+        assert issubclass(MercadoPagoWebError, ScraperError)
+        assert issubclass(MercadoPagoPageError, MercadoPagoWebError)
+        assert issubclass(MercadoPagoPageError, PageChangedError)
+        assert issubclass(MercadoPagoFetchError, MercadoPagoWebError)
+        assert issubclass(MercadoPagoFetchError, UpstreamError)
+        assert issubclass(MercadoPagoConnectError, MercadoPagoWebError)
+        assert issubclass(MercadoPagoConnectionLostError, MercadoPagoWebError)
+        assert not issubclass(MercadoPagoSessionError, ScraperError)
+
+    def test_an_unreadable_balance_page_names_its_stage_and_path(self):
+        tab = _tab(balance=_ok({"pageProps": {}}))
+
+        with pytest.raises(MercadoPagoPageError) as info:
+            web.read_account(tab)
+
+        assert (info.value.stage, info.value.location) == ("balance", self.BALANCE_AT)
+        assert str(info.value).endswith(f"(stage: balance; at {self.BALANCE_AT})")
+
+    def test_an_unfetched_balance_page_is_an_upstream_error(self):
+        tab = _tab(balance={"status": "http", "code": 503})
+
+        with pytest.raises(MercadoPagoFetchError) as info:
+            web.read_account(tab)
+
+        assert str(info.value) == (
+            "Mercado Pago balance page not fetched (balance: HTTP 503) "
+            f"(stage: balance; at {self.BALANCE_AT})"
+        )
+
+    def test_a_lost_connection_names_the_page_it_was_reading(self):
+        tab = _tab()
+        tab.responses[("movements", 1)] = RuntimeError("synthetic")
+
+        with pytest.raises(MercadoPagoConnectionLostError) as info:
+            web.read_account(tab)
+
+        assert info.value.stage == "movements"
+
+    def test_read_account_reports_the_page_it_is_on(self):
+        progress = web.ReadProgress()
+        tab = _tab(pots=RuntimeError("synthetic"))
+
+        with pytest.raises(MercadoPagoConnectionLostError):
+            web.read_account(tab, progress=progress)
+
+        assert progress.stage == "pots"
+
+    def test_a_failed_read_snapshots_the_tab_at_its_stage(self, snapshots):
+        tab = _tab(balance={"status": "http", "code": 503})
+
+        with pytest.raises(MercadoPagoFetchError):
+            web._read_tab(tab, 1)
+
+        assert snapshots == [(tab, "mercadopago", "balance")]
+
+    def test_a_lost_session_snapshots_the_tab(self, snapshots, no_sleep):
+        """How a lost session presents was never seen live: the snapshot shows it."""
+        tab = _tab()
+        tab.responses[("movements", 1)] = {"status": "redirect"}
+
+        with pytest.raises(MercadoPagoSessionError) as info:
+            web._read_tab(tab, 1)
+
+        assert info.value.after_balance is True
+        assert snapshots == [(tab, "mercadopago", "movements")]
+
+    def test_a_lost_connection_takes_no_snapshot(self, snapshots):
+        """The tab is out of reach: a snapshot would only wait on it."""
+        tab = _tab(pots=RuntimeError("synthetic"))
+
+        with pytest.raises(MercadoPagoConnectionLostError):
+            web._read_tab(tab, 1)
+
+        assert snapshots == []
+
+    def test_a_killed_driver_takes_no_snapshot(self, snapshots):
+        """After the watchdog's kill no Playwright call may follow."""
+        with pytest.raises(real_chrome.DriverKilledError):
+            web._read_tab(_tab(), 1, _KillSwitch())
+
+        assert snapshots == []
+
+    def test_a_driver_error_after_the_kill_is_left_for_the_timeout(self, snapshots, monkeypatch):
+        """Not translated, logged or snapshotted: `_drive_reuse` reports the timeout."""
+        driver_error = RuntimeError("synthetic driver error")
+        monkeypatch.setattr(web, "read_account", _raise(driver_error))
+
+        with pytest.raises(RuntimeError) as info:
+            web._read_tab(_tab(), 1, _KillSwitch())
+
+        assert info.value is driver_error
+        assert snapshots == []
+
+    def test_an_unexpected_error_is_logged_once_and_recorded_by_type(
+        self, snapshots, monkeypatch, caplog
+    ):
+        """The traceback goes to the log; the run gets the type, stage and path."""
+        leak = "ws://127.0.0.1:9223/devtools/browser/synthetic-id Call log synthetic-cookie"
+        monkeypatch.setattr(web, "parse_balance", _raise(TypeError(leak)))
+        tab = _tab()
+        caplog.set_level(logging.DEBUG, logger=web.__name__)
+
+        with pytest.raises(MercadoPagoWebError) as info:
+            web._read_tab(tab, 1)
+
+        assert str(info.value) == (
+            f"Mercado Pago read failed (TypeError) (stage: balance; at {self.BALANCE_AT})"
+        )
+        for link in _chain(info.value):
+            assert "ws://" not in str(link) and "Call log" not in str(link)
+        (record,) = [r for r in caplog.records if r.exc_info]
+        assert record.levelno == logging.WARNING
+        assert record.getMessage() == "MercadoPago: unexpected TypeError during balance"
+        assert snapshots == [(tab, "mercadopago", "balance")]
+
+    def test_finding_the_tab_is_the_connect_stage(self, clock, monkeypatch):
+        _Looks(monkeypatch, NO_TAB)
+        _Connections(monkeypatch, _Browser(STALE))
+
+        with pytest.raises(MercadoPagoWebError) as info:
+            web._drive_over_cdp(
+                CDP_URL,
+                1,
+                connect_wait_s=30,
+                tab_wait_s=90,
+                start_hint="synthetic start hint",
+                no_tab="synthetic no-tab hint",
+            )
+
+        assert info.value.stage == "connect"
+        assert info.value.location is None
+
+    def test_a_busy_port_is_the_launch_stage(self, monkeypatch, tmp_path):
+        _Chrome(monkeypatch, tmp_path, port_in_use=True)
+
+        with pytest.raises(MercadoPagoWebError) as info:
+            asyncio.run(web.scrape_account())
+
+        assert info.value.stage == "launch"
+        assert str(info.value).endswith("(stage: launch)")
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(real_chrome.ChromeNotFoundError("synthetic not found"), id="not-found"),
+            pytest.param(real_chrome.ChromeLaunchError("synthetic launch"), id="launch"),
+        ],
+    )
+    def test_a_chrome_that_cannot_start_is_the_launch_stage(self, monkeypatch, tmp_path, error):
+        _Chrome(monkeypatch, tmp_path)
+        monkeypatch.setattr(web.real_chrome, "launch_chrome", _raise(error))
+
+        with pytest.raises(MercadoPagoWebError) as info:
+            asyncio.run(web.scrape_account())
+
+        assert info.value.stage == "launch"
+        assert str(info.value).startswith(error.message)
+
+    def test_an_unexpected_plumbing_error_is_logged_at_the_boundary(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        """Raised around the read, not in it: `scrape_account` logs it, once."""
+        chrome = _Chrome(monkeypatch, tmp_path)
+        chrome.outcome = RuntimeError("synthetic plumbing failure")
+        caplog.set_level(logging.DEBUG)
+
+        with pytest.raises(MercadoPagoWebError, match=r"read failed \(RuntimeError\)"):
+            asyncio.run(web.scrape_account())
+
+        (record,) = [r for r in caplog.records if r.exc_info]
+        assert record.name == web.__name__
+        assert record.levelno == logging.WARNING
+
+    def test_the_scraper_does_not_log_a_failed_drive_again(self, monkeypatch, caplog):
+        """The backend logged it already, and main logs the leg failure."""
+        _install(monkeypatch, exc=MercadoPagoWebError("synthetic", stage="balance"))
+        caplog.set_level(logging.DEBUG, logger=mp_mod.__name__)
+
+        with pytest.raises(MercadoPagoWebError):
+            asyncio.run(MercadoPagoScraper().scrape_transactions())
+
+        assert [r for r in caplog.records if r.name == mp_mod.__name__] == []
+
+    def test_a_missing_playwright_is_left_to_main_to_log(self, monkeypatch, caplog):
+        _install(monkeypatch, exc=ImportError("playwright is not installed"))
+        caplog.set_level(logging.DEBUG, logger=mp_mod.__name__)
+
+        with pytest.raises(ImportError):
+            asyncio.run(MercadoPagoScraper().scrape_transactions())
+
+        assert [r for r in caplog.records if r.name == mp_mod.__name__] == []
