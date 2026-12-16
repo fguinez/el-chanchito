@@ -190,6 +190,8 @@ scrapers-test: ## Test scraper imports and basic functionality
 # ─── Docker (full stack) ────────────────────────────────────────────────────
 
 up: ## Start all services (postgres + web + scrapers)
+	@# Created here so Docker does not create the bind-mount source as root.
+	@mkdir -p local/scraper-failures
 	@. ./scripts/load-secrets.sh && docker compose up -d
 
 down: ## Stop all services
