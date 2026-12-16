@@ -3344,8 +3344,8 @@ class TestUnbilledOriginalCurrency:
 
     @pytest.mark.parametrize(
         "origen_monto",
-        ["12345678901234567.00", 1e30, "0.001"],
-        ids=["past-numeric-18-2", "huge-json-number", "rounds-to-zero"],
+        ["12345678901234567.00", 1e30, "0.001", "9999999999999999.995"],
+        ids=["past-numeric-18-2", "huge-json-number", "rounds-to-zero", "rounds-past-numeric-18-2"],
     )
     def test_a_malformed_origin_figure_keeps_the_charge(self, origen_monto):
         """A figure the column cannot hold drops the pair, never the charge."""

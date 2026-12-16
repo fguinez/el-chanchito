@@ -693,7 +693,7 @@ def unbilled_original(raw, currency: str, amount: Decimal) -> tuple[Decimal, str
         return None
     exponent = Decimal(1) if alpha == "CLP" else _CENTS
     signed = magnitude.quantize(exponent, rounding=ROUND_HALF_UP)
-    if signed == 0:
+    if signed == 0 or signed >= _ORIGIN_AMOUNT_CEILING:
         return None
     return (-signed if amount < 0 else signed), alpha
 
