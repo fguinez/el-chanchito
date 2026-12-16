@@ -559,6 +559,17 @@ class TestReadBillingRetry:
         assert reacquire.calls == 0
         assert read.warnings == ["BciLider: billing script failed: Error"]
 
+    def test_a_script_failure_logs_its_traceback_at_warning(self, caplog):
+        """The run keeps the type; the local log gets the traceback once."""
+        raw = "synthetic https://example.invalid/?token=secret"
+
+        with caplog.at_level("INFO"):
+            read = billing.read_billing(_ClosedPage(PlaywrightError(raw)))
+
+        assert read.warnings == ["BciLider: billing script failed: Error"]
+        crash = [r for r in caplog.records if "unexpected Error during billing" in r.getMessage()]
+        assert len(crash) == 1 and crash[0].levelname == "WARNING" and crash[0].exc_info
+
 
 class _Tab:
     def __init__(self, url, closed=False):
