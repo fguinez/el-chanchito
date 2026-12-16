@@ -319,7 +319,8 @@ class TestRunScraperStatus:
         ]
         assert failures[0].exc_info is None
 
-    def test_identical_unexpected_errors_are_recorded_once(self, finish):
+    def test_unexpected_errors_of_one_type_are_recorded_once(self, finish):
+        """Type-only summaries of two different errors match, so they merge on purpose."""
         scraper = _StubScraper(tx_exc=RuntimeError("first"), prod_exc=RuntimeError("second"))
 
         asyncio.run(run_scraper(scraper))
