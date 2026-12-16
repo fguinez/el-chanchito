@@ -676,15 +676,9 @@ def merchant_category_code(raw_code) -> str | None:
 
 
 def is_pending_authorization(raw) -> bool:
-    """True for an unbilled row that is an authorization not yet settled.
-
-    Observed live (2026-12): such a row carries a real `horaAutorizacion`
-    and an empty `nombreComercio` and `ciudad`, with `rubroComercio` and both
-    merchant codes 0; every settled row reports "00:00:00" and its merchant.
-    Both marks are required, so a settled row with a time is not misread,
-    and only a charge (positive `montoCompra`) qualifies: a payment or credit
-    is never pending.
-    """
+    """True for an unsettled authorization: a charge (positive `montoCompra`)
+    with a real `horaAutorizacion` and no `nombreComercio` (seen live 2026-12;
+    settled rows report "00:00:00"). A payment or credit is never pending."""
     if not isinstance(raw, dict):
         return False
     monto = _number(raw.get("montoCompra"))

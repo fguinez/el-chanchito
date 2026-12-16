@@ -441,11 +441,7 @@ export const transactions = pgTable(
   ]
 );
 
-// ISO 18245 merchant category codes and their Spanish labels (V055), for
-// display. Reference data, not a foreign key: a code missing here is still
-// stored on its transaction and shown as its digits. Prefer the SQL function
-// merchant_category_label(code), which adds the network ranges (airlines,
-// car rental, lodging) this table does not list one by one.
+// MCC -> Spanish label reference (V055); prefer merchant_category_label(), which adds the network ranges.
 export const merchantCategoryCodes = pgTable("merchant_category_codes", {
   code: text("code").primaryKey(),
   label: text("label").notNull(),
