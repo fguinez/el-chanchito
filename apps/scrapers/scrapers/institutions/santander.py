@@ -117,11 +117,11 @@ class SantanderScraper(BaseScraper):
         try:
             result = await fetch_session(self.rut, self.password, headless=self.headless)
         except ImportError as exc:
-            logger.exception("Playwright not installed. Run: make install-py")
+            # main logs the leg failure with its traceback; this adds the fix.
+            logger.error("Playwright not installed. Run: make install-py")
             self._error = exc
             raise
         except Exception as exc:
-            logger.error("Santander scrape failed: %s", type(exc).__name__)
             self._error = exc
             raise
         self._cached = result

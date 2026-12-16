@@ -7,12 +7,16 @@ against a faked `fetch_session`.
 """
 
 import asyncio
+import logging
 import os
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from product_model import VistaAttributes, VistaMetrics
 
@@ -29,6 +33,7 @@ from scrapers.backends.santander_web import (
     SantanderSessionResult,
     SantanderStepUpError,
 )
+from scrapers.errors import LoginError, PayloadError, ScraperError, UpstreamError
 from scrapers.institutions import santander as santander_mod
 from scrapers.institutions.santander import SantanderScraper
 
@@ -1093,8 +1098,12 @@ class TestLoginOutcome:
         )
         monkeypatch.setattr(web.time, "monotonic", _ticking_clock())
 
-        with pytest.raises(SantanderLoginError):
+        with pytest.raises(SantanderLoginError) as info:
             self._login(page)
+
+        assert str(info.value) == (
+            "Santander rejected the RUT or password (stage: login; at banco.santander.cl/personas)"
+        )
 
     def test_new_step_up_prompt_raises(self, monkeypatch):
         """A second-factor prompt that appears after submit is a step-up."""
@@ -1105,8 +1114,13 @@ class TestLoginOutcome:
         )
         monkeypatch.setattr(web.time, "monotonic", _ticking_clock())
 
-        with pytest.raises(SantanderStepUpError):
+        with pytest.raises(SantanderStepUpError) as info:
             self._login(page)
+
+        assert str(info.value) == (
+            "Santander asked for a second factor; the scraper cannot answer it "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
 
 
 def _ticking_clock():
@@ -1131,6 +1145,10 @@ class TestSecretsNeverSurface:
         with pytest.raises(SantanderLoginError) as info:
             web._login(_PublicPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
 
+        assert str(info.value) == (
+            "Santander login form could not be filled in "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
         assert "synthetic-password" not in str(info.value)
         assert "00.000.000-0" not in str(info.value)
         assert info.value.__cause__ is None
@@ -1145,6 +1163,332 @@ class TestSecretsNeverSurface:
             web._login(_PublicPage(), capture, "00.000.000-0", "synthetic-password")
 
         assert "http" not in str(info.value)
+
+
+class _MissingBox(_Control):
+    """A login control that never becomes visible."""
+
+    def wait_for(self, **kwargs):
+        raise PlaywrightTimeoutError("synthetic timeout")
+
+
+class _ClosedTabBox(_Control):
+    """A login control whose tab closed while waiting for it."""
+
+    def wait_for(self, **kwargs):
+        raise PlaywrightError("Target page, context or browser has been closed")
+
+
+class _ClosedTabFrame:
+    def get_by_role(self, role, name=None, exact=False):
+        return _ClosedTabBox()
+
+
+class _ClosedTabPage(_PublicPage):
+    def frame_locator(self, selector):
+        return _ClosedTabFrame()
+
+
+class _ClosedTabButtonPage(_PublicPage):
+    def get_by_role(self, *args, **kwargs):
+        return _ClosedTabBox()
+
+    def locator(self, *args):
+        return _ClosedTabBox()
+
+
+class _ClosedTabCard(_ClosedTabBox):
+    def filter(self, **kwargs):
+        return self
+
+    def get_by_role(self, *args, **kwargs):
+        return self
+
+
+class _ClosedTabDashboard:
+    def locator(self, *args):
+        return _ClosedTabCard()
+
+    def get_by_role(self, *args, **kwargs):
+        return _ClosedTabCard()
+
+
+class _ClaveFailsBox(_Control):
+    def press_sequentially(self, text, delay=0):
+        raise RuntimeError(f"failed typing {text!r}")
+
+
+class _ClaveFailsFrame:
+    """Types the RUT fine, then fails on the clave box."""
+
+    def get_by_role(self, role, name=None, exact=False):
+        return _ClaveFailsBox() if name == "Clave" else _TypingBox()
+
+
+class _ClaveFailsPage(_PublicPage):
+    def frame_locator(self, selector):
+        return _ClaveFailsFrame()
+
+
+class _MissingFieldFrame:
+    def __init__(self, missing: set[str]):
+        self.missing = missing
+
+    def get_by_role(self, role, name=None, exact=False):
+        key = (name or "").lower()
+        return _MissingBox() if key in self.missing else _TypingBox()
+
+
+class _MissingFieldPage(_PublicPage):
+    """The public site whose login iframe lacks the RUT box, the clave box or both."""
+
+    url = "https://banco.santander.cl/personas?synthetic=state"
+
+    def __init__(self, missing: set[str]):
+        self.missing = missing
+
+    def frame_locator(self, selector):
+        return _MissingFieldFrame(self.missing)
+
+
+class _NoButtonPage(_PublicPage):
+    url = "https://banco.santander.cl/personas?synthetic=state"
+
+    def get_by_role(self, *args, **kwargs):
+        return _MissingBox()
+
+    def locator(self, *args):
+        return _MissingBox()
+
+
+class TestLoginDiagnostics:
+    @pytest.mark.parametrize(
+        ("missing", "named"),
+        [({"rut"}, "missing RUT box"), ({"clave"}, "missing clave box")],
+    )
+    def test_missing_field_is_named_with_the_tab_location(self, missing, named):
+        with pytest.raises(SantanderLoginError) as info:
+            web._login(
+                _MissingFieldPage(missing),
+                web.SessionCapture(),
+                "00.000.000-0",
+                "synthetic-password",
+            )
+
+        message = str(info.value)
+        assert message == (
+            f"Santander login form did not load: {named} "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
+        assert "?" not in message and "http" not in message
+
+    def test_both_missing_fields_are_named(self):
+        with pytest.raises(SantanderLoginError) as info:
+            web._login(
+                _MissingFieldPage({"rut", "clave"}),
+                web.SessionCapture(),
+                "00.000.000-0",
+                "synthetic-password",
+            )
+
+        assert "missing RUT box and clave box" in str(info.value)
+
+    def test_missing_login_button_is_named_with_the_tab_location(self):
+        with pytest.raises(SantanderLoginError) as info:
+            web._login(_NoButtonPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
+
+        assert str(info.value) == (
+            "Santander login button did not appear: missing Ingresar al sitio privado "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
+
+    def test_typing_failure_logs_only_its_type(self, caplog):
+        caplog.set_level(logging.DEBUG, logger=web.logger.name)
+
+        with pytest.raises(SantanderLoginError):
+            web._login(_PublicPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
+
+        assert "synthetic-password" not in caplog.text
+        assert "00.000.000-0" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+        assert "login form failed (RuntimeError)" in caplog.text
+
+    def test_clave_typing_failure_hides_the_password(self, caplog):
+        """A failure on the clave box, after the RUT was typed, still drops the text."""
+        caplog.set_level(logging.DEBUG, logger=web.logger.name)
+
+        with pytest.raises(SantanderLoginError) as info:
+            web._login(
+                _ClaveFailsPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password"
+            )
+
+        assert str(info.value) == (
+            "Santander login form could not be filled in "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
+        assert "synthetic-password" not in str(info.value)
+        assert "synthetic-password" not in caplog.text
+        assert "00.000.000-0" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+        assert "login form failed (RuntimeError)" in caplog.text
+        assert info.value.__cause__ is None
+        assert info.value.__suppress_context__
+
+    def test_closed_tab_is_not_read_as_a_missing_button(self):
+        """A dead tab while waiting for the login button reaches the session boundary."""
+        with pytest.raises(PlaywrightError) as info:
+            web._login(
+                _ClosedTabButtonPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password"
+            )
+
+        assert not isinstance(info.value, PlaywrightTimeoutError)
+
+    def test_closed_tab_is_not_read_as_a_missing_field(self):
+        """Only a timeout means a box is missing; other errors reach the session boundary."""
+        with pytest.raises(PlaywrightError) as info:
+            web._login(_ClosedTabPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password")
+
+        assert not isinstance(info.value, PlaywrightTimeoutError)
+
+    def test_closed_tab_is_not_read_as_a_missing_account_card(self):
+        """A dead tab while waiting for the vista's card propagates instead of replaying."""
+        with pytest.raises(PlaywrightError) as info:
+            web._open_movements_view(_ClosedTabDashboard())
+
+        assert not isinstance(info.value, PlaywrightTimeoutError)
+
+    @pytest.mark.parametrize(
+        ("error", "kind"),
+        [
+            pytest.param(SantanderLoginError, LoginError, id="login"),
+            pytest.param(SantanderStepUpError, LoginError, id="step-up"),
+            pytest.param(SantanderBlockedError, UpstreamError, id="blocked"),
+            pytest.param(SantanderPayloadError, PayloadError, id="payload"),
+        ],
+    )
+    def test_errors_map_to_shared_kinds(self, error, kind):
+        exc = error("synthetic", stage="login")
+
+        assert isinstance(exc, kind)
+        assert isinstance(exc, ScraperError)
+        assert isinstance(exc, web.SantanderError)
+
+
+class _FakePlaywright:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestSessionFailureSnapshot:
+    def _install(self, monkeypatch, *, login=None, read=None):
+        """Fake the browser so `_session_sync` runs without one; return the call log."""
+        calls: list[tuple] = []
+        page = SimpleNamespace(
+            url="https://mibanco.santander.cl/?synthetic=1",
+            main_frame=object(),
+            on=lambda event, handler: None,
+        )
+        context = SimpleNamespace(add_init_script=lambda script: None, new_page=lambda: page)
+        browser = SimpleNamespace(
+            version="141.0.0.0",
+            new_context=lambda **kwargs: context,
+            close=lambda: calls.append(("close",)),
+        )
+        monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: _FakePlaywright())
+        monkeypatch.setattr(web, "_launch_browser", lambda playwright, headless: browser)
+        monkeypatch.setattr(web, "_login", login or (lambda page, capture, rut, password: None))
+        monkeypatch.setattr(
+            web, "read_session", read or (lambda page, capture, today: _session_result())
+        )
+        monkeypatch.setattr(web, "_logout", lambda page: calls.append(("logout",)))
+        monkeypatch.setattr(
+            web,
+            "save_failure_snapshot",
+            lambda page, institution, stage: calls.append(("snapshot", institution, stage)),
+        )
+        return calls
+
+    def test_login_failure_snapshots_the_login_stage(self, monkeypatch):
+        def login(page, capture, rut, password):
+            raise SantanderLoginError("Santander login did not reach the private site")
+
+        calls = self._install(monkeypatch, login=login)
+
+        with pytest.raises(SantanderLoginError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "santander", "login"), ("close",)]
+        assert info.value.stage == "login"
+
+    def test_blocked_mid_session_keeps_the_session_stage(self, monkeypatch):
+        def read(page, capture, today):
+            raise SantanderBlockedError("Santander's edge served its block page")
+
+        calls = self._install(monkeypatch, read=read)
+
+        with pytest.raises(SantanderBlockedError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "santander", "session"), ("logout",), ("close",)]
+        assert info.value.stage == "session"
+
+    def test_crash_snapshots_before_logout_and_records_only_the_type(self, monkeypatch, caplog):
+        def read(page, capture, today):
+            raise ValueError("synthetic raw playwright text https://example.test/?token=x")
+
+        calls = self._install(monkeypatch, read=read)
+
+        with pytest.raises(web.SantanderError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "santander", "session"), ("logout",), ("close",)]
+        assert str(info.value) == (
+            "Santander session failed (ValueError) (stage: session; at mibanco.santander.cl/)"
+        )
+        assert info.value.__cause__ is None and info.value.__suppress_context__
+        crash = [r for r in caplog.records if "unexpected ValueError" in r.getMessage()]
+        assert len(crash) == 1
+        assert crash[0].levelname == "WARNING" and crash[0].exc_info
+
+    def test_launch_failure_takes_no_snapshot(self, monkeypatch):
+        calls = self._install(monkeypatch)
+
+        def launch(playwright, headless):
+            raise RuntimeError("synthetic launch failure")
+
+        monkeypatch.setattr(web, "_launch_browser", launch)
+
+        with pytest.raises(web.SantanderError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == []
+        assert str(info.value) == "Santander session failed (RuntimeError) (stage: launch)"
+
+    def test_success_takes_no_snapshot_and_logs_out(self, monkeypatch):
+        calls = self._install(monkeypatch)
+
+        web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("logout",), ("close",)]
+
+
+class TestInstitutionLogging:
+    def test_failed_drive_is_not_logged_by_the_institution(self, monkeypatch, caplog):
+        """main logs the leg failure; the institution only caches and re-raises."""
+
+        async def fake_fetch_session(rut, password, *, headless=True):
+            raise SantanderLoginError("Santander login did not reach the private site")
+
+        monkeypatch.setattr(santander_mod, "fetch_session", fake_fetch_session)
+        caplog.set_level(logging.DEBUG, logger=santander_mod.logger.name)
+
+        with pytest.raises(SantanderLoginError):
+            asyncio.run(SantanderScraper().scrape_transactions())
+
+        assert caplog.records == []
 
 
 class TestUserAgent:
