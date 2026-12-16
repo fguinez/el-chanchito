@@ -1299,8 +1299,11 @@ def _snapshot(page, stage: str, kill_switch=None) -> None:
     """Save the failed tab unless the kill switch fired (a later kill just fails fast).
 
     No navigation or typing; in reuse mode the screenshot briefly overlays masks on the user's tab.
+    A tab that left the portal is skipped: in reuse mode it may show another site of the user's.
     """
     if kill_switch is not None and kill_switch.fired:
+        return
+    if not on_portal(page.url):
         return
     save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
 

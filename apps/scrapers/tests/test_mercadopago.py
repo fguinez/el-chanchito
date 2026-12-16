@@ -4427,6 +4427,17 @@ class TestErrorStandard:
         assert info.value.after_balance is True
         assert snapshots == [(tab, "mercadopago", "movements")]
 
+    def test_a_tab_off_the_portal_takes_no_snapshot(self, snapshots, no_sleep):
+        """In reuse mode the tab may now show another site of the user's: never save it."""
+        tab = _tab()
+        tab.url = "https://mail.example.com/inbox"
+        tab.responses[("movements", 1)] = {"status": "off_portal"}
+
+        with pytest.raises(MercadoPagoSessionError):
+            web._read_tab(tab, 1)
+
+        assert snapshots == []
+
     def test_a_lost_connection_takes_no_snapshot(self, snapshots):
         """The tab is out of reach: a snapshot would only wait on it."""
         tab = _tab(pots=RuntimeError("synthetic"))
