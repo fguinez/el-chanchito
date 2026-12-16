@@ -46,6 +46,9 @@ _CENT = Decimal("0.01")
 # V044). The column's CHECK admits exactly these.
 BillingStatus = Literal["unbilled", "billed"]
 
+# `transactions.original_currency` (V054): an ISO 4217 alphabetic code.
+_ORIGINAL_CURRENCY_PATTERN = r"^[A-Z]{3}$"
+
 # Longest location text the API accepts; the dashboard enforces the same bound.
 LOCATION_TEXT_MAX_LENGTH = 200
 # `transactions.location_latitude/longitude` are NUMERIC(9, 6).
@@ -285,6 +288,22 @@ class ScrapedTransaction(BaseModel):
             "row keeps the first statement date it was given."
         ),
     )
+    original_amount: TransactionAmount | None = Field(
+        None,
+        description=(
+            "What the merchant charged, in original_currency, signed like "
+            "amount; for a purchase billed in another currency than the "
+            "merchant's (a card purchase abroad). Sent together with "
+            "original_currency or not at all. A stored row takes a reported "
+            "pair (filling or correcting it); a scrape that reports none "
+            "leaves the stored pair as it is."
+        ),
+    )
+    original_currency: str | None = Field(
+        None,
+        pattern=_ORIGINAL_CURRENCY_PATTERN,
+        description="ISO 4217 alphabetic code of original_amount (e.g. 'MXN').",
+    )
 
     merchant_category_code: str | None = Field(
         None,
@@ -335,6 +354,23 @@ class ScrapedTransaction(BaseModel):
             self.amount = self.amount.quantize(Decimal(1))
         else:
             self.amount = self.amount.quantize(_CENT)
+        return self
+
+    @field_validator("original_amount", mode="before")
+    @classmethod
+    def _original_amount_string_matches_the_wire_pattern(cls, value):
+        """Same string form as `amount`."""
+        if isinstance(value, str) and not re.fullmatch(_AMOUNT_PATTERN, value):
+            raise ValueError(f"original_amount string {value!r} must match {_AMOUNT_PATTERN}")
+        return value
+
+    @model_validator(mode="after")
+    def _original_pair_is_whole(self) -> Self:
+        """Both original fields or neither; the amount is stored to cents."""
+        if (self.original_amount is None) != (self.original_currency is None):
+            raise ValueError("original_amount and original_currency must be given together")
+        if self.original_amount is not None:
+            self.original_amount = self.original_amount.quantize(_CENT)
         return self
 
     @model_validator(mode="after")

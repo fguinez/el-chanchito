@@ -854,6 +854,8 @@ class _FakeTxConn:
                 statement_date,
                 merchant_category_code,
                 is_pending,
+                original_amount,
+                original_currency,
             ) = p
             if ext in self.fail_on:
                 self.aborted = True
@@ -905,6 +907,7 @@ class _FakeTxConn:
                     "statement_date": statement_date,
                     "merchant_category_code": merchant_category_code,
                     "is_pending": is_pending,
+                    "original": (original_amount, original_currency),
                 }
             )
             return _FakeCursor(rowcount=1)

@@ -82,6 +82,9 @@ export interface ProductTransaction {
   externalId: string | null;
   /** "Lugar · Ciudad, País" when a location is stored, else null. */
   location: string | null;
+  /** The merchant's own amount and currency (V054); null when not reported. */
+  originalAmount: number | null;
+  originalCurrency: string | null;
   /** Linked to an internal transfer: left out of Ingresos/Gastos, still part
    *  of the balance walk. */
   isInternalTransfer: boolean;

@@ -120,6 +120,7 @@ from scrapers.backends.banchile_web import (
     _skip_surfaces,
     parse_clp,
 )
+from scrapers.backends.iso_currency import currency_from_numeric
 from scrapers.base import ScrapedExchangeRate, ScrapedProduct, TransactionLocation
 from scrapers.errors import log_unexpected, safe_location
 
@@ -187,6 +188,10 @@ class BanChileMovement:
     billed them is unknown, so they report no billing status (and their
     `statement_date` is blank). Never identity.
 
+    `original_amount` / `original_currency` are what the merchant charged, in
+    its own currency, where the unbilled leg reports it trustworthily
+    (`unbilled_original`); None otherwise. Recorded data, never identity.
+
     `reference_tag` qualifies a billed `operation_id` that is not unique on its
     own: a national statement row outside `seccionOperaciones` (a stamp tax,
     say) carries the `numReferencia` of the purchase it applies to, so the
@@ -220,6 +225,8 @@ class BanChileMovement:
     reference_tag: str = ""
     merchant_category_code: str | None = None
     is_pending: bool | None = None
+    original_amount: Decimal | None = None
+    original_currency: str | None = None
 
 
 @dataclass(frozen=True)
@@ -688,6 +695,54 @@ def is_pending_authorization(raw) -> bool:
     return bool(hora) and hora != _UNSET_AUTHORIZATION_TIME and not _text(raw.get("nombreComercio"))
 
 
+# No CLP/USD rate comes near 100 either way: an 840 figure off by this factor is pesos.
+_CLP_PER_USD_FLOOR = Decimal(100)
+_ORIGIN_AMOUNT_RE = re.compile(r"^-?\d+(\.\d+)?$")
+# `original_amount` is NUMERIC(18,2): a larger figure is malformed, never a charge.
+_ORIGIN_AMOUNT_CEILING = Decimal(10) ** 16
+
+
+def _origin_amount(value) -> Decimal | None:
+    """`montoMonedaOrigen` ("1234.56", or a JSON number) as a Decimal, or None."""
+    if isinstance(value, str):
+        text = value.strip()
+        return Decimal(text) if _ORIGIN_AMOUNT_RE.match(text) else None
+    number = _number(value)
+    if number is None or not math.isfinite(number):
+        return None
+    return Decimal(repr(number))
+
+
+def unbilled_original(raw, currency: str, amount: Decimal) -> tuple[Decimal, str] | None:
+    """The merchant's (amount, ISO alpha currency) of an unbilled row, when trustworthy.
+
+    An unsettled row repeats the billed amount (left None for a later run), and
+    code 840 can carry a peso figure: recorded as CLP on a USD row, skipped on a CLP one.
+    """
+    alpha = currency_from_numeric(raw.get("codigoMonedaOrigen"))
+    origin = _origin_amount(raw.get("montoMonedaOrigen"))
+    if alpha is None or origin is None or origin == 0 or amount == 0:
+        return None
+    magnitude = abs(origin)
+    if magnitude >= _ORIGIN_AMOUNT_CEILING:
+        return None
+    # An unsettled row repeats `montoCompra` as reported, before any rounding.
+    reported = _origin_amount(raw.get("montoCompra"))
+    if magnitude == abs(amount) or (reported is not None and magnitude == abs(reported)):
+        return None
+    if alpha == currency:
+        if alpha != "USD" or magnitude < abs(amount) * _CLP_PER_USD_FLOOR:
+            return None
+        alpha = "CLP"
+    elif alpha == "USD" and magnitude * _CLP_PER_USD_FLOOR > abs(amount):
+        return None
+    exponent = Decimal(1) if alpha == "CLP" else _CENTS
+    signed = magnitude.quantize(exponent, rounding=ROUND_HALF_UP)
+    if signed == 0 or signed >= _ORIGIN_AMOUNT_CEILING:
+        return None
+    return (-signed if amount < 0 else signed), alpha
+
+
 def parse_unbilled_movement(raw):
     """One `movimientos-no-facturados` row -> a BanChileMovement (or None).
 
@@ -732,22 +787,27 @@ def parse_unbilled_movement(raw):
     mcc = merchant_category_code(raw.get("rubroComercio"))
     pending = is_pending_authorization(raw)
     if not is_international(raw):
+        clp_amount = Decimal(_legacy_clp_amount(monto))
+        original = unbilled_original(raw, "CLP", clp_amount)
         return BanChileMovement(
             source="card_unbilled",
             product_kind="credit_card",
             description=description,
-            amount=Decimal(_legacy_clp_amount(monto)),
+            amount=clp_amount,
             transaction_date=tx_date,
             operation_id=None,
             fingerprint=clp_fingerprint,
             location=location,
             merchant_category_code=mcc,
             is_pending=pending,
+            original_amount=original[0] if original else None,
+            original_currency=original[1] if original else None,
         )
 
     usd = _usd(raw.get("montoCompra"))
     if usd is None:
         return None
+    original = unbilled_original(raw, "USD", -usd)
     return BanChileMovement(
         source="card_unbilled",
         product_kind="credit_card",
@@ -765,6 +825,8 @@ def parse_unbilled_movement(raw):
         location=location,
         merchant_category_code=mcc,
         is_pending=pending,
+        original_amount=original[0] if original else None,
+        original_currency=original[1] if original else None,
     )
 
 
@@ -1290,7 +1352,8 @@ def drop_unbilled_duplicates(
     replaced it, so the misrouted-row cleanup can still match it exactly, and
     any dropped row fills the gaps in the billed row's location
     (`merge_locations`) and hands it its merchant category code, which the
-    statement rows do not report.
+    statement rows do not report, and its original amount and currency,
+    which the billed leg never reports with a currency.
     """
 
     def key_of(movement: BanChileMovement) -> tuple:
@@ -1323,6 +1386,12 @@ def drop_unbilled_duplicates(
                 result[twin],
                 legacy_fingerprint=movement.legacy_fingerprint,
                 legacy_amount=movement.legacy_amount,
+            )
+        if movement.original_currency and not result[twin].original_currency:
+            result[twin] = replace(
+                result[twin],
+                original_amount=movement.original_amount,
+                original_currency=movement.original_currency,
             )
         merged = merge_locations(result[twin].location, movement.location)
         if merged != result[twin].location:

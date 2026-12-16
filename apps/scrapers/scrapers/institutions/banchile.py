@@ -316,6 +316,8 @@ class BanChileScraper(BaseScraper):
             statement_date=statement_date,
             merchant_category_code=movement.merchant_category_code,
             is_pending=movement.is_pending,
+            original_amount=movement.original_amount,
+            original_currency=movement.original_currency,
         )
 
     def _superseded_for(

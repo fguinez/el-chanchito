@@ -1768,6 +1768,37 @@
           "description": "ISO 18245 merchant category code (MCC) of the merchant, four digits ('5812'), when the source reports one; None otherwise (a source's placeholder 0 is no code). Fills a stored row's code only while it is NULL.",
           "title": "Merchant Category Code"
         },
+        "original_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^-?\\d{1,16}(\\.\\d{1,2})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the merchant charged, in original_currency, signed like amount; for a purchase billed in another currency than the merchant's (a card purchase abroad). Sent together with original_currency or not at all. A stored row takes a reported pair (filling or correcting it); a scrape that reports none leaves the stored pair as it is.",
+          "title": "Original Amount"
+        },
+        "original_currency": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 4217 alphabetic code of original_amount (e.g. 'MXN').",
+          "title": "Original Currency"
+        },
         "product_external_ref": {
           "anyOf": [
             {

@@ -28,6 +28,8 @@ import {
   formatPlainDateEs,
   formatTimestampEs,
 } from "@/lib/utils";
+import { OriginalAmountNote } from "./original-amount-note";
+import { formatImpliedRate, originalAmountFrom } from "@/lib/original-amount";
 import type { TransactionDetail } from "@/app/api/transactions/[id]/route";
 import type { TransactionLocation } from "@/lib/transaction-location";
 import { TransactionLocationField } from "@/components/transactions/transaction-location-field";
@@ -224,6 +226,10 @@ function TransactionDetailBody({
     null
   );
 
+  const original = originalAmountFrom(txn.originalAmount, txn.originalCurrency);
+  const impliedRate =
+    original && formatImpliedRate(original, txn.amount, txn.product.currency);
+
   return (
     <>
       <SheetHeader className="border-b">
@@ -238,6 +244,11 @@ function TransactionDetailBody({
         >
           {txn.amount < 0 ? "-" : "+"}
           {formatAmount(txn.product.currency, Math.abs(txn.amount))}
+          <OriginalAmountNote
+            amount={txn.originalAmount}
+            currency={txn.originalCurrency}
+            className="text-sm"
+          />
         </p>
         <SheetDescription>
           {formatPlainDateEs(txn.transactionDate)}
@@ -316,6 +327,9 @@ function TransactionDetailBody({
               <Muted>Sin asignar</Muted>
             )}
           </Field>
+          {impliedRate && (
+            <Field label="Tipo de cambio">{impliedRate}</Field>
+          )}
           {txn.billing && (
             <Field label="Facturación">
               {BILLING_STATUS_LABELS[txn.billing.status]}

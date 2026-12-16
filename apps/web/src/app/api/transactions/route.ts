@@ -78,6 +78,8 @@ export async function GET(request: NextRequest) {
       // A card authorization not settled yet (V055); the lists badge it.
       isPending: transactions.isPending,
       notes: transactions.notes,
+      originalAmount: transactions.originalAmount,
+      originalCurrency: transactions.originalCurrency,
       createdAt: transactions.createdAt,
     })
     .from(transactions)

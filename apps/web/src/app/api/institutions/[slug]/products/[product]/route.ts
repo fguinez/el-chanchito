@@ -172,6 +172,8 @@ export async function GET(_request: Request, { params }: Context) {
         locationCountry: transactions.locationCountry,
         billingStatus: transactions.billingStatus,
         statementDate: transactions.statementDate,
+        originalAmount: transactions.originalAmount,
+        originalCurrency: transactions.originalCurrency,
       })
       .from(transactions)
       // displayDescription resolves an alias against products.currency (V035),
@@ -234,6 +236,8 @@ export async function GET(_request: Request, { params }: Context) {
       city: t.locationCity,
       country: t.locationCountry,
     }),
+    originalAmount: t.originalAmount,
+    originalCurrency: t.originalCurrency,
   }));
 
   // A credit card's billing over the loaded movements; null for other kinds.

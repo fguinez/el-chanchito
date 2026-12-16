@@ -337,6 +337,9 @@ transactions ──────────┐
   merchant_category_code      -- ISO 18245 MCC, 4 digits | NULL (not reported);
     (V055)                    -- labels: merchant_category_codes + merchant_category_label()
   is_pending (V055)           -- unsettled card authorization; never on a billed row
+  original_amount,
+    _currency (V054)          -- merchant's own amount + ISO alpha code,
+                              -- both or neither
   deleted_by (V045)           -- scraper | NULL (visible or user-deleted)
 
 
@@ -543,6 +546,7 @@ suggested category, cascading with the category.
 | `V051__credentials_v2_checks.sql` | `institution_credentials.scheme` takes only the v1 and v2 scheme strings (`institution_credentials_scheme_check`); V048's flat `sealed` CHECK becomes `institution_credentials_scheme_sealed_check`, at most 4096 bytes and at least the scheme's floor (48 for v1, 1136 for v2: the 1120-byte X-Wing enc plus the 16-byte tag); the `credential_keys_activate_only_v2` trigger refuses a key that is not v2 becoming active (insert, re-activation, or rewriting the active row's `key_id`, `public_key` or `algorithm`) but lets an already active v1 key stay active as the same key, record rotation failures and be retired, so an older install still rotates to v2 (a CHECK would fail on that row, and even NOT VALID would refuse its updates); `sync_key` and `reset_active_key` refuse such a key first with a `CredentialKeyError` that says to delete the v1 key file and restart (the service reports `key_unavailable`); idempotent; see "Sealed credentials" |
 | `V052__automations.sql` | automations (conditions + actions JSONB, CHECK-validated) replace category_rules and description_aliases; transactions gain `auto_description`, five `*_automation_id` provenance columns (category, description, notes, internal transfer, location), `notes_is_manual` and `internal_transfer_is_manual`; a BEFORE UPDATE trigger clears provenance on manual writes; `apply_automations()` + BEFORE INSERT trigger replace V021's, `recompute_automations()`, `automation_scope()`, `automation_action_outcomes()`; migrates every rule and alias (ids and created_at kept, priorities renumbered by the old ranking) and backfills provenance and `auto_description` so no category or displayed description changes; drops the old tables, functions and trigger; idempotent |
 | `V053__automation_location_map.sql` | automations learn coordinates: a location condition can be `{op: "near", latitude, longitude, radius_m 50..50000, label?}` (haversine, `automation_distance_m()`; no coordinates, no match) and `set_location` takes `latitude` + `longitude` (both or neither; a pin alone is enough); replaces the validity, matching, apply, reset, recompute and preview functions so the automation-owned location includes its coordinates; no data changes; idempotent |
+| `V054__transaction_original_currency.sql` | transactions gain nullable `original_amount` (NUMERIC(18,2), signed like `amount`) and `original_currency` (ISO 4217 alpha, CHECK `^[A-Z]{3}$`), NULL together or set together (CHECK); any scraper may fill them through `ScrapedTransaction`; a later scrape fills or corrects the pair and one that reports none leaves it; no backfill; idempotent |
 
 ## Scraper Architecture
 

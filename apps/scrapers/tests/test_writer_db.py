@@ -3454,3 +3454,87 @@ class TestBancoFalabellaProducts:
 
         line = self._by_kind(db_conn)["line_of_credit"]
         assert line["attributes"]["daily_interest_rate_pct"] == 1.23
+
+
+def _foreign_card_txn(external_id="bch_ref_200812345678", original=None, **fields):
+    """A synthetic USD card charge; `original` is an (amount, currency) pair."""
+    amount, currency = original or (None, None)
+    return _card_txn(external_id, currency="USD", amount=Decimal("-50.50"), **fields).model_copy(
+        update={"original_amount": amount, "original_currency": currency}
+    )
+
+
+def _original_of(conn):
+    return conn.execute(
+        "SELECT original_amount, original_currency, updated_at FROM transactions"
+    ).fetchone()
+
+
+_MXN = (Decimal("-1000.00"), "MXN")
+
+
+class TestTransactionOriginalCurrency:
+    """V054: the merchant's amount and currency are filled or corrected, never erased."""
+
+    def test_the_pair_is_inserted_with_the_row(self, db_conn):
+        upsert_transactions([_foreign_card_txn(original=_MXN)])
+
+        row = _original_of(db_conn)
+        assert (row["original_amount"], row["original_currency"]) == _MXN
+
+    def test_a_later_run_fills_an_unsettled_row(self, db_conn):
+        """The first run saw the purchase unsettled and sent no pair."""
+        upsert_transactions([_foreign_card_txn("bch_fp_a1b2c3d4e5f60718")])
+
+        upsert_transactions([_foreign_card_txn("bch_fp_a1b2c3d4e5f60718", original=_MXN)])
+
+        row = _original_of(db_conn)
+        assert (row["original_amount"], row["original_currency"]) == _MXN
+
+    def test_a_later_run_corrects_the_pair(self, db_conn):
+        upsert_transactions([_foreign_card_txn(original=(Decimal("-999.00"), "MXN"))])
+
+        upsert_transactions([_foreign_card_txn(original=_MXN)])
+
+        row = _original_of(db_conn)
+        assert (row["original_amount"], row["original_currency"]) == _MXN
+
+    def test_the_billed_leg_never_erases_the_unbilled_pair(self, db_conn):
+        """Adopted onto the billed reference, which reports no currency."""
+        upsert_transactions(
+            [_foreign_card_txn("bch_fp_a1b2c3d4e5f60718", original=_MXN, billing_status="unbilled")]
+        )
+
+        upsert_transactions([_foreign_card_txn(billing_status="billed", statement_date=_CLOSED)])
+
+        row = db_conn.execute(
+            "SELECT external_id, original_amount, original_currency FROM transactions"
+        ).fetchone()
+        assert row == {
+            "external_id": "bch_ref_200812345678",
+            "original_amount": _MXN[0],
+            "original_currency": "MXN",
+        }
+
+    def test_an_unchanged_pair_is_not_rewritten(self, db_conn):
+        upsert_transactions([_foreign_card_txn(original=_MXN)])
+        before = _original_of(db_conn)
+
+        upsert_transactions([_foreign_card_txn(original=_MXN)])
+
+        assert _original_of(db_conn) == before
+
+    @pytest.mark.parametrize(
+        "assignment",
+        [
+            "original_amount = -1000, original_currency = NULL",
+            "original_amount = NULL, original_currency = 'MXN'",
+            "original_amount = -1000, original_currency = 'mxn'",
+            "original_amount = -1000, original_currency = '484'",
+        ],
+    )
+    def test_the_schema_rejects_a_broken_pair(self, db_conn, assignment):
+        upsert_transactions([_foreign_card_txn()])
+
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db_conn.execute(f"UPDATE transactions SET {assignment}")

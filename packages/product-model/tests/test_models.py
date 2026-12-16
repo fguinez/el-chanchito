@@ -963,3 +963,46 @@ class TestScrapedPriceHistory:
         assert {"type": "number", "exclusiveMinimum": 0} in price["anyOf"]
         (string_form,) = [m for m in price["anyOf"] if m.get("type") == "string"]
         assert string_form["pattern"] == r"^\d{1,12}(\.\d{1,8})?$"
+
+
+def _foreign_txn(**fields) -> ScrapedTransaction:
+    """A synthetic USD card purchase made in another currency."""
+    return ScrapedTransaction(
+        institution="banchile",
+        product_kind="credit_card",
+        description="COMPRA SINTETICA EXTRANJERA",
+        amount="-50.50",
+        transaction_date=date(2026, 8, 21),
+        external_id="bch_ref_00000000000",
+        currency="USD",
+        **fields,
+    )
+
+
+class TestTransactionOriginalCurrency:
+    """V054: the merchant's amount and ISO alpha currency travel as a pair."""
+
+    def test_a_pair_is_stored_to_cents(self):
+        txn = _foreign_txn(original_amount="-1000", original_currency="MXN")
+
+        assert (str(txn.original_amount), txn.original_currency) == ("-1000.00", "MXN")
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({"original_amount": "-1000.00"}, id="amount-alone"),
+            pytest.param({"original_currency": "MXN"}, id="currency-alone"),
+            pytest.param(
+                {"original_amount": "-1000.00", "original_currency": "484"}, id="numeric-code"
+            ),
+            pytest.param(
+                {"original_amount": "-1000.00", "original_currency": "mxn"}, id="lowercase"
+            ),
+            pytest.param(
+                {"original_amount": "-1e3", "original_currency": "MXN"}, id="exponent-string"
+            ),
+        ],
+    )
+    def test_a_broken_pair_is_rejected(self, fields):
+        with pytest.raises(ValidationError):
+            _foreign_txn(**fields)
