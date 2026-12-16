@@ -1335,8 +1335,9 @@ element is missing), `UpstreamError` (site or API unavailable) or
 `PayloadError` (unparseable response). Each carries an optional `stage`
 ("login", "session", "fetch") and `location` (host and path, or an API path,
 through `safe_location`: scheme, userinfo, port, query, fragment and `;` path
-params are cut off, id-like path segments such as long digit runs, uuids,
-opaque tokens or RUT- and e-mail-like text become `:id`, and `data:`,
+params are cut off, id-like path segments such as digit runs, uuids,
+opaque tokens (also when split by `.`, `-`, `_`, `~`, `+`, `=` or spaces)
+or RUT- and e-mail-like text become `:id`, and `data:`,
 `javascript:` and `blob:` URLs keep only the scheme name), rendered as
 `<message> (stage: X; at <location>)`. `SignInRequired` and `RunSkipped` keep their
 statuses and are re-exported there. A failure leaves up to three traces:

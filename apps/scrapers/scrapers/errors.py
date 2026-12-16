@@ -62,23 +62,27 @@ UNKNOWN_LOCATION = "an unknown page"
 # Schemes whose "URL" is content or code, not a place: kept as the name only.
 _OPAQUE_SCHEMES = frozenset({"data", "javascript", "blob"})
 _ID_PLACEHOLDER = ":id"
-_DIGITS_ID_RE = re.compile(r"^\d{4,}$")
+# Any run of 4+ digits: a card last-4 or an account number inside a slug.
+_DIGITS_ID_RE = re.compile(r"\d{4,}")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _HEX_ID_RE = re.compile(r"^(?=[0-9a-f]*\d)[0-9a-f]{12,}$", re.I)
 _TOKEN_RE = re.compile(r"^(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{20,}$")
 _RUT_RE = re.compile(r"(?<![\d.])(\d{1,2}\.\d{3}\.\d{3}|\d{7,8})-?[\dkK](?![\d.])")
 _EMAIL_RE = re.compile(r"[^@/\s]+@[^@/\s]+\.[A-Za-z]{2,}")
+# Joins ids split by separators (card-like 0000-1234-..., dotted JWTs, base64).
+_SEPARATORS_RE = re.compile(r"[._~+=\s-]")
 
 
 def _is_id_segment(segment: str) -> bool:
-    """A path segment that names one record or person: digits, a uuid or hex
-    id, an opaque token, or anything quoting a RUT or an e-mail address."""
+    """A path segment that names one record or person: a run of 4+ digits, a
+    uuid or hex id, an opaque token, or anything quoting a RUT or an e-mail."""
     text = unquote(segment)
+    joined = _SEPARATORS_RE.sub("", text)
     return bool(
-        _DIGITS_ID_RE.match(text)
+        _DIGITS_ID_RE.search(joined)
         or _UUID_RE.search(text)
         or _HEX_ID_RE.match(text)
-        or _TOKEN_RE.match(text)
+        or _TOKEN_RE.match(joined)
         or _RUT_RE.search(text)
         or _EMAIL_RE.search(text)
     )
@@ -112,9 +116,11 @@ def safe_location(raw: str | None) -> str | None:
         text = head.rpartition("@")[2] + sep + rest
     # Path params can carry a session id (";jsessionid=...").
     text = text.split(";", 1)[0]
+    # The host (first segment unless it is an API path) is never an id.
+    host, *path = text.split("/")
     text = "/".join(
-        _ID_PLACEHOLDER if segment and _is_id_segment(segment) else segment
-        for segment in text.split("/")
+        [host]
+        + [_ID_PLACEHOLDER if segment and _is_id_segment(segment) else segment for segment in path]
     )
     return text or None
 
