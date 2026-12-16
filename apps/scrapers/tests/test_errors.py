@@ -86,6 +86,7 @@ class TestSafeLocation:
             ("synthetic-user:synthetic-pw@example.test/p", "example.test/p"),
             ("synthetic-user@example.test/p", "example.test/p"),
             ("//example.test/p/1234?x=1", "example.test/p/:id"),
+            ("example.test:8443/app/x", "example.test/app/x"),
             ("data:text/html;base64,c3ludGhldGlj", "data:"),
             ("javascript:alert('synthetic')", "javascript:"),
             ("BLOB:https://example.test/00000000-0000-4000-8000-000000000000", "blob:"),

@@ -1696,6 +1696,18 @@ class TestSessionFailureSnapshot:
         assert calls == [("snapshot", "banco_falabella", "login"), ("close",)]
         assert info.value.stage == "login"
 
+    def test_session_error_snapshots_before_logout_with_the_session_stage(self, monkeypatch):
+        def read(page):
+            raise web.BancoFalabellaError("Banco Falabella synthetic session error")
+
+        calls = self._install(monkeypatch, read=read)
+
+        with pytest.raises(web.BancoFalabellaError) as info:
+            web._session_sync("00.000.000-0", "synthetic-password", True)
+
+        assert calls == [("snapshot", "banco_falabella", "session"), ("logout",), ("close",)]
+        assert info.value.stage == "session"
+
     def test_crash_snapshots_before_logout_and_records_only_the_type(self, monkeypatch, caplog):
         def read(page):
             raise ValueError("synthetic raw playwright text https://example.test/?token=x")
