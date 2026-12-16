@@ -140,7 +140,14 @@ export function TransactionDetailSheet({
         if (!open) onClose();
       }}
     >
-      <SheetContent className="gap-0">
+      <SheetContent
+        className="gap-0"
+        // Focus the panel itself: auto-focusing its first tabbable (the Pendiente badge) pops that tooltip open.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
+      >
         {current?.status === "ok" ? (
           <TransactionDetailBody
             txn={current.data}
