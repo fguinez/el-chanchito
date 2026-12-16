@@ -55,6 +55,7 @@ from typing import Any
 
 from scrapers.backends import real_chrome
 from scrapers.base import ProductRef, ScrapedExchangeRate
+from scrapers.errors import log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
 
@@ -519,8 +520,8 @@ def _statement_from_entry(entry: Any) -> LiderStatement | None:
     except (binascii.Error, ValueError):
         logger.info("BciLider: a statement PDF did not decode")
         return None
-    except Exception:
-        logger.info("BciLider: a statement PDF did not parse", exc_info=True)
+    except Exception as exc:
+        log_unexpected(logger, "BciLider", "statement parse", exc)
         return None
     return statement_from_text(text)
 
@@ -539,9 +540,9 @@ def _run_billing_script(page) -> Any:
 
 
 def _script_failed(exc: Exception, note: str = "") -> BillingRead:
-    logger.info("BciLider: billing script failed", exc_info=True)
+    log_unexpected(logger, "BciLider", "billing", exc)
     read = BillingRead()
-    read.warnings.append(f"BciLider: billing script failed: {type(exc).__name__}{note}")
+    read.warnings.append(f"BciLider: billing script failed: {safe_exception_summary(exc)}{note}")
     return read
 
 
@@ -560,8 +561,8 @@ def read_billing(page, reacquire: Callable[[], Any] | None = None) -> BillingRea
             return _script_failed(exc)
         try:
             retry_page = reacquire()
-        except Exception:
-            logger.info("BciLider: no portal tab to retry the billing read on", exc_info=True)
+        except Exception as reacquire_exc:
+            log_unexpected(logger, "BciLider", "billing retry", reacquire_exc)
             retry_page = None
         if retry_page is None:
             return _script_failed(exc, " (the tab or Chrome closed; no live portal tab left)")
