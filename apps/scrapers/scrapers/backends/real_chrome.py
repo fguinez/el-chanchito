@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from scrapers.errors import ScraperError
+
 logger = logging.getLogger(__name__)
 
 # One `connect_over_cdp` attempt. A tab stuck loading can hold the connection
@@ -92,8 +94,13 @@ _PATH_CHROME_NAMES = (
 )
 
 
-class RealChromeError(RuntimeError):
-    """A real-Chrome step failed. The message never carries a URL or a path."""
+class RealChromeError(ScraperError):
+    """A real-Chrome step failed. The message never carries a URL or a path.
+
+    A local-machine failure (the binary, the process, the debug port, the
+    driver), so none of the site-facing kinds fits. No stage is set here:
+    callers fold the message into their own errors and set the stage there.
+    """
 
 
 class ChromeNotFoundError(RealChromeError):

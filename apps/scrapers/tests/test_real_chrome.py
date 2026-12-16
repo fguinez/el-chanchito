@@ -19,6 +19,7 @@ import pytest
 from playwright.sync_api import Error as PlaywrightError
 
 from scrapers.backends import real_chrome
+from scrapers.errors import ScraperError
 from tests.narrowing import present
 
 _ENV = "SYNTHETIC_CHROME_PATH"
@@ -1601,3 +1602,25 @@ class TestConnectionLost:
     def test_only_a_gone_tab_or_connection_counts(self, error, lost):
         """A closed target or dead driver is lost; other Playwright errors are not."""
         assert real_chrome.connection_lost(error) is lost
+
+
+class TestErrorStandard:
+    @pytest.mark.parametrize(
+        "error_class",
+        [
+            real_chrome.ChromeNotFoundError,
+            real_chrome.ChromeLaunchError,
+            real_chrome.ChromeUnreachableError,
+            real_chrome.ChromeExitedError,
+            real_chrome.DriverKilledError,
+        ],
+    )
+    def test_every_error_is_a_scraper_error_with_its_message_unchanged(self, error_class):
+        """Callers fold the plain message into their own: no stage is added here."""
+        error = error_class("synthetic message")
+
+        assert isinstance(error, real_chrome.RealChromeError)
+        assert isinstance(error, ScraperError)
+        assert isinstance(error, RuntimeError)
+        assert str(error) == "synthetic message"
+        assert (error.stage, error.location) == (None, None)

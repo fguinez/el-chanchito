@@ -113,6 +113,12 @@ the next page.
 
 Nothing in an exception message comes from a page: they name fields, counts
 and HTTP codes only, because they end up in `scraper_runs.error_message`.
+The errors follow `scrapers.errors`: a stage ("launch", "connect" or the page
+read) and a portal path as location; an unexpected error is logged once with
+its traceback and reaches the run as its type only. A read that fails while
+the tab is reachable saves a snapshot of it (a screenshot and a DOM copy; no
+navigation and no typing, though in reuse mode, where the tab is the user's
+own, the screenshot briefly overlays its masks on that tab).
 """
 
 import asyncio
@@ -139,11 +145,21 @@ from zoneinfo import ZoneInfo
 
 from scrapers import sign_in_marker
 from scrapers.backends import real_chrome
+from scrapers.backends.failure_snapshot import save_failure_snapshot
 from scrapers.backends.percent import parse_percent
 from scrapers.base import SignInRequired
+from scrapers.errors import (
+    PageChangedError,
+    ScraperError,
+    UpstreamError,
+    log_unexpected,
+    safe_exception_summary,
+)
 
 logger = logging.getLogger(__name__)
 
+_INSTITUTION = "MercadoPago"
+_SNAPSHOT_INSTITUTION = "mercadopago"
 
 LOCAL_TZ = ZoneInfo("America/Santiago")
 
@@ -319,15 +335,19 @@ _RATE_IN_TEXT_RE = re.compile(
 )
 
 
-class MercadoPagoWebError(RuntimeError):
-    """The Mercado Pago web read failed for a reason other than the session."""
+class MercadoPagoWebError(ScraperError):
+    """The Mercado Pago web read failed for a reason other than the session.
+
+    Its `stage` is "launch", "connect" or the page being read ("balance",
+    "pots", "movements"); its `location`, when set, the portal path fetched.
+    """
 
 
-class MercadoPagoPageError(MercadoPagoWebError):
+class MercadoPagoPageError(MercadoPagoWebError, PageChangedError):
     """One page did not have the shape this module reads."""
 
 
-class MercadoPagoFetchError(MercadoPagoWebError):
+class MercadoPagoFetchError(MercadoPagoWebError, UpstreamError):
     """One page could not be fetched (HTTP error, timeout, network)."""
 
 
@@ -356,6 +376,11 @@ class MercadoPagoSessionError(SignInRequired):
 
 class MercadoPagoSignInPending(MercadoPagoSessionError):
     """A managed run skipped because an earlier run found the session lost."""
+
+
+def surface_location(surface: str) -> str:
+    """Host and path of the portal page `surface` names, for an error's location."""
+    return f"{PORTAL_HOST}{ALLOWED_PATHS[surface]}"
 
 
 def _session_lost(reason: str) -> MercadoPagoSessionError:
@@ -900,7 +925,8 @@ def _fetch_props(page, surface: str, page_number: int = 1, kill_switch=None) -> 
         # call log) is neither the cause nor the context of this one.
         if lost:
             raise MercadoPagoConnectionLostError(
-                f"Mercado Pago read lost its connection to the tab ({surface}: {failure})."
+                f"Mercado Pago read lost its connection to the tab ({failure})",
+                stage=surface,
             )
         raise MercadoPagoFetchError(f"{surface}: in-page fetch failed ({failure})")
     return page_props_from_html(html_from_fetch(result, surface))
@@ -956,8 +982,18 @@ def _read_movements(
         account.warnings.append(f"MercadoPago: {skipped} movement row(s) not read")
 
 
+@dataclass
+class ReadProgress:
+    """The page `read_account` is on, so a failure can name its stage."""
+
+    stage: str = "balance"
+
+
 def read_account(
-    page, movement_pages: int = DEFAULT_MOVEMENT_PAGES, kill_switch=None
+    page,
+    movement_pages: int = DEFAULT_MOVEMENT_PAGES,
+    kill_switch=None,
+    progress: ReadProgress | None = None,
 ) -> MercadoPagoAccount:
     """Read balance, pots and ledger from a tab on the portal. Never navigates.
 
@@ -966,24 +1002,36 @@ def read_account(
     tab off the portal is a lost session (`MercadoPagoSessionError`, raised
     by the fetch); a page that answers 200 without a readable balance (a
     changed page, a balance widget that did not load) or that cannot be
-    fetched is a plain `MercadoPagoWebError`, which asks nobody to sign in.
+    fetched is a `MercadoPagoPageError` or `MercadoPagoFetchError` (stage
+    "balance"), which asks nobody to sign in.
     A lost connection (`MercadoPagoConnectionLostError`) ends the read at any
     page; once `kill_switch` has fired, `DriverKilledError` does instead.
+    `progress.stage` follows the page being read.
     """
+    if progress is None:
+        progress = ReadProgress()
+    progress.stage = "balance"
     deadline = time.monotonic() + READ_BUDGET_S
     try:
         balance_props = _fetch_props(page, "balance", kill_switch=kill_switch)
         balance = parse_balance(balance_props)
     except MercadoPagoPageError as exc:
-        raise MercadoPagoWebError(
+        raise MercadoPagoPageError(
             f"Mercado Pago balance page not readable ({exc}): the page changed "
-            "or its balance did not load."
+            "or its balance did not load",
+            stage="balance",
+            location=surface_location("balance"),
         ) from exc
     except MercadoPagoFetchError as exc:
-        raise MercadoPagoWebError(f"Mercado Pago balance page not fetched ({exc}).") from exc
+        raise MercadoPagoFetchError(
+            f"Mercado Pago balance page not fetched ({exc})",
+            stage="balance",
+            location=surface_location("balance"),
+        ) from exc
     account = MercadoPagoAccount(balance=balance, wallet_yield=parse_wallet_yield(balance_props))
 
     try:
+        progress.stage = "pots"
         try:
             account.pots, skipped = parse_pots(_fetch_props(page, "pots", kill_switch=kill_switch))
         except (MercadoPagoPageError, MercadoPagoFetchError) as exc:
@@ -995,6 +1043,7 @@ def read_account(
             else:
                 account.pots_complete = True
 
+        progress.stage = "movements"
         _read_movements(page, account, movement_pages, deadline, kill_switch)
     except MercadoPagoSessionError as exc:
         exc.after_balance = True
@@ -1017,7 +1066,7 @@ def cdp_port() -> int:
     if not raw:
         return DEFAULT_CDP_PORT
     if not raw.strip().isdigit():
-        raise MercadoPagoWebError(f"{CDP_PORT_ENV} is not a port number")
+        raise MercadoPagoWebError(f"{CDP_PORT_ENV} is not a port number", stage="launch")
     return int(raw)
 
 
@@ -1246,6 +1295,54 @@ def _with_portal_tab[T](
     raise MercadoPagoWebError(f"{no_tab} ({_targets_text(summary)}).")
 
 
+def _snapshot(page, stage: str, kill_switch=None) -> None:
+    """Save the failed tab unless the kill switch fired (a later kill just fails fast).
+
+    No navigation or typing; in reuse mode the screenshot briefly overlays masks on the user's tab.
+    A tab that left the portal is skipped: in reuse mode it may show another site of the user's.
+    """
+    if kill_switch is not None and kill_switch.fired:
+        return
+    if not on_portal(page.url):
+        return
+    save_failure_snapshot(page, _SNAPSHOT_INSTITUTION, stage)
+
+
+def _read_tab(page, movement_pages: int, kill_switch=None) -> MercadoPagoAccount:
+    """`read_account`, snapshotting the tab on failure unless it is out of reach.
+
+    An unexpected error is logged once and re-raised by type only, outside the handler.
+    """
+    progress = ReadProgress()
+    failure: str | None = None
+    try:
+        return read_account(
+            page, movement_pages=movement_pages, kill_switch=kill_switch, progress=progress
+        )
+    except (MercadoPagoConnectionLostError, real_chrome.DriverKilledError):
+        raise
+    except MercadoPagoWebError as exc:
+        if exc.stage is None:
+            exc.stage = progress.stage
+        _snapshot(page, progress.stage, kill_switch=kill_switch)
+        raise
+    except MercadoPagoSessionError:
+        _snapshot(page, progress.stage, kill_switch=kill_switch)
+        raise
+    except Exception as exc:
+        if kill_switch is not None and kill_switch.fired:
+            # The driver error the watchdog caused: `_drive_reuse` reports the timeout.
+            raise
+        log_unexpected(logger, _INSTITUTION, progress.stage, exc)
+        failure = safe_exception_summary(exc)
+    _snapshot(page, progress.stage, kill_switch=kill_switch)
+    raise MercadoPagoWebError(
+        f"Mercado Pago read failed ({failure})",
+        stage=progress.stage,
+        location=surface_location(progress.stage),
+    )
+
+
 def _drive_over_cdp(
     cdp_url: str,
     movement_pages: int,
@@ -1262,17 +1359,24 @@ def _drive_over_cdp(
     Never navigates and never closes the browser: reuse mode attaches to a
     Chrome someone else owns, and managed mode terminates its own process
     (`process`, passed along only so a Chrome that has ended fails fast).
+    A failed read snapshots the tab (`_read_tab`); an error without a stage
+    came from finding the tab, stage "connect".
     """
-    return _with_portal_tab(
-        cdp_url,
-        lambda page: read_account(page, movement_pages, kill_switch),
-        connect_wait_s=connect_wait_s,
-        tab_wait_s=tab_wait_s,
-        start_hint=start_hint,
-        no_tab=no_tab,
-        process=process,
-        kill_switch=kill_switch,
-    )
+    try:
+        return _with_portal_tab(
+            cdp_url,
+            lambda page: _read_tab(page, movement_pages, kill_switch=kill_switch),
+            connect_wait_s=connect_wait_s,
+            tab_wait_s=tab_wait_s,
+            start_hint=start_hint,
+            no_tab=no_tab,
+            process=process,
+            kill_switch=kill_switch,
+        )
+    except MercadoPagoWebError as exc:
+        if exc.stage is None:
+            exc.stage = "connect"
+        raise
 
 
 def _require_playwright() -> None:
@@ -1294,7 +1398,8 @@ def _launch(port: int, *, offscreen: bool):
     if real_chrome.port_in_use(port):
         raise MercadoPagoWebError(
             f"Port {port} is already in use. Close the Chrome on it, set "
-            f"{CDP_PORT_ENV} to a free port, or set {CDP_URL_ENV} to reuse that Chrome."
+            f"{CDP_PORT_ENV} to a free port, or set {CDP_URL_ENV} to reuse that Chrome.",
+            stage="launch",
         )
     try:
         executable = real_chrome.find_chrome(CHROME_PATH_ENV)
@@ -1302,10 +1407,10 @@ def _launch(port: int, *, offscreen: bool):
             executable, port=port, profile_dir=profile, url=START_URL, offscreen=offscreen
         )
     except real_chrome.ChromeNotFoundError as exc:
-        raise MercadoPagoWebError(str(exc)) from exc
+        raise MercadoPagoWebError(str(exc), stage="launch") from exc
     except real_chrome.ChromeLaunchError as exc:
         # The helper's message has no path; name the setting that holds one.
-        raise MercadoPagoWebError(f"{exc} Check {CHROME_PATH_ENV}.") from exc
+        raise MercadoPagoWebError(f"{exc} Check {CHROME_PATH_ENV}.", stage="launch") from exc
     # Never raises, so the caller's launch-to-`try` gap stays raise-free.
     real_chrome.record_managed_launch(proc, port=port, profile_dir=profile)
     return proc
@@ -1435,13 +1540,16 @@ async def scrape_account(
         # Only if the drive's watchdog did not end it first (both modes have
         # one, firing earlier); the worker thread itself cannot be stopped.
         raise MercadoPagoWebError(_TIMED_OUT) from None
-    except (MercadoPagoWebError, MercadoPagoSessionError, ImportError):
+    except (ScraperError, MercadoPagoSessionError, ImportError):
         raise
     except Exception as exc:
-        failure = type(exc).__name__
+        # Not raised by the read itself (`_read_tab` translates those): the
+        # Chrome plumbing around it. The traceback is logged here, once.
+        log_unexpected(logger, _INSTITUTION, None, exc)
+        failure = safe_exception_summary(exc)
     # Raised outside the handler: a Playwright error's text (CDP URL, call log)
     # must not reach `scraper_runs.error_message`, not even as the cause.
-    raise MercadoPagoWebError(f"Mercado Pago read failed ({failure}).")
+    raise MercadoPagoWebError(f"Mercado Pago read failed ({failure})")
 
 
 # --- Manual sign-in (`make mercadopago-login`) ----------------------------------
