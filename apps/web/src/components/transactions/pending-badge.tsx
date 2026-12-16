@@ -6,10 +6,12 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-/** What the "Pendiente" badge means, shown on hover or focus. */
-export const PENDING_EXPLANATION =
-  "El banco autorizó el cargo, pero el comercio aún no lo confirma. " +
-  "La transacción puede cambiar o desaparecer.";
+/** What the "Pendiente" badge means, one line each, shown on hover or focus. */
+const PENDING_LINES = [
+  "El banco autorizó el cargo, pero el comercio aún no lo confirma.",
+  "La transacción puede cambiar o desaparecer.",
+];
+const PENDING_EXPLANATION = PENDING_LINES.join(" ");
 
 /** A card authorization the merchant has not settled yet (V055's is_pending). */
 export function PendingBadge({ className }: { className?: string }) {
@@ -28,7 +30,14 @@ export function PendingBadge({ className }: { className?: string }) {
           <span className="sr-only">: {PENDING_EXPLANATION}</span>
         </Badge>
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{PENDING_EXPLANATION}</TooltipContent>
+      {/* Lines of their own: a wrapped paragraph leaves the box at max width with a gap on the right. */}
+      <TooltipContent className="max-w-md">
+        {PENDING_LINES.map((line) => (
+          <span key={line} className="block">
+            {line}
+          </span>
+        ))}
+      </TooltipContent>
     </Tooltip>
   );
 }
