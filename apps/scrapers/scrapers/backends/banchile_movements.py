@@ -653,6 +653,8 @@ def is_international(raw) -> bool:
 # No CLP/USD rate comes near 100 either way: an 840 figure off by this factor is pesos.
 _CLP_PER_USD_FLOOR = Decimal(100)
 _ORIGIN_AMOUNT_RE = re.compile(r"^-?\d+(\.\d+)?$")
+# `original_amount` is NUMERIC(18,2): a larger figure is malformed, never a charge.
+_ORIGIN_AMOUNT_CEILING = Decimal(10) ** 16
 
 
 def _origin_amount(value) -> Decimal | None:
@@ -677,7 +679,11 @@ def unbilled_original(raw, currency: str, amount: Decimal) -> tuple[Decimal, str
     if alpha is None or origin is None or origin == 0 or amount == 0:
         return None
     magnitude = abs(origin)
-    if magnitude == abs(amount):
+    if magnitude >= _ORIGIN_AMOUNT_CEILING:
+        return None
+    # An unsettled row repeats `montoCompra` as reported, before any rounding.
+    reported = _origin_amount(raw.get("montoCompra"))
+    if magnitude == abs(amount) or (reported is not None and magnitude == abs(reported)):
         return None
     if alpha == currency:
         if alpha != "USD" or magnitude < abs(amount) * _CLP_PER_USD_FLOOR:
@@ -687,6 +693,8 @@ def unbilled_original(raw, currency: str, amount: Decimal) -> tuple[Decimal, str
         return None
     exponent = Decimal(1) if alpha == "CLP" else _CENTS
     signed = magnitude.quantize(exponent, rounding=ROUND_HALF_UP)
+    if signed == 0:
+        return None
     return (-signed if amount < 0 else signed), alpha
 
 

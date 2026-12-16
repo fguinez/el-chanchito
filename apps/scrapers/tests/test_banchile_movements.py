@@ -3342,6 +3342,26 @@ class TestUnbilledOriginalCurrency:
 
         assert (movement.original_amount, movement.original_currency) == expected
 
+    @pytest.mark.parametrize(
+        "origen_monto",
+        ["12345678901234567.00", 1e30, "0.001"],
+        ids=["past-numeric-18-2", "huge-json-number", "rounds-to-zero"],
+    )
+    def test_a_malformed_origin_figure_keeps_the_charge(self, origen_monto):
+        """A figure the column cannot hold drops the pair, never the charge."""
+        movement = present(parse_unbilled_movement(_foreign_row(50.5, 484, origen_monto)))
+
+        assert movement.amount == Decimal("-50.50")
+        assert movement.original_currency is None
+
+    def test_an_unsettled_fractional_clp_row_is_not_read_as_settled(self):
+        """The origin figure repeats `montoCompra` before it is rounded to pesos."""
+        movement = present(
+            parse_unbilled_movement(_foreign_row(9999.5, 978, "9999.5", origen="NAC"))
+        )
+
+        assert movement.original_currency is None
+
     def test_840_with_a_figure_not_like_pesos_is_skipped(self):
         """A USD row whose 840 figure is neither the billed amount nor pesos."""
         movement = present(parse_unbilled_movement(_foreign_row(10.0, 840, "11.00")))
