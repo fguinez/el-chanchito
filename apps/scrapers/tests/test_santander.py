@@ -1189,6 +1189,23 @@ class _ClosedTabPage(_PublicPage):
         return _ClosedTabFrame()
 
 
+class _ClaveFailsBox(_Control):
+    def press_sequentially(self, text, delay=0):
+        raise RuntimeError(f"failed typing {text!r}")
+
+
+class _ClaveFailsFrame:
+    """Types the RUT fine, then fails on the clave box."""
+
+    def get_by_role(self, role, name=None, exact=False):
+        return _ClaveFailsBox() if name == "Clave" else _TypingBox()
+
+
+class _ClaveFailsPage(_PublicPage):
+    def frame_locator(self, selector):
+        return _ClaveFailsFrame()
+
+
 class _MissingFieldFrame:
     def __init__(self, missing: set[str]):
         self.missing = missing
@@ -1271,6 +1288,27 @@ class TestLoginDiagnostics:
         assert "00.000.000-0" not in caplog.text
         assert all(record.exc_info is None for record in caplog.records)
         assert "login form failed (RuntimeError)" in caplog.text
+
+    def test_clave_typing_failure_hides_the_password(self, caplog):
+        """A failure on the clave box, after the RUT was typed, still drops the text."""
+        caplog.set_level(logging.DEBUG, logger=web.logger.name)
+
+        with pytest.raises(SantanderLoginError) as info:
+            web._login(
+                _ClaveFailsPage(), web.SessionCapture(), "00.000.000-0", "synthetic-password"
+            )
+
+        assert str(info.value) == (
+            "Santander login form could not be filled in "
+            "(stage: login; at banco.santander.cl/personas)"
+        )
+        assert "synthetic-password" not in str(info.value)
+        assert "synthetic-password" not in caplog.text
+        assert "00.000.000-0" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+        assert "login form failed (RuntimeError)" in caplog.text
+        assert info.value.__cause__ is None
+        assert info.value.__suppress_context__
 
     def test_closed_tab_is_not_read_as_a_missing_field(self):
         """Only a timeout means a box is missing; other errors reach the session boundary."""
