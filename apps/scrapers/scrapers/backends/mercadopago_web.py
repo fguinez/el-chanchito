@@ -924,7 +924,7 @@ def _fetch_props(page, surface: str, page_number: int = 1, kill_switch=None) -> 
         # call log) is neither the cause nor the context of this one.
         if lost:
             raise MercadoPagoConnectionLostError(
-                f"Mercado Pago read lost its connection to the tab ({surface}: {failure})",
+                f"Mercado Pago read lost its connection to the tab ({failure})",
                 stage=surface,
             )
         raise MercadoPagoFetchError(f"{surface}: in-page fetch failed ({failure})")
@@ -1547,7 +1547,7 @@ async def scrape_account(
         failure = safe_exception_summary(exc)
     # Raised outside the handler: a Playwright error's text (CDP URL, call log)
     # must not reach `scraper_runs.error_message`, not even as the cause.
-    raise MercadoPagoWebError(f"Mercado Pago read failed ({failure}).")
+    raise MercadoPagoWebError(f"Mercado Pago read failed ({failure})")
 
 
 # --- Manual sign-in (`make mercadopago-login`) ----------------------------------

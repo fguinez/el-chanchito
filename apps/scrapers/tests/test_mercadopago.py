@@ -1154,6 +1154,9 @@ class TestReadAccount:
 
         assert "lost its connection to the tab" in str(info.value)
         assert "make mercadopago-login" not in str(info.value)
+        stage = calls[-1] if isinstance(calls[-1], str) else calls[-1][0]
+        assert info.value.stage == stage
+        assert str(info.value).count(stage) == 1
         assert tab.calls == calls
 
     def test_a_failed_copy_out_ends_the_read_without_a_dispose(self):
