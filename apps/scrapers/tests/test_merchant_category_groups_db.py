@@ -91,6 +91,7 @@ class TestMerchantCategoryGroups:
                 "SELECT icon FROM merchant_category_groups WHERE icon IS NOT NULL"
             ).fetchall()
         }
+
         assert icons - _web_icon_names() == set()
 
     def test_unlisted_code_used_by_the_default_case_is_not_seeded(self, db_conn):
