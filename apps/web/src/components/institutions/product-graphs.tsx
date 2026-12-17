@@ -1133,16 +1133,18 @@ function InstitutionFxTooltip({
   day,
   format,
   base,
+  institutionName,
 }: {
   day: InstitutionFxDay;
   format: (value: number) => string;
   base: string;
+  institutionName: string;
 }) {
   return (
     <div className="rounded-md border bg-background p-2 text-xs shadow-sm">
       <p className="mb-1 font-medium">{formatDateMs(day.t)}</p>
       <dl className="grid grid-cols-[auto_auto] gap-x-3 tabular-nums">
-        <dt className="text-muted-foreground">Institución</dt>
+        <dt className="text-muted-foreground">{institutionName}</dt>
         <dd>{format(day.rate)}</dd>
         {day.market != null && (
           <>
@@ -1214,7 +1216,12 @@ export function ExchangeRateHistoryCard({
               content={({ active, payload }) => {
                 const day = payload?.[0]?.payload as InstitutionFxDay | undefined;
                 return active && day ? (
-                  <InstitutionFxTooltip day={day} format={format} base={base} />
+                  <InstitutionFxTooltip
+                    day={day}
+                    format={format}
+                    base={base}
+                    institutionName={institutionName}
+                  />
                 ) : null;
               }}
             />
