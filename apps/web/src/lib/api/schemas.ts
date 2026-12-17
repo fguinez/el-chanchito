@@ -12,6 +12,7 @@ import {
 import { TRANSACTION_NOTES_MAX_LENGTH } from "@/lib/transactions";
 import { SPEND_GROUP_BYS, UNCATEGORIZED_PARAM } from "@/lib/category-spend";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/transaction-search";
+import { MARKET_RATES_MAX_YEARS } from "@/lib/fx-history";
 
 // ---------------------------------------------------------------------------
 // Shared fields
@@ -489,4 +490,8 @@ const currencyCode = z.string().regex(/^[A-Z]{3}$/, { error: "Expected an ISO 42
 export const marketRatesQuerySchema = z
   .object({ base: currencyCode, quote: currencyCode, from: isoDate, to: isoDate })
   .refine((q) => q.base !== q.quote, { error: "base and quote must differ", path: ["quote"] })
-  .refine((q) => q.from <= q.to, { error: "from must not be after to", path: ["to"] });
+  .refine((q) => q.from <= q.to, { error: "from must not be after to", path: ["to"] })
+  .refine((q) => Number(q.to.slice(0, 4)) - Number(q.from.slice(0, 4)) < MARKET_RATES_MAX_YEARS, {
+    error: `The range may span at most ${MARKET_RATES_MAX_YEARS} calendar years`,
+    path: ["from"],
+  });

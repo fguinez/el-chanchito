@@ -147,6 +147,9 @@ export function buildFxRateSeries(
   return series.sort((a, b) => b.purchaseCount - a.purchaseCount);
 }
 
+/** Caps a market-rates range: the CLP source is fetched one year per request. */
+export const MARKET_RATES_MAX_YEARS = 5;
+
 /** How many days back a weekend or holiday purchase may take the last
  *  published market rate from. */
 export const MARKET_LOOKBACK_DAYS = 4;

@@ -10,6 +10,7 @@ const MINDICADOR_BASE = "https://mindicador.cl/api";
 /** mindicador's series name for each currency it quotes in CLP. */
 const MINDICADOR_SERIES: Record<string, string> = { USD: "dolar", EUR: "euro" };
 const CACHE_MS = 6 * 60 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 200;
 const TIMEOUT_MS = 8000;
 
 /** One published day: `rate` is `quote` units per one `base` unit. */
@@ -112,6 +113,11 @@ export async function getMarketFxSeries(
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
   const value = await loadSeries(base, quote, from, to);
   value?.points.sort((a, b) => a.date.localeCompare(b.date));
+  for (const [k, entry] of cache) {
+    if (Date.now() - entry.at >= CACHE_MS) cache.delete(k);
+  }
+  // A Map iterates in insertion order, so the first key is the oldest.
+  if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!);
   cache.set(key, { at: Date.now(), value });
   return value;
 }

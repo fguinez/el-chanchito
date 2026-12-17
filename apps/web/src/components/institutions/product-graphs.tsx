@@ -69,6 +69,7 @@ import {
 } from "@/lib/price-history";
 import {
   MARKET_LOOKBACK_DAYS,
+  MARKET_RATES_MAX_YEARS,
   withMarketRates,
   type FxDayPoint,
   type FxRateSeries,
@@ -962,8 +963,11 @@ function shiftDay(day: string, days: number): string {
 /** The pair's market series over the chart's days; null while loading, when
  *  no source covers the pair, or when the source fails (the line is optional). */
 function useMarketFx(series: FxRateSeries): MarketFxSeries | null {
-  const from = shiftDay(series.points[0].date, -MARKET_LOOKBACK_DAYS);
   const to = series.points[series.points.length - 1].date;
+  // Older purchases than the endpoint's range cap get no market line.
+  const earliest = `${Number(to.slice(0, 4)) - MARKET_RATES_MAX_YEARS + 1}-01-01`;
+  const wanted = shiftDay(series.points[0].date, -MARKET_LOOKBACK_DAYS);
+  const from = wanted < earliest ? earliest : wanted;
   const [market, setMarket] = useState<MarketFxSeries | null>(null);
   useEffect(() => {
     const controller = new AbortController();
