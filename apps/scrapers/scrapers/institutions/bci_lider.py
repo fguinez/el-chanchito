@@ -199,7 +199,9 @@ class BciLiderScraper(BaseScraper):
             try:
                 key = movement_external_id(mov["date"], mov["amount"])
                 converted.append(
-                    self._movement_to_transaction(mov, billed_on.get(key), places.get(key))
+                    self._movement_to_transaction(
+                        mov, statement_date=billed_on.get(key), location=places.get(key)
+                    )
                 )
             except Exception:
                 logger.exception("Failed to convert movement: %s", mov.get("description", "?"))
