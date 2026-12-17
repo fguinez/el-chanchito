@@ -18,18 +18,22 @@ row on that position's product, which they name by `stock_ref`. Signs follow
 the product: a buy is money out of the wallet and into the stock. Money that
 only changes product (deposits, buys, the wallet side of a dividend) is
 flagged an internal transfer; a dividend counts as income once, on the
-stock. `sold_out_products` values at zero, from its ledger totals, a stock
-the positions list dropped after the ledger shows it sold. Every figure in
-this module's tests is synthetic.
+stock. A deposit or withdrawal also carries the peso side of its currency
+exchange as `original_amount`, and a dated movement Fintual recorded on a
+later day than it is dated carries that day as `accounting_date`.
+`sold_out_products` values at zero, from its ledger totals, a stock the
+positions list dropped after the ledger shows it sold. Every figure in this
+module's tests is synthetic.
 """
 
 import math
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from product_model import (
@@ -359,13 +363,17 @@ WARRANT_FEE = MovementType("wfee", "Comisión ejercicio de warrant", -1, False)
 @dataclass(frozen=True)
 class LedgerEntry:
     """One movement of the USD wallet. `amount` is the raw USD figure, in
-    cents; the signed amounts each product sees follow from `type`."""
+    cents; the signed amounts each product sees follow from `type`. `original`
+    is a deposit's or withdrawal's unsigned peso side, `posted` a later
+    booking day; neither is identity."""
 
     type: MovementType
     source_id: str
     day: date
     amount: Decimal
     asset: Asset | None = None
+    original: tuple[Decimal, str] | None = None
+    posted: date | None = None
 
     @property
     def wallet_amount(self) -> Decimal:
@@ -461,8 +469,19 @@ def _asset(value: Any) -> Asset:
     )
 
 
-# A row's (source id, day, amount, asset), or None while it is not executed.
-_Parsed = tuple[str, date, Decimal, Asset | None] | None
+class _Row(NamedTuple):
+    """What a parser reads off one executed row (see `LedgerEntry`)."""
+
+    source_id: str
+    day: date
+    amount: Decimal
+    asset: Asset | None = None
+    original: tuple[Decimal, str] | None = None
+    posted: date | None = None
+
+
+# A row as read, or None while it is not executed.
+_Parsed = _Row | None
 
 # The query has no state field: a deposit, withdrawal or order declared longer
 # ago than this and still not executed was cancelled, not pending.
@@ -477,18 +496,47 @@ def _may_still_execute(row: dict, now: datetime) -> bool:
     return declared is None or now - declared <= PENDING_WINDOW
 
 
-def _forex(row: dict) -> _Parsed:
-    """A deposit or withdrawal: it moves the wallet once its currency
-    exchange has executed, by the USD side of it."""
-    order = row.get("forexOrder")
-    if not isinstance(order, dict) or not order.get("executedAt"):
+_ISO_CURRENCY = re.compile(r"^[A-Z]{3}$")
+# `original_amount` is NUMERIC(18,2): a larger figure is malformed.
+_ORIGINAL_CEILING = Decimal(10) ** 16
+
+
+def _other_currency(value: Any) -> tuple[Decimal, str] | None:
+    """A `{amount, currency}` in a currency other than USD as an unsigned
+    (amount, code) to cents; None when it is USD, absent or unreadable (the
+    row is still imported, just without it)."""
+    if not isinstance(value, dict):
         return None
-    return (
-        _source_id(row.get("id")),
-        _day(order["executedAt"]),
-        _money(order.get("foreignCapital")),
-        None,
-    )
+    currency = value.get("currency")
+    if not isinstance(currency, str) or not _ISO_CURRENCY.match(currency):
+        return None
+    if currency == STOCKS_CURRENCY:
+        return None
+    amount = number(value.get("amount"))
+    # Checked before rounding: a figure past Decimal's precision can't be quantized.
+    if amount is None or abs(amount) >= _ORIGINAL_CEILING:
+        return None
+    amount = abs(cents(amount))
+    return (amount, currency) if amount else None
+
+
+def _forex(domestic: Callable[[dict, dict], Any]) -> Callable[[dict], _Parsed]:
+    """A deposit or withdrawal: it moves the wallet once its currency
+    exchange has executed, by the USD side of it. `domestic` picks the peso
+    side out of (row, forex order), kept as the original amount."""
+
+    def parse(row: dict) -> _Parsed:
+        order = row.get("forexOrder")
+        if not isinstance(order, dict) or not order.get("executedAt"):
+            return None
+        return _Row(
+            _source_id(row.get("id")),
+            _day(order["executedAt"]),
+            _money(order.get("foreignCapital")),
+            original=_other_currency(domestic(row, order)),
+        )
+
+    return parse
 
 
 def _asset_order(row: dict) -> _Parsed:
@@ -497,7 +545,7 @@ def _asset_order(row: dict) -> _Parsed:
     order = row.get("assetOrder")
     if not isinstance(order, dict) or not order.get("fulfilledAt"):
         return None
-    return (
+    return _Row(
         _source_id(order.get("id")),
         _day(order["fulfilledAt"]),
         _money(order.get("capital")),
@@ -506,14 +554,20 @@ def _asset_order(row: dict) -> _Parsed:
 
 
 def _dated(amount_key: str, with_asset: bool = False) -> Callable[[dict], _Parsed]:
-    """A movement stamped with the day it happened, its amount under `amount_key`."""
+    """A movement stamped with the day it happened, its amount under
+    `amount_key`. Its `createdAt`, when Fintual recorded it, is its posting
+    day when that is a later day (a dividend paid on its `date` and booked
+    after it); an earlier or unreadable one is no posting day."""
 
     def parse(row: dict) -> _Parsed:
-        return (
+        day = _day(row.get("date"))
+        posted = local_date(row.get("createdAt"))
+        return _Row(
             _source_id(row.get("id")),
-            _day(row.get("date")),
+            day,
             _money(row.get(amount_key)),
             _asset(row.get("asset")) if with_asset else None,
+            posted=posted if posted is not None and posted > day else None,
         )
 
     return parse
@@ -521,8 +575,14 @@ def _dated(amount_key: str, with_asset: bool = False) -> Callable[[dict], _Parse
 
 # Top-level lists: (field, type, parser).
 _LISTS: tuple[tuple[str, MovementType, Callable[[dict], _Parsed]], ...] = (
-    ("stocksDomesticBankDeposits", DEPOSIT, _forex),
-    ("stocksDomesticBankWithdrawals", WITHDRAWAL, _forex),
+    # The pesos sent: the deposit's own capital (its order lists only USD).
+    ("stocksDomesticBankDeposits", DEPOSIT, _forex(lambda row, order: row.get("capital"))),
+    # The pesos paid out: the order's domestic side.
+    (
+        "stocksDomesticBankWithdrawals",
+        WITHDRAWAL,
+        _forex(lambda row, order: order.get("domesticCapital")),
+    ),
     ("stocksWalletAssetSubscriptionInstructions", BUY, _asset_order),
     ("stocksWalletAssetRedemptionInstructions", SELL, _asset_order),
     ("stocksWalletDividends", DIVIDEND, _dated("netCapital", with_asset=True)),
@@ -593,10 +653,9 @@ def parse_wallet_page(data: Any, now: datetime) -> WalletPage:
                 else:
                     page.cancelled += 1
                 continue
-            source_id, day, amount, asset = parsed
-            if not amount:
+            if not parsed.amount:
                 continue
-            entry = LedgerEntry(movement_type, source_id, day, amount, asset)
+            entry = LedgerEntry(movement_type, *parsed)
             if movement_type.stock_sign is not None and entry.stock_amount is None:
                 page.without_asset += 1
             page.entries.append(entry)
@@ -620,7 +679,8 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
     """Each entry's wallet row, plus its mirror row on the stock position.
 
     The two legs carry their own external ids (`fintual_wallet_<tag>_<id>`,
-    `fintual_stock_<tag>_<id>`): ids are unique across a whole batch.
+    `fintual_stock_<tag>_<id>`): ids are unique across a whole batch. Pesos
+    go on the wallet row only, signed like its amount.
     """
     transactions: list[ScrapedTransaction] = []
     for entry in entries:
@@ -629,14 +689,21 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
             currency=STOCKS_CURRENCY,
             description=entry.description,
             transaction_date=entry.day,
+            accounting_date=entry.posted,
             scheduled_month=date(entry.day.year, entry.day.month, 1),
         )
+        original_amount = original_currency = None
+        if entry.original is not None:
+            original_amount = entry.original[0].copy_sign(entry.wallet_amount)
+            original_currency = entry.original[1]
         transactions.append(
             ScrapedTransaction(
                 product_kind="wallet",
                 amount=entry.wallet_amount,
                 external_id=f"fintual_wallet_{entry.type.tag}_{entry.source_id}",
                 internal_transfer=entry.type.wallet_internal,
+                original_amount=original_amount,
+                original_currency=original_currency,
                 **common,
             )
         )

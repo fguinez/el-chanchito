@@ -335,7 +335,7 @@ transactions ──────────┐
   billing_status (V044)       -- unbilled | billed | NULL (not reported)
   statement_date (V044)       -- statement that billed it (billed rows only)
   merchant_category_code      -- ISO 18245 MCC, 4 digits | NULL (not reported);
-    (V055)                    -- labels: merchant_category_codes + merchant_category_label()
+    (V055)                    -- labels: merchant_category_codes (full list V056) + merchant_category_label()
   is_pending (V055)           -- unsettled card authorization or unconfirmed
                               -- Buda transfer; never on a billed row
   original_amount,
