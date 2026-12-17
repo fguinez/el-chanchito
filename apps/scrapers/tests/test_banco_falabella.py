@@ -1108,6 +1108,9 @@ class _SessionPage:
 
     def __init__(self):
         self.checking_polled = False
+        self.context = SimpleNamespace(
+            expose_binding=lambda name, callback: None, add_init_script=lambda script: None
+        )
 
     def on(self, event, handler):
         pass
@@ -1395,7 +1398,7 @@ class TestWireFeed:
         page = _BindingPage()
         feed = web._WireFeed()
 
-        feed.attach(page)
+        feed.attach(page, [])
 
         assert set(page.context.bindings) == {web._WIRE_BINDING}
         assert page.context.scripts == [web._WIRE_CAPTURE_JS]
@@ -1404,7 +1407,7 @@ class TestWireFeed:
     def test_payloads_reach_the_feed_through_the_binding(self):
         page = _BindingPage()
         feed = web._WireFeed()
-        feed.attach(page)
+        feed.attach(page, [])
         callback = page.context.bindings[web._WIRE_BINDING]
 
         callback(None, json.dumps(_wire_payload(_wire_item())))
@@ -1412,12 +1415,14 @@ class TestWireFeed:
 
         assert [row.accounting_date for row in feed.movements] == [date(2025, 3, 17)]
 
-    def test_a_page_without_bindings_is_harmless(self):
+    def test_a_failed_attach_is_a_warning(self):
         feed = web._WireFeed()
+        warnings: list[str] = []
 
-        feed.attach(SimpleNamespace())
+        feed.attach(SimpleNamespace(), warnings)
 
         assert feed.movements == []
+        assert warnings == [web._WIRE_ATTACH_WARNING]
 
 
 @dataclasses.dataclass
@@ -1779,17 +1784,19 @@ class TestScraperLegs:
 
 
 class TestEnrichedTransactions:
+    def _install(self, monkeypatch, session: FalabellaSession) -> None:
+        async def fake_fetch_session(rut, password, *, headless=True):
+            return session
+
+        monkeypatch.setattr(mod, "fetch_session", fake_fetch_session)
+
     def test_accounting_date_and_country_reach_the_transaction(self, monkeypatch):
         movement = dataclasses.replace(
             web.movements_from_rows([_row()], "unbilled")[0],
             accounting_date=date(2025, 3, 17),
             country="CHL",
         )
-
-        async def fake_fetch_session(rut, password, *, headless=True):
-            return _session(movements=[movement])
-
-        monkeypatch.setattr(mod, "fetch_session", fake_fetch_session)
+        self._install(monkeypatch, _session(movements=[movement]))
 
         (transaction,) = asyncio.run(BancoFalabellaScraper().scrape_transactions())
 
@@ -1798,10 +1805,7 @@ class TestEnrichedTransactions:
         assert transaction.external_id == external_id_for(web.movements_from_rows([_row()])[0])
 
     def test_unmatched_rows_carry_neither(self, monkeypatch):
-        async def fake_fetch_session(rut, password, *, headless=True):
-            return _session()
-
-        monkeypatch.setattr(mod, "fetch_session", fake_fetch_session)
+        self._install(monkeypatch, _session())
 
         transactions = asyncio.run(BancoFalabellaScraper().scrape_transactions())
 

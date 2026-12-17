@@ -1425,11 +1425,7 @@ class _MovementsFeed:
         return settled[-1]
 
 
-# The `/movement-cc/*` bodies are encrypted both ways, but the component
-# decrypts each answer in the page and hands the plaintext to `JSON.parse`.
-# This hook forwards every parsed object shaped like a movements answer
-# (`payload.transactions`) to a Python binding, untouched. Read-only: the
-# original parse result is always returned, whatever the forwarding does.
+# Read-only hook: forwards each decrypted `payload.transactions` answer to Python.
 _WIRE_BINDING = "__chanchitoFalabellaMovements"
 _WIRE_CAPTURE_JS = """
 (() => {
@@ -1450,6 +1446,11 @@ _WIRE_CAPTURE_JS = """
 """ % (_WIRE_BINDING, _WIRE_BINDING)
 
 
+_WIRE_ATTACH_WARNING = (
+    "Banco Falabella: the movements payload hook did not attach (no accounting dates or countries)"
+)
+
+
 class _WireFeed:
     """The decrypted movements payloads the page parsed, as `WireMovement`s.
 
@@ -1461,15 +1462,16 @@ class _WireFeed:
     def __init__(self) -> None:
         self.movements: list[WireMovement] = []
 
-    def attach(self, page) -> None:
-        """Install the hook on this document and on every later one; never raises."""
+    def attach(self, page, warnings: list[str]) -> None:
+        """Install the hook on this document and on every later one; a failure is a warning."""
         try:
             page.context.expose_binding(_WIRE_BINDING, self.on_payload)
             page.context.add_init_script(_WIRE_CAPTURE_JS)
             page.evaluate(_WIRE_CAPTURE_JS)
         except Exception:
-            logger.warning("Banco Falabella: the movements payload hook did not attach")
+            logger.warning(_WIRE_ATTACH_WARNING)
             logger.debug("Banco Falabella: payload hook error", exc_info=True)
+            warnings.append(_WIRE_ATTACH_WARNING)
 
     def on_payload(self, source, text) -> None:
         """Binding callback: keep the rows of one payload; a bad one is dropped."""
@@ -1663,7 +1665,7 @@ def read_session(page) -> FalabellaSession:
     feed = _MovementsFeed()
     feed.attach(page)
     wire = _WireFeed()
-    wire.attach(page)
+    wire.attach(page, warnings)
     _keep_alive(page)
     _dismiss_overlays(page)
 
