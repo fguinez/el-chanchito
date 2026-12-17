@@ -32,10 +32,13 @@ import {
 } from "recharts";
 import { InteractiveChart } from "@/components/charts/interactive-chart";
 import { useYAxisRange } from "@/components/charts/y-axis-range";
-import { categoryKey } from "@/components/charts/category-donut";
 import { lerp, useTween } from "@/components/charts/use-tween";
 import { formatAmount, formatAxisValue } from "@/lib/utils";
-import type { CategorySpend, CategorySpendGroup } from "@/lib/category-spend";
+import {
+  spendKey,
+  type CategorySpend,
+  type CategorySpendGroup,
+} from "@/lib/category-spend";
 
 /** YYYY-MM -> "ene 26" (es-CL, short month). */
 export function formatSpendMonth(month: string): string {
@@ -52,14 +55,14 @@ function seriesOf(groups: CategorySpendGroup[]): CategorySpend[] {
   const byKey = new Map<string, CategorySpend>();
   for (const group of groups) {
     for (const c of group.categories) {
-      const key = categoryKey(c.categoryId);
+      const key = spendKey(c.key);
       const seen = byKey.get(key);
       byKey.set(key, seen ? { ...seen, amount: seen.amount + c.amount } : c);
     }
   }
   return [...byKey.values()].sort((a, b) => {
-    if ((a.categoryId == null) !== (b.categoryId == null)) {
-      return a.categoryId == null ? 1 : -1;
+    if ((a.key == null) !== (b.key == null)) {
+      return a.key == null ? 1 : -1;
     }
     return b.amount - a.amount;
   });
@@ -112,11 +115,11 @@ function layout(groups: CategorySpendGroup[], series: CategorySpend[]): Frame {
   let low = 0;
   let high = 0;
   const columns = groups.map((group) => {
-    const amounts = new Map(group.categories.map((c) => [categoryKey(c.categoryId), c.amount]));
+    const amounts = new Map(group.categories.map((c) => [spendKey(c.key), c.amount]));
     let top = 0;
     const segments: Segment[] = [];
     for (const category of series) {
-      const key = categoryKey(category.categoryId);
+      const key = spendKey(category.key);
       const amount = amounts.get(key);
       if (!amount) continue;
       segments.push({ key, category, y0: top, y1: top + amount });
@@ -183,7 +186,7 @@ function BarsLayer({
   onSelect,
 }: {
   frame: Frame;
-  onSelect?: (categoryId: string | null, month: string) => void;
+  onSelect?: (key: string | null, month: string) => void;
 }) {
   const clipId = useId();
   const plot = usePlotArea();
@@ -216,7 +219,7 @@ function BarsLayer({
                   fill={s.category.color}
                   className={onSelect ? "cursor-pointer" : undefined}
                   onClick={
-                    onSelect ? () => onSelect(s.category.categoryId, column.month) : undefined
+                    onSelect ? () => onSelect(s.category.key, column.month) : undefined
                   }
                 />
               );
@@ -276,8 +279,8 @@ export function CategoryStackedBars({
   groups: CategorySpendGroup[];
   currency: string;
   height?: number;
-  hrefFor?: (categoryId: string | null, month: string) => string;
-  onSelect?: (categoryId: string | null, month: string) => void;
+  hrefFor?: (key: string | null, month: string) => string;
+  onSelect?: (key: string | null, month: string) => void;
   emptyMessage?: string;
   /** Tooltip shows gastos - ingresos = neto instead of the series. */
   netBreakdown?: boolean;
@@ -286,7 +289,7 @@ export function CategoryStackedBars({
   const yAxis = useYAxisRange();
   const series = seriesOf(groups);
   const signature = groups
-    .map((g) => `${g.key}:${g.categories.map((c) => `${categoryKey(c.categoryId)}=${c.amount}`).join(",")}`)
+    .map((g) => `${g.key}:${g.categories.map((c) => `${spendKey(c.key)}=${c.amount}`).join(",")}`)
     .join("|");
   const frame = useTween(layout(groups, series), signature, interpolateFrame);
   if (series.length === 0) {
@@ -303,7 +306,7 @@ export function CategoryStackedBars({
       _income: group.income ?? 0,
       _net: group.net ?? 0,
     };
-    for (const c of group.categories) row[categoryKey(c.categoryId)] = c.amount;
+    for (const c of group.categories) row[spendKey(c.key)] = c.amount;
     return row;
   });
   const monthAt = (x: number) =>
@@ -313,9 +316,9 @@ export function CategoryStackedBars({
     return column ? formatSpendMonth(column.month) : "";
   };
   const interactive = hrefFor != null || onSelect != null;
-  const select = (categoryId: string | null, month: string) => {
-    if (onSelect) onSelect(categoryId, month);
-    else if (hrefFor) router.push(hrefFor(categoryId, month));
+  const select = (key: string | null, month: string) => {
+    if (onSelect) onSelect(key, month);
+    else if (hrefFor) router.push(hrefFor(key, month));
   };
   const yAxisProps =
     yAxis.range.kind === "auto"
@@ -377,8 +380,8 @@ export function CategoryStackedBars({
         />
         {series.map((c) => (
           <Bar
-            key={categoryKey(c.categoryId)}
-            dataKey={categoryKey(c.categoryId)}
+            key={spendKey(c.key)}
+            dataKey={spendKey(c.key)}
             name={c.name}
             stackId="spend"
             fill={c.color}

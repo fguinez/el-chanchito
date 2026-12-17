@@ -111,7 +111,7 @@ export async function GET(request: NextRequest) {
     const [sums, cats, book] = await Promise.all([
       db
         .select({
-          categoryId: transactions.categoryId,
+          key: transactions.categoryId,
           productId: products.id,
           productName: products.name,
           productKind: products.kind,
@@ -178,7 +178,7 @@ export async function GET(request: NextRequest) {
         continue;
       }
       converted.push({
-        categoryId: sum.categoryId,
+        key: sum.key,
         amount,
         month: sum.month,
         productId: sum.productId,

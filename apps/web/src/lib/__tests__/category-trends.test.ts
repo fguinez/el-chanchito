@@ -20,7 +20,7 @@ const FUN = "22222222-2222-4222-8222-222222222222";
 
 function spend(categoryId: string | null, amount: number): CategorySpend {
   return {
-    categoryId,
+    key: categoryId,
     name: categoryId === FOOD ? "Comida" : categoryId === FUN ? "Ocio" : "Sin categoría",
     color: "#ff0000",
     amount,

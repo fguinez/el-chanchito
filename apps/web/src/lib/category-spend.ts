@@ -33,6 +33,12 @@ import { countsTowardFlow } from "@/lib/transactions";
 /** The `categoryId` query value that selects uncategorized rows. */
 export const UNCATEGORIZED_PARAM = "none";
 
+/** A spend entry's key as a string, for chart keys and query values:
+ *  UNCATEGORIZED_PARAM for the entry without one. */
+export function spendKey(key: string | null): string {
+  return key ?? UNCATEGORIZED_PARAM;
+}
+
 export const UNCATEGORIZED_NAME = "Sin categoría";
 /** Gray of the uncategorized slice. */
 export const UNCATEGORIZED_COLOR = "#cbd5e1";
@@ -49,7 +55,9 @@ export type SpendGroupBy = (typeof SPEND_GROUP_BYS)[number];
 /** A signed amount already in the scope's currency, or a partial sum of rows
  *  that share every field (and the sign of their amounts). */
 export interface SpendRow {
-  categoryId: string | null;
+  /** The dimension's key (a category id, or a rubro group or code); null for
+   *  the rows without one. */
+  key: string | null;
   amount: number;
   /** YYYY-MM. */
   month: string;
@@ -78,10 +86,8 @@ export function rollUpToParents(
   categoryInfo: ReadonlyMap<string, SpendCategoryInfo>
 ): SpendRow[] {
   return rows.map((row) => {
-    const parentId = row.categoryId
-      ? categoryInfo.get(row.categoryId)?.parentId
-      : null;
-    return parentId ? { ...row, categoryId: parentId } : row;
+    const parentId = row.key ? categoryInfo.get(row.key)?.parentId : null;
+    return parentId ? { ...row, key: parentId } : row;
   });
 }
 
@@ -138,8 +144,9 @@ export interface SpendFlows {
 }
 
 export interface CategorySpend extends SpendFlows {
-  /** Null for "Sin categoría". */
-  categoryId: string | null;
+  /** The dimension's key: a category id, or a rubro group slug or code; null
+   *  for "Sin categoría" ("Sin rubro"). */
+  key: string | null;
   name: string;
   color: string;
   /** Positive spend in the scope's currency. */
@@ -197,7 +204,7 @@ export function summarizeSpend(
   let income = 0;
   for (const row of rows) {
     if (!countsTowardFlow(row)) continue;
-    const key = row.categoryId ?? "";
+    const key = row.key ?? "";
     const entry = gross.get(key) ?? { expenses: 0, income: 0 };
     if (row.amount < 0) {
       entry.expenses -= row.amount;
@@ -216,7 +223,7 @@ export function summarizeSpend(
     if (key === "") {
       if (entry.expenses > 0) {
         uncategorized = {
-          categoryId: null,
+          key: null,
           name: UNCATEGORIZED_NAME,
           color: UNCATEGORIZED_COLOR,
           amount: entry.expenses,
@@ -228,7 +235,7 @@ export function summarizeSpend(
     if (!(flows.net > 0)) continue;
     const info = categoryInfo.get(key);
     ranked.push({
-      categoryId: key,
+      key,
       name: info?.name ?? "Categoría",
       color: info?.color ?? DEFAULT_CATEGORY_COLOR,
       amount: flows.net,
@@ -252,7 +259,7 @@ export function summarizeSpend(
 function groupKey(row: SpendRow, groupBy: Exclude<SpendGroupBy, "none">): string {
   if (groupBy === "month") return row.month;
   if (groupBy === "product") return row.productId;
-  if (groupBy === "category") return row.categoryId ?? UNCATEGORIZED_PARAM;
+  if (groupBy === "category") return spendKey(row.key);
   return row.institutionSlug;
 }
 

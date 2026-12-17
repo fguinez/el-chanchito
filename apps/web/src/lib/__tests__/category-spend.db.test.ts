@@ -113,8 +113,8 @@ describe.skipIf(!ADMIN_URL)("category spend (real PostgreSQL)", () => {
 
     const body = await spend("from=2026-01-01&to=2026-02-28&groupBy=month");
     expect(body.currency).toBe("CLP");
-    expect(body.categories.map((c: { categoryId: string | null; amount: number }) => [
-      c.categoryId,
+    expect(body.categories.map((c: { key: string | null; amount: number }) => [
+      c.key,
       c.amount,
     ])).toEqual([
       [food, 1_500_000],

@@ -29,7 +29,7 @@ const CRYPTO = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const TRIP = "33333333-3333-4333-8333-333333333333";
 
 interface Sum {
-  categoryId: string | null;
+  key: string | null;
   productId: string;
   productName: string;
   productKind: string;
@@ -43,7 +43,7 @@ interface Sum {
 
 function sum(over: Partial<Sum>): Sum {
   return {
-    categoryId: FOOD,
+    key: FOOD,
     productId: CARD,
     productName: "Tarjeta de prueba",
     productKind: "credit_card",
@@ -133,8 +133,8 @@ describe("GET /api/categories/spend", () => {
 
   it("converts every product to CLP and counts unconvertible rows", async () => {
     world.sums = [
-      sum({ categoryId: FOOD, amount: "-2500000.00" }),
-      sum({ categoryId: FUN, productId: USD_CARD, currency: "USD", amount: "-1234.56" }),
+      sum({ key: FOOD, amount: "-2500000.00" }),
+      sum({ key: FUN, productId: USD_CARD, currency: "USD", amount: "-1234.56" }),
       sum({ productId: CRYPTO, currency: "XYZ", amount: "-1.00", rows: "2" }),
       // Unconvertible income is not spend, so it is not counted as missing.
       sum({ productId: CRYPTO, currency: "XYZ", amount: "5.00", rows: "4" }),
@@ -148,8 +148,8 @@ describe("GET /api/categories/spend", () => {
     expect(body.unconvertedIncomeCount).toBe(4);
     expect(body.groups).toBeUndefined();
     expect(body.categories).toEqual([
-      expect.objectContaining({ categoryId: FOOD, name: "Comida", amount: 2_500_000 }),
-      expect.objectContaining({ categoryId: FUN, amount: 1_234_560 }),
+      expect.objectContaining({ key: FOOD, name: "Comida", amount: 2_500_000 }),
+      expect.objectContaining({ key: FUN, amount: 1_234_560 }),
     ]);
     expect(body.total).toBe(3_734_560);
     expect(body).toMatchObject({
@@ -229,13 +229,13 @@ describe("GET /api/categories/spend", () => {
 
   it("rolls subcategories into their parent", async () => {
     world.sums = [
-      sum({ categoryId: FUN, amount: "-1000000.00" }),
-      sum({ categoryId: TRIP, amount: "-2500000.00" }),
-      sum({ categoryId: FOOD, amount: "-999999.00" }),
+      sum({ key: FUN, amount: "-1000000.00" }),
+      sum({ key: TRIP, amount: "-2500000.00" }),
+      sum({ key: FOOD, amount: "-999999.00" }),
     ];
     const body = await (await get("from=2026-01-01&to=2026-01-31")).json();
     expect(
-      body.categories.map((c: { categoryId: string; amount: number }) => [c.categoryId, c.amount])
+      body.categories.map((c: { key: string; amount: number }) => [c.key, c.amount])
     ).toEqual([
       [FUN, 3_500_000],
       [FOOD, 999_999],
@@ -244,8 +244,8 @@ describe("GET /api/categories/spend", () => {
 
   it("takes a parent's subcategories into its scope and splits them on request", async () => {
     world.sums = [
-      sum({ categoryId: FUN, amount: "-1000000.00" }),
-      sum({ categoryId: TRIP, amount: "-2500000.00" }),
+      sum({ key: FUN, amount: "-1000000.00" }),
+      sum({ key: TRIP, amount: "-2500000.00" }),
     ];
     const body = await (
       await get(`from=2026-01-01&to=2026-01-31&categoryId=${FUN}&split=1`)
@@ -254,7 +254,7 @@ describe("GET /api/categories/spend", () => {
     expect(sql).toContain('"category_id" in (select');
     expect(sql).toContain('"parent_id" =');
     expect(
-      body.categories.map((c: { categoryId: string; name: string }) => [c.categoryId, c.name])
+      body.categories.map((c: { key: string; name: string }) => [c.key, c.name])
     ).toEqual([
       [TRIP, "Viaje de prueba"],
       [FUN, "Sin subcategoría"],
@@ -263,9 +263,9 @@ describe("GET /api/categories/spend", () => {
 
   it("groups a parent's split by subcategory with names and colors", async () => {
     world.sums = [
-      sum({ categoryId: FUN, amount: "-1000000.00" }),
-      sum({ categoryId: TRIP, amount: "-2500000.00" }),
-      sum({ categoryId: TRIP, amount: "999999.00" }),
+      sum({ key: FUN, amount: "-1000000.00" }),
+      sum({ key: TRIP, amount: "-2500000.00" }),
+      sum({ key: TRIP, amount: "999999.00" }),
     ];
     const body = await (
       await get(`from=2026-01-01&to=2026-01-31&categoryId=${FUN}&split=1&groupBy=category`)
@@ -280,12 +280,12 @@ describe("GET /api/categories/spend", () => {
   });
 
   it("keeps a subcategory's own name in its scope", async () => {
-    world.sums = [sum({ categoryId: TRIP, amount: "-2500000.00" })];
+    world.sums = [sum({ key: TRIP, amount: "-2500000.00" })];
     const body = await (
       await get(`from=2026-01-01&to=2026-01-31&categoryId=${TRIP}`)
     ).json();
     expect(body.categories).toEqual([
-      expect.objectContaining({ categoryId: TRIP, name: "Viaje de prueba" }),
+      expect.objectContaining({ key: TRIP, name: "Viaje de prueba" }),
     ]);
   });
 
