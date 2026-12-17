@@ -267,6 +267,8 @@ class LiderStatement:
     the scraper's movements: a charge negative, a payment or credit positive.
     `locations` maps a movement's (date, amount) to the place its row prints
     (the city, sometimes followed by a country code), when it prints one.
+    `paid_previous_period` is "Monto Pagado Período Anterior" as a positive
+    amount: what was paid between the previous statement and this one.
     """
 
     issued_on: datetime.date | None
@@ -278,6 +280,7 @@ class LiderStatement:
     next_period_end: datetime.date | None
     movements: list[tuple[datetime.date, int]] = field(default_factory=list)
     locations: dict[tuple[datetime.date, int], TransactionLocation] = field(default_factory=dict)
+    paid_previous_period: float | None = None
 
     @property
     def closing_date(self) -> datetime.date | None:
@@ -298,6 +301,7 @@ _ISSUED_RE = re.compile(r"Fecha\s+Estado\s+de\s+Cuenta\s+" + _DATE, re.I)
 _PERIOD_RE = re.compile(r"Per[ií]odo\s+Facturado\s+" + _DATE + r"\s+" + _DATE, re.I)
 _DUE_RE = re.compile(r"Pagar\s+Hasta\s+" + _DATE, re.I)
 _BILLED_RE = re.compile(r"Monto\s+Total\s+Facturado\s+\$\s*(-?[\d.]{1,15})", re.I)
+_PAID_RE = re.compile(r"Monto\s+Pagado\s+Per[ií]odo\s+Anterior\s+-?\$\s*(-?[\d.]{1,15})", re.I)
 _MINIMUM_RE = re.compile(r"Monto\s+M[ií]nimo\s+a\s+Pagar\s+\$\s*(-?[\d.]{1,15})", re.I)
 _NEXT_RE = re.compile(
     r"Pr[oó]ximo\s+Per[ií]odo\s+de\s+Facturaci[oó]n\s+" + _DATE + r"\s+" + _DATE, re.I
@@ -400,6 +404,10 @@ def statement_from_text(text: str | None) -> LiderStatement | None:
         if location is not None:
             locations.setdefault(movement, location)
 
+    # A payment prints negative; the metric is its positive size.
+    paid = _PAID_RE.search(text)
+    paid_pesos = _pesos(paid.group(1).lstrip("-")) if paid else None
+
     return LiderStatement(
         issued_on=issued_on,
         period_start=period_start,
@@ -410,6 +418,7 @@ def statement_from_text(text: str | None) -> LiderStatement | None:
         next_period_end=date_of(_NEXT_RE, 2),
         movements=movements,
         locations=locations,
+        paid_previous_period=float(paid_pesos) if paid_pesos is not None else None,
     )
 
 
@@ -434,7 +443,8 @@ def billing_metrics(
     in (its period ends the day before it is issued). The amounts
     and the due date prefer the portal's figures and fall back to the PDF's.
     `billed_amount` is "Total a pagar" (the statement's "Monto Total
-    Facturado").
+    Facturado"); `payments` is the matching statement's "Monto Pagado Período
+    Anterior" (the portal has no such figure).
     """
     latest = max(
         (s for s in statements if s.issued_on or s.period_end),
@@ -459,6 +469,7 @@ def billing_metrics(
             payment_due_date=latest.payment_due_date,
             billed_amount=latest.billed_amount,
             minimum_payment=latest.minimum_payment,
+            payments=latest.paid_previous_period,
         )
     if current is not None:
         if latest is None:

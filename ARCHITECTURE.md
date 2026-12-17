@@ -859,7 +859,8 @@ row also prints the charge's place (the city, sometimes a two-letter country
 code) before its date: a scraped charge the statement lists carries it as its
 `location` (city and country), which the writer only puts into NULL columns;
 the description and the key are untouched, so stored rows keep their
-`external_id`. The payment
+`external_id`. The matching statement's "Monto Pagado Período Anterior" fills
+the CLP card's `payments` metric (the portal has no such figure). The payment
 gateway (pasarelapagos.retailcard.cl) is never opened: its "Facturado
 pendiente" needs the payment hand-off, and the dashboard derives the same
 figure (billed amount minus payments since the closing).

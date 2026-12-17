@@ -171,6 +171,7 @@ class TestStatementText:
         assert statement.billed_amount == 1000000.0
         assert statement.minimum_payment == 99999.0
         assert statement.next_period_end == date(2026, 4, 10)
+        assert statement.paid_previous_period == 999999.0
 
     def test_reads_the_movements_signed_like_the_scraper(self):
         """A charge is negative, a payment positive; a 0 fee line and the
@@ -207,6 +208,20 @@ class TestStatementText:
 
         assert without.movements == with_place.movements
         assert without.locations == {}
+
+    def test_reads_a_paid_figure_with_the_minus_before_the_dollar(self):
+        text = (
+            "Fecha Estado de Cuenta 01/03/2026\n"
+            "Monto Pagado Período Anterior   -$ 999.999\n"
+            "2. Período Actual\n"
+        )
+
+        assert present(statement_from_text(text)).paid_previous_period == 999999.0
+
+    def test_no_paid_line_is_no_payments(self):
+        text = "Fecha Estado de Cuenta 01/03/2026\n2. Período Actual\n"
+
+        assert present(statement_from_text(text)).paid_previous_period is None
 
     def test_without_a_period_the_closing_is_the_day_before_the_issue(self):
         text = "Fecha Estado de Cuenta 01/03/2026\n2. Período Actual\n"
@@ -335,7 +350,21 @@ class TestBillingMetrics:
             "payment_due_date": date(2026, 3, 21),
             "billed_amount": 1000000.0,
             "minimum_payment": 99999.0,
+            "payments": 999999.0,
         }
+
+    def test_payments_come_from_the_matching_statement_only(self):
+        """The portal has no payments figure: the matching statement's
+        "Monto Pagado Período Anterior" is it, and another period's is not."""
+        matching = replace(
+            _statement(date(2026, 3, 11), date(2026, 3, 10)), paid_previous_period=999999.0
+        )
+        older = replace(
+            _statement(date(2026, 2, 11), date(2026, 2, 10)), paid_previous_period=35000.0
+        )
+
+        assert billing_metrics(_current(), [matching, older])["payments"] == 999999.0
+        assert "payments" not in billing_metrics(_current(), [older])
 
     def test_month_charges_stand_in_for_a_missing_total(self):
         fields = billing_metrics(_current(total_to_pay=None), [])
