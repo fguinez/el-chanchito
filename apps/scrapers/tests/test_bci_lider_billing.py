@@ -271,6 +271,7 @@ class TestPlaceLocation:
             ("PUERTO MONTT CL", TransactionLocation(city="PUERTO MONTT", country="CL")),
             ("CL", TransactionLocation(country="CL")),
             ("ESTACION CE", TransactionLocation(city="ESTACION CE")),
+            ("SAN JOSE DE", TransactionLocation(city="SAN JOSE DE")),
             ("Ñuñoa", TransactionLocation(city="Ñuñoa")),
         ],
     )

@@ -323,9 +323,10 @@ _ROW_RE = re.compile(
 _PLACE_MAX_LENGTH = 40
 _PLACE_RE = re.compile(r"[^\W\d_]+(?:[ .'-]+[^\W\d_]+){0,5}\.?")
 # Country codes a place may end with. A list, not any two letters: the place
-# column is fixed width, so a cut-off city ("ESTACION CE") must stay a city.
+# column is fixed width, so a cut-off city ("ESTACION CE") stays a city. No
+# code that is also a Spanish word ("DE", "ES"): "SAN JOSE DE" is a cut city.
 _COUNTRY_CODES = frozenset(
-    {"AR", "BO", "BR", "CA", "CL", "CN", "CO", "DE", "ES", "FR", "GB", "IE", "IT"}
+    {"AR", "BO", "BR", "CA", "CL", "CN", "CO", "FR", "GB", "IE", "IT"}
     | {"MX", "NL", "PE", "PY", "US", "UY"}
 )
 
@@ -341,13 +342,8 @@ def _pesos(raw: str | None) -> int | None:
 
 
 def place_location(raw: str | None) -> TransactionLocation | None:
-    """A statement row's place column as a location; None when it is blank
-    or does not look like a place (digits, symbols, a long run of text).
-
-    The words are the city as the statement spells it; a trailing two-letter
-    upper-case word is the country code when it is a known one ("SANTIAGO CL"
-    is city SANTIAGO, country CL). A lone code is a country alone. Nothing is re-cased.
-    """
+    """A statement row's place column as a city (and a trailing known country
+    code split off), as printed; None when blank or not a place."""
     text = " ".join((raw or "").split())
     if not text or len(text) > _PLACE_MAX_LENGTH or not _PLACE_RE.fullmatch(text):
         return None
