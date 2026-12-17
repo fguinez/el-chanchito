@@ -33,8 +33,23 @@ describe("buildFxRateSeries", () => {
 
     expect(series.base).toBe("EUR");
     expect(series.quote).toBe("USD");
-    expect(series.points.map((p) => p.rate)).toEqual([1.1, 1.1, 1.2, 1, 1.1]);
+    expect(series.points.map((p) => p.date)).toEqual([
+      "2026-01-01",
+      "2026-01-02",
+      "2026-01-03",
+    ]);
+    expect(series.purchaseCount).toBe(5);
     expect(series.average).toBeCloseTo(88 / 80);
+  });
+
+  it("summarizes a day with several purchases", () => {
+    const [series] = buildFxRateSeries(EUR_ON_USD, "USD");
+    const day = series.points[2];
+
+    expect(day.rate).toBeCloseTo(43 / 40);
+    expect(day).toMatchObject({ min: 1, max: 1.1, range: [1, 1.1] });
+    expect(day.median).toBeCloseTo(1.05);
+    expect(day.purchases.map((p) => p.id)).toEqual(["e", "d"]);
   });
 
   it("skips a currency below the purchase or day thresholds", () => {
@@ -54,7 +69,7 @@ describe("buildFxRateSeries", () => {
 
     const [series] = buildFxRateSeries([...EUR_ON_USD, ...noise], "USD");
 
-    expect(series.points).toHaveLength(5);
+    expect(series.purchaseCount).toBe(5);
   });
 
   it("quotes the stronger currency as the base", () => {

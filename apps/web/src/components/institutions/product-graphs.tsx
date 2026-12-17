@@ -49,6 +49,7 @@ import {
   cn,
   formatAmount,
   formatClpRate,
+  formatDateMs,
   formatAxisValue,
   formatPercent,
   formatPlainDateEs,
@@ -65,7 +66,7 @@ import {
   rangeChange,
   type ProductPricePoint,
 } from "@/lib/price-history";
-import type { FxRatePoint, FxRateSeries } from "@/lib/fx-history";
+import type { FxDayPoint, FxRateSeries } from "@/lib/fx-history";
 import type { TransactionBilling } from "@/lib/card-billing";
 import type { ProductMetrics } from "@chanchito/product-model";
 
@@ -883,6 +884,51 @@ function formatFxRate(rate: number, quote: string): string {
     : `${rate.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${quote}`;
 }
 
+/** Shown purchases per day in the tooltip; the rest are counted. */
+const FX_TOOLTIP_PURCHASES = 5;
+
+function FxDayTooltip({
+  point,
+  format,
+}: {
+  point: FxDayPoint;
+  format: (value: number) => string;
+}) {
+  const many = point.purchases.length > 1;
+  const shown = point.purchases.slice(0, FX_TOOLTIP_PURCHASES);
+  const hidden = point.purchases.length - shown.length;
+  return (
+    <div className="rounded-md border bg-background p-2 text-xs shadow-sm">
+      <p className="mb-1 font-medium">{formatDateMs(point.t)}</p>
+      {many ? (
+        <dl className="grid grid-cols-[auto_auto] gap-x-3 tabular-nums">
+          <dt className="text-muted-foreground">Promedio</dt>
+          <dd>{format(point.rate)}</dd>
+          <dt className="text-muted-foreground">Mediana</dt>
+          <dd>{format(point.median)}</dd>
+          <dt className="text-muted-foreground">Mín.</dt>
+          <dd>{format(point.min)}</dd>
+          <dt className="text-muted-foreground">Máx.</dt>
+          <dd>{format(point.max)}</dd>
+        </dl>
+      ) : (
+        <p className="tabular-nums">{format(point.rate)}</p>
+      )}
+      <ul className="mt-1 space-y-0.5 border-t pt-1">
+        {shown.map((p) => (
+          <li key={p.id} className="flex justify-between gap-3">
+            <span className="max-w-48 truncate">{p.description}</span>
+            {many && <span className="tabular-nums">{format(p.rate)}</span>}
+          </li>
+        ))}
+        {hidden > 0 && (
+          <li className="text-muted-foreground">y {hidden} más</li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 function FxRateChart({ series }: { series: FxRateSeries }) {
   const chart = useTimeSeriesChart({ kind: "all" }, { kind: "fit" });
   const format = (value: number) => formatFxRate(value, series.quote);
@@ -892,7 +938,7 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
         <p className="text-sm font-medium">
           1 {series.base} en {series.quote}
           <span className="ml-2 font-normal text-muted-foreground">
-            {series.points.length} compras
+            {series.purchaseCount} compras en {series.points.length} días
           </span>
         </p>
         <TimeRangeControl control={chart.x} allowAll />
@@ -902,16 +948,17 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
         formatYValue={formatPriceAxisValue}
         height={240}
       >
-        <LineChart data={series.points}>
+        <ComposedChart data={series.points}>
           <CartesianGrid strokeDasharray="3 3" />
           <XAxis {...chart.xAxisProps} />
           <YAxis {...chart.yAxisProps} tickFormatter={formatPriceAxisValue} />
           <Tooltip
-            formatter={(value, _name, item) => [
-              format(Number(value)),
-              (item?.payload as FxRatePoint | undefined)?.description ?? "Tasa",
-            ]}
-            labelFormatter={chart.labelFormatter}
+            content={({ active, payload }) => {
+              const point = payload?.[0]?.payload as FxDayPoint | undefined;
+              return active && point ? (
+                <FxDayTooltip point={point} format={format} />
+              ) : null;
+            }}
           />
           <ReferenceLine
             y={series.average}
@@ -925,16 +972,25 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
               fontSize: 12,
             }}
           />
+          <Area
+            type="linear"
+            dataKey="range"
+            name="Mín.-máx. del día"
+            stroke="none"
+            fill={COLORS.balance}
+            fillOpacity={0.15}
+            isAnimationActive={false}
+          />
           <Line
             type="linear"
             dataKey="rate"
-            name="Tasa"
+            name="Promedio del día"
             stroke={COLORS.balance}
             strokeWidth={2}
             dot={{ r: 3 }}
             isAnimationActive={false}
           />
-        </LineChart>
+        </ComposedChart>
       </InteractiveChart>
     </div>
   );
@@ -948,8 +1004,8 @@ export function FxRateHistoryCard({ series }: { series: FxRateSeries[] }) {
       <CardHeader>
         <CardTitle>Tipo de cambio</CardTitle>
         <CardDescription>
-          Tasa a la que se cobró cada compra en otra moneda (monto cobrado sobre
-          monto original, con recargos incluidos)
+          Tasa promedio de cada día, con la banda entre la mínima y la máxima
+          (monto cobrado sobre monto original, con recargos incluidos)
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

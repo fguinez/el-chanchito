@@ -20,15 +20,27 @@ export interface FxTransactionInput {
   originalCurrency: string | null;
 }
 
-/** One purchase on the chart: `t` is its day's local midnight (epoch ms). */
-export interface FxRatePoint {
-  t: number;
+/** One purchase, inside its day's point. */
+export interface FxPurchase {
   id: string;
   description: string;
   /** Units of `quote` per one unit of `base`. */
   rate: number;
-  /** Absolute billed amount, the weight of the period average. */
+  /** Absolute billed amount, the weight of the averages. */
   billed: number;
+}
+
+/** One day on the chart: `t` is its local midnight (epoch ms). `rate` is the
+ *  day's billed-weighted average; `range` is [min, max] for the band. */
+export interface FxDayPoint {
+  t: number;
+  date: string;
+  rate: number;
+  min: number;
+  max: number;
+  median: number;
+  range: [number, number];
+  purchases: FxPurchase[];
 }
 
 export interface FxRateSeries {
@@ -37,8 +49,10 @@ export interface FxRateSeries {
   /** The rate reads "1 base = rate quote", the stronger currency as base. */
   base: string;
   quote: string;
-  /** Oldest first. */
-  points: FxRatePoint[];
+  /** One per day, oldest first. */
+  points: FxDayPoint[];
+  /** Purchases behind the points. */
+  purchaseCount: number;
   /** Billed-amount weighted average rate over every point. */
   average: number;
 }
@@ -50,6 +64,11 @@ function impliedRate(billed: number, original: number): number | null {
   if (Math.sign(billed) !== Math.sign(original)) return null;
   const rate = billed / original;
   return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+function weightedAverage(purchases: FxPurchase[]): number {
+  const total = purchases.reduce((sum, p) => sum + p.billed, 0);
+  return purchases.reduce((sum, p) => sum + p.rate * p.billed, 0) / total;
 }
 
 function median(values: number[]): number {
@@ -85,25 +104,43 @@ export function buildFxRateSeries(
 
     // "1 USD = 950 CLP" reads better than "1 CLP = 0.00105 USD".
     const invert = median(rows.map((r) => r.rate)) < 1;
-    const points = rows
-      .map(({ tx, rate }) => ({
-        t: dayStartMs(tx.transactionDate),
+    const byDay = new Map<string, FxPurchase[]>();
+    for (const { tx, rate } of rows) {
+      const list = byDay.get(tx.transactionDate) ?? [];
+      list.push({
         id: tx.id,
         description: tx.description,
         rate: invert ? 1 / rate : rate,
         billed: Math.abs(tx.amount),
-      }))
-      .sort((a, b) => a.t - b.t || a.id.localeCompare(b.id));
-    const totalBilled = points.reduce((sum, p) => sum + p.billed, 0);
-    const average =
-      points.reduce((sum, p) => sum + p.rate * p.billed, 0) / totalBilled;
+      });
+      byDay.set(tx.transactionDate, list);
+    }
+    const points = [...byDay]
+      .map(([date, purchases]): FxDayPoint => {
+        const rates = purchases.map((p) => p.rate);
+        const min = Math.min(...rates);
+        const max = Math.max(...rates);
+        return {
+          t: dayStartMs(date),
+          date,
+          rate: weightedAverage(purchases),
+          min,
+          max,
+          median: median(rates),
+          range: [min, max],
+          purchases: purchases.sort((a, b) => b.billed - a.billed),
+        };
+      })
+      .sort((a, b) => a.t - b.t);
+    const average = weightedAverage(points.flatMap((p) => p.purchases));
     series.push({
       currency,
       base: invert ? productCurrency : currency,
       quote: invert ? currency : productCurrency,
       points,
+      purchaseCount: rows.length,
       average,
     });
   }
-  return series.sort((a, b) => b.points.length - a.points.length);
+  return series.sort((a, b) => b.purchaseCount - a.purchaseCount);
 }
