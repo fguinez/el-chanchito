@@ -296,13 +296,10 @@ function addVotes(map: Map<string, RubroVotes>, key: string, categoryId: string,
 }
 
 /**
- * The category to suggest from the rubro, or null. With MIN_RUBRO_ROWS or
- * more categorized rows of the same `code`, the code alone decides: its most
- * common category wins at a share of MIN_CONFIDENCE or more, and a split code
- * gives nothing (the group is not asked). A sparser code falls back to the
- * same vote over its `groupSlug`, never the catch-all "otros", and only to a
- * category the code's own rows already have. Ties go to the category with
- * more rows, then the lower id, as in `suggestCategory`.
+ * The category to suggest from the rubro, or null. A `code` with MIN_RUBRO_ROWS
+ * categorized rows decides alone (a split code gives null); a sparser one falls
+ * back to its group, never "otros", and only to a category the code's own rows
+ * already have. Ties as in `suggestCategory`.
  */
 export function suggestCategoryFromRubro(
   code: string | null,

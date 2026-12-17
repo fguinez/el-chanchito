@@ -9,8 +9,8 @@ type Context = { params: Promise<{ id: string }> };
 /**
  * GET /api/transactions/[id]/category-suggestion: the category suggested for
  * this transaction, as `{ suggestion }` (`categoryId`, `categoryName`,
- * `confidence`, `matchCount`, `exact`, `reason`), or `{ suggestion: null }`
- * when it has a category, its category was cleared by hand, the suggestion
+ * `confidence`, `matchCount`, `exact`, `source`, `reason`), or
+ * `{ suggestion: null }` when it has a category, its category was cleared by hand, the suggestion
  * was dismissed on the Categorías page, or nothing is confident enough. 400
  * for a malformed id, 404 for an unknown or deleted transaction.
  */
