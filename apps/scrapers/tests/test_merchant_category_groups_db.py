@@ -19,6 +19,10 @@ class TestMerchantCategoryGroups:
         rows = conn.execute("SELECT code, group_slug FROM merchant_category_codes").fetchall()
         return {row["code"]: row["group_slug"] for row in rows}
 
+    @staticmethod
+    def _groups(conn) -> list[dict]:
+        return conn.execute("SELECT * FROM merchant_category_groups ORDER BY slug").fetchall()
+
     def test_every_listed_code_has_an_existing_group(self, db_conn):
         orphans = db_conn.execute(
             "SELECT c.code FROM merchant_category_codes c "
@@ -73,6 +77,6 @@ class TestMerchantCategoryGroups:
         assert "0001" not in self._mapping(db_conn)
 
     def test_migration_reapplies_without_changes(self, db_conn):
-        before = self._mapping(db_conn)
+        before = (self._mapping(db_conn), self._groups(db_conn))
         db_conn.execute(V058.read_bytes())
-        assert self._mapping(db_conn) == before
+        assert (self._mapping(db_conn), self._groups(db_conn)) == before
