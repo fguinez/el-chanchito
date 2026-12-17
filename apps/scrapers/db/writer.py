@@ -1896,11 +1896,9 @@ def upsert_exchange_rate(rate: ScrapedExchangeRate) -> None:
 
     One row per (institution, product or none, base, quote): a re-scrape
     updates the rate, source and `reported_as_of` in place and moves
-    `observed_at`, which is what the dashboard's staleness warning reads.
-    The same transaction upserts the day's row in `exchange_rate_observations`
-    (V057): the day is `reported_as_of`, else today in America/Santiago, and a
-    re-scrape on that day updates it. Raises `UnresolvedRateScope` when the
-    institution or the product the rate names does not exist yet.
+    `observed_at`; the same transaction upserts the day's
+    `exchange_rate_observations` row (V057). Raises `UnresolvedRateScope`
+    when the institution or the product the rate names does not exist yet.
     """
     pool = get_pool()
     with pool.connection() as conn:
