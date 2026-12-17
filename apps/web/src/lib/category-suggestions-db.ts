@@ -1,5 +1,6 @@
-// Database side of the category suggestions: load the categorized history and
-// the uncategorized rows, apply a suggestion once to every row with one
+// Database side of the category suggestions: load the categorized history (by
+// description and by rubro, the MCC of V055 with its V058 group) and the
+// uncategorized rows, apply a suggestion once to every row with one
 // description, and remember a dismissed suggestion (V042). Scoring and
 // wording live in lib/category-suggestions. "Apply always" is the exact category
 // automation of lib/automations/db.
@@ -12,17 +13,21 @@ import { db } from "@/lib/db";
 import {
   categories,
   dismissedCategorySuggestions,
+  merchantCategoryGroups,
   transactions,
 } from "@/lib/db/schema";
 import { notDeleted } from "@/lib/db/transactions";
 import { isForeignKeyViolation } from "@/lib/monitors/adjustments";
 import {
   buildHistoryIndex,
+  buildRubroIndex,
   dismissalKey,
   normalizeDescription,
   suggestCategory,
+  suggestCategoryFromRubro,
   type CategorySuggestion,
   type HistoryIndex,
+  type RubroIndex,
 } from "@/lib/category-suggestions";
 
 /** Most recent (description, category) groups the history keeps. */
@@ -41,16 +46,22 @@ const isTarget = and(
   not(transactions.isManuallyCategorized)
 );
 
+const rubroGroup = sql<
+  string | null
+>`merchant_category_group(${transactions.merchantCategoryCode})`;
+
 export interface SuggestionContext {
   index: HistoryIndex;
+  rubroIndex: RubroIndex;
   categoryNames: Map<string, string>;
   dismissed: Set<string>;
 }
 
-/** Everything a suggestion is computed from: the categorized history, the
- *  category names and the dismissals. */
+/** Everything a suggestion is computed from: the categorized history by
+ *  description and by rubro, the category and rubro group names, and the
+ *  dismissals. */
 export async function loadSuggestionContext(): Promise<SuggestionContext> {
-  const [history, names, dismissals] = await Promise.all([
+  const [history, rubroHistory, groupNames, names, dismissals] = await Promise.all([
     db
       .select({
         description: descriptionKey,
@@ -62,6 +73,28 @@ export async function loadSuggestionContext(): Promise<SuggestionContext> {
       .groupBy(descriptionKey, transactions.categoryId)
       .orderBy(desc(sql`max(${transactions.transactionDate})`))
       .limit(HISTORY_GROUP_LIMIT),
+    db
+      .select({
+        code: transactions.merchantCategoryCode,
+        codeLabel: sql<
+          string | null
+        >`merchant_category_label(${transactions.merchantCategoryCode})`,
+        groupSlug: rubroGroup,
+        categoryId: transactions.categoryId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(transactions)
+      .where(
+        and(
+          notDeleted,
+          isNotNull(transactions.categoryId),
+          isNotNull(transactions.merchantCategoryCode)
+        )
+      )
+      .groupBy(transactions.merchantCategoryCode, transactions.categoryId),
+    db
+      .select({ slug: merchantCategoryGroups.slug, name: merchantCategoryGroups.name })
+      .from(merchantCategoryGroups),
     db.select({ id: categories.id, name: categories.name }).from(categories),
     db
       .select({
@@ -78,6 +111,16 @@ export async function loadSuggestionContext(): Promise<SuggestionContext> {
         count: Number(row.count),
       }))
     ),
+    rubroIndex: buildRubroIndex(
+      rubroHistory.map((row) => ({
+        code: row.code as string,
+        codeLabel: row.codeLabel,
+        groupSlug: row.groupSlug,
+        categoryId: row.categoryId as string,
+        count: Number(row.count),
+      })),
+      new Map(groupNames.map((g) => [g.slug, g.name]))
+    ),
     categoryNames: new Map(names.map((c) => [c.id, c.name])),
     dismissed: new Set(
       dismissals.map((d) => dismissalKey(d.normalizedDescription, d.categoryId))
@@ -85,19 +128,32 @@ export async function loadSuggestionContext(): Promise<SuggestionContext> {
   };
 }
 
-/** The suggestion for `description`, unless the user dismissed it. */
+export interface Rubro {
+  code: string | null;
+  groupSlug: string | null;
+}
+
+/** The suggestion for `description`, learned from similar descriptions or,
+ *  when that gives nothing or was dismissed, from `rubro`; null when both are
+ *  missing or dismissed. A description with no words to remember a dismissal
+ *  by gets no rubro suggestion, since it could never be ignored. */
 export function suggestionFor(
   description: string,
+  rubro: Rubro | null,
   context: SuggestionContext
 ): CategorySuggestion | null {
-  const suggestion = suggestCategory(
-    description,
-    context.index,
-    context.categoryNames
+  const normalized = normalizeDescription(description);
+  const undismissed = (suggestion: CategorySuggestion | null) =>
+    suggestion && !context.dismissed.has(dismissalKey(normalized, suggestion.categoryId))
+      ? suggestion
+      : null;
+  const byDescription = undismissed(
+    suggestCategory(description, context.index, context.categoryNames)
   );
-  if (!suggestion) return null;
-  const key = dismissalKey(normalizeDescription(description), suggestion.categoryId);
-  return context.dismissed.has(key) ? null : suggestion;
+  if (byDescription || !rubro || normalized === "") return byDescription;
+  return undismissed(
+    suggestCategoryFromRubro(rubro.code, rubro.groupSlug, context.rubroIndex, context.categoryNames)
+  );
 }
 
 /** One uncategorized description and what to suggest for it. */
@@ -124,6 +180,13 @@ export async function listCategorySuggestions(): Promise<CategorySuggestionGroup
         count: sql<number>`count(*)::int`,
         latestDate: sql<string>`max(${transactions.transactionDate})::text`,
         sampleTransactionId: sql<string>`(array_agg(${transactions.id} ORDER BY ${transactions.transactionDate} DESC, ${transactions.id}))[1]::text`,
+        // The group's most common MCC (mode() skips NULLs) and its group.
+        merchantCategoryCode: sql<
+          string | null
+        >`mode() WITHIN GROUP (ORDER BY ${transactions.merchantCategoryCode})`,
+        merchantCategoryGroup: sql<
+          string | null
+        >`merchant_category_group(mode() WITHIN GROUP (ORDER BY ${transactions.merchantCategoryCode}))`,
       })
       .from(transactions)
       .where(and(isTarget, sql`${descriptionKey} <> ''`))
@@ -137,7 +200,11 @@ export async function listCategorySuggestions(): Promise<CategorySuggestionGroup
   ]);
   const out: CategorySuggestionGroup[] = [];
   for (const group of groups) {
-    const suggestion = suggestionFor(group.description, context);
+    const suggestion = suggestionFor(
+      group.description,
+      { code: group.merchantCategoryCode, groupSlug: group.merchantCategoryGroup },
+      context
+    );
     if (!suggestion) continue;
     out.push({
       ...suggestion,
@@ -161,6 +228,8 @@ export async function suggestionForTransaction(
       description: transactions.description,
       categoryId: transactions.categoryId,
       isManuallyCategorized: transactions.isManuallyCategorized,
+      merchantCategoryCode: transactions.merchantCategoryCode,
+      merchantCategoryGroup: rubroGroup,
     })
     .from(transactions)
     .where(and(eq(transactions.id, transactionId), notDeleted))
@@ -170,7 +239,14 @@ export async function suggestionForTransaction(
     return { ok: true, suggestion: null };
   }
   const context = await loadSuggestionContext();
-  return { ok: true, suggestion: suggestionFor(txn.description, context) };
+  return {
+    ok: true,
+    suggestion: suggestionFor(
+      txn.description,
+      { code: txn.merchantCategoryCode, groupSlug: txn.merchantCategoryGroup },
+      context
+    ),
+  };
 }
 
 export interface SuggestionInput {
