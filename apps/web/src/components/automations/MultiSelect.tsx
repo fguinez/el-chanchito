@@ -1,13 +1,19 @@
 "use client";
 
 // A checkbox list in a popover for the builder's list conditions (products,
-// institutions, currencies, product kinds). Options may carry a group, shown
-// as a heading (products under their institution); a search box appears once
-// the list is long.
+// institutions, currencies, product kinds, merchant categories). Options may
+// carry a group, shown as a heading (products under their institution); a
+// search box appears once the list is long. Picked values show as removable
+// chips in the field, so every choice stays visible.
 
 import { useMemo, useState } from "react";
-import { ChevronsUpDown } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ChevronsUpDown, X } from "lucide-react";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -43,6 +49,7 @@ export function MultiSelect({
   invalid?: boolean;
   className?: string;
 }) {
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
@@ -72,35 +79,65 @@ export function MultiSelect({
     onChange(selected.has(v) ? value.filter((x) => x !== v) : [...value, v]);
   }
 
-  const summary =
-    value.length === 0
-      ? placeholder
-      : value.map((v) => labels.get(v) ?? "Desconocido").join(", ");
-
   return (
-    <Popover modal onOpenChange={(open) => !open && setQuery("")}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={ariaLabel}
+    <Popover
+      modal
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
+    >
+      <PopoverAnchor asChild>
+        {/* The whole field opens the list; the chevron button is the
+            keyboard trigger and each chip's X removes just that value. */}
+        <div
+          onClick={(e) => {
+            if (!(e.target as HTMLElement).closest("button")) setOpen(true);
+          }}
           className={cn(
             SELECT_CLASS,
-            "flex items-center gap-2 text-left",
+            "flex h-auto min-h-9 cursor-pointer items-center gap-1 py-1 pr-2 pl-1.5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
             invalid && "border-destructive",
             className
           )}
         >
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              value.length === 0 && "text-muted-foreground"
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {value.length === 0 && (
+              <span className="truncate px-1.5 text-muted-foreground">{placeholder}</span>
             )}
-          >
-            {summary}
-          </span>
-          <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
-        </button>
-      </PopoverTrigger>
+            {value.map((v) => {
+              const label = labels.get(v) ?? "Desconocido";
+              return (
+                <span
+                  key={v}
+                  title={label}
+                  className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-secondary py-0.5 pr-0.5 pl-2 text-xs font-medium text-secondary-foreground"
+                >
+                  <span className="truncate">{label}</span>
+                  <button
+                    type="button"
+                    aria-label={`Quitar ${label}`}
+                    onClick={() => toggle(v)}
+                    className="rounded-full p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={ariaLabel}
+              className="flex h-7 shrink-0 items-center rounded-sm outline-none"
+            >
+              <ChevronsUpDown className="size-4 opacity-50" />
+            </button>
+          </PopoverTrigger>
+        </div>
+      </PopoverAnchor>
       <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-64 p-1">
         {options.length >= SEARCH_FROM && (
           <Input
