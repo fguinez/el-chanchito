@@ -407,7 +407,7 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
 | **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`), manual entry form, CSV import |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
-| **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location) from conditions on the transaction; `/aliases` redirects here |
+| **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location, rubro) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
 | **Transferencias** | `/transfers` | Internal money movements between two of your CLP products (pending/resolved); "Vincular" links each one to the scraped debit and credit that moved the money (each side's candidates have their own search), and "Sugeridas" proposes rows that look like transfers for one-click confirm or dismiss; the search box filters the suggestions and the pending and resolved transfers by description (a transfer's own, or the original or displayed one of a row it links or suggests) |
 | **Instituciones** | `/institutions` | Every institution and its products with balances; edit institutions, accounts and products from their detail pages |
@@ -1039,17 +1039,21 @@ transaction and one or more actions:
   producto, Rango de fechas, Día del mes, Día de la semana, Ubicación (país,
   ciudad or lugar as text, which "Buscar lugar" can fill from a place picked on
   the map; or "Cerca de (mapa)": a pin and a radius from 50 m to 50 km, which
-  only transactions with coordinates can match) and Categoría actual (empty, or one of a list). "Todas las
+  only transactions with coordinates can match), Rubro del comercio (MCC: one of
+  a list of codes; it matches the rubro the card network reported or, when it
+  reported none, the one assigned) and Categoría actual (empty, or one of a list). "Todas las
   condiciones" needs every one to hold; "Cualquier condición" needs one.
 - **Actions**: Asignar categoría, Cambiar descripción (what the dashboard shows
   instead of the scraped text), Agregar nota, Marcar como transferencia interna,
   Asignar ubicación (a place, a city, a country, a pin on the map or any of
   them; picking a place on the map fills the fields and the pin, which stay
   editable; only for transactions with no location at all, and the scrapers
-  never overwrite it).
+  never overwrite it), Asignar rubro (one rubro from the fixed list, grouped
+  by rubro group; only for transactions whose card network reported none, and
+  a rubro it reports later is the one that counts).
 
 Automations only fill empty fields: they never replace a category, description,
-note, transfer flag or location you set by hand. When two automations want the same
+note, transfer flag, location or rubro you set by hand. When two automations want the same
 field, the one with the higher priority wins (on equal priority, the older
 one). They run on every new transaction as it is inserted, whatever its source
 (scrapers, CSV import, manual entry); this happens in the database (see
@@ -1093,6 +1097,16 @@ From a transaction's detail panel, "Crear alias para esta descripción" opens
 the editor with an alias already keyed on its exact original description
 (`/automations?new=alias&description=...`; `?new=category&description=...&categoryId=...`
 opens a category rule the same way).
+
+## Transaction rubros
+
+A transaction's detail panel shows its **Rubro del comercio**: the merchant
+category code (MCC) the card network reported, or, when it reported none, the
+rubro assigned to it, with who assigned it (by hand or which automation). Only
+a transaction without a reported rubro can have one assigned, changed or
+removed by hand, from the fixed list grouped by rubro group; automations then
+leave it alone. If the card network reports a rubro later, that one counts and
+the assigned one shows as inactive next to it.
 
 ## Transaction locations
 
@@ -1274,16 +1288,16 @@ All API routes are under `/api/`:
 | GET | `/api/scrapers` | Latest run per scraper |
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
 | GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents) |
-| GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location` and `notes` (trimmed, max 2000 chars, blank or `null` clears); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
+| GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location`, `notes` (trimmed, max 2000 chars, blank or `null` clears) and `assignedMerchantCategoryCode` (a known 4-digit code, or `null` to clear; 400 when the row has a reported code or the code is unknown); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
 | POST | `/api/import` | CSV import |
 | GET | `/api/maps/config` | Map provider for the location picker: `{ provider: "google", apiKey, mapId }` when `GOOGLE_MAPS_API_KEY` is set, else `{ provider: "osm" }` (never cached) |
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
 | GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |
 | PATCH/DELETE | `/api/categories/[id]` | Update or delete a category (its transactions become uncategorized; automations stop referring to it: `set_category` on it is removed, it leaves `category in` conditions, and an automation left with no action or no condition is deleted; its rows are then recomputed) |
-| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (actions: `set_category`, `set_description`, `set_note`, `mark_internal_transfer: true`, `set_location: { name?, city?, country?, latitude?, longitude? }`, coordinates both or neither; a location condition is `{ field: "location", subfield: "country" | "city" | "name", op: "exact" | "contains", value }` or `{ field: "location", op: "near", latitude, longitude, radius_m, label? }` with `radius_m` an integer from 50 to 50000) (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist) |
+| GET/POST | `/api/automations` | Automations in rank order (priority desc, oldest first); create `{ name, conditions, actions, matchMode?, priority?, enabled?, preset?, applyToExisting? }` (actions: `set_category`, `set_description`, `set_note`, `mark_internal_transfer: true`, `set_location: { name?, city?, country?, latitude?, longitude? }`, coordinates both or neither, `set_merchant_category: "5812"`; a location condition is `{ field: "location", subfield: "country" | "city" | "name", op: "exact" | "contains", value }` or `{ field: "location", op: "near", latitude, longitude, radius_m, label? }` with `radius_m` an integer from 50 to 50000) (default applies it to the existing rows; returns `{ automation, changed }`; 400 when it names a category or product that does not exist, or a rubro that is not known) |
 | PATCH/DELETE | `/api/automations/[id]` | Partial update with `recompute` (default true: rows it owned or matches before and after are recomputed); delete with `?recompute=true\|false` (default true). Both return the `changed` row count |
-| POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, actionSummary, sample }` over the non-deleted rows; `actionSummary` has, per action of the definition and over every match, `{ pending, blocked: { <reason>: n }, outranking: [{ id, name, priority, count }] (top 3), outrankingMaxPriority }`; each sample row has `pendingActions` and `outcomes: [{ action, pending, reason?, automationId?, automationName?, automationPriority? }]`, reasons `same_value`, `overridden_by_custom_description`, `outranked`, `manual`, `not_empty`, `missing_category` (`no_match` never shows, every row matches); nothing is written; 503 when it runs past its 5 s statement timeout |
+| POST | `/api/automations/preview` | `{ definition, selfId?, search?, limit? }`: `{ matchCount, wouldChangeCount, actionSummary, sample }` over the non-deleted rows; `actionSummary` has, per action of the definition and over every match, `{ pending, blocked: { <reason>: n }, outranking: [{ id, name, priority, count }] (top 3), outrankingMaxPriority }`; each sample row has `pendingActions` and `outcomes: [{ action, pending, reason?, automationId?, automationName?, automationPriority? }]`, reasons `same_value`, `overridden_by_custom_description`, `outranked`, `manual`, `not_empty`, `missing_category`, `source_code`, `unknown_merchant_category` (`no_match` never shows, every row matches); nothing is written; 503 when it runs past its 5 s statement timeout |
 | POST | `/api/automations/reapply` | `{ automationId? }`: recompute that automation's rows, or every row; returns `{ changed }` |
 | GET | `/api/automations/options` | What the condition builder offers: products (with institution, kind and currency), institutions, currencies and location countries and cities |
 | GET | `/api/categories/suggestions` | `{ suggestions }`: uncategorized rows grouped by description with their suggested category, count, latest date and a sample transaction id; dismissed ones left out |
