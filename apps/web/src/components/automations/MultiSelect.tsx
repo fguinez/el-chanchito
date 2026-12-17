@@ -6,9 +6,13 @@
 // search box appears once the list is long, and from it the arrow keys,
 // Shift, Cmd/Ctrl+A and Backspace walk, select and remove the chips. Enter
 // there picks the first result; ArrowDown walks into the checkboxes.
+//
+// With `tree`, groups become selectable rows (see tree-select.ts): collapsed
+// by default, opened by their chevron or Right/Left, shown open while
+// searching; a picked group is one chip.
 
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronsUpDown, X } from "lucide-react";
+import { ChevronRight, ChevronsUpDown, X } from "lucide-react";
 import {
   Popover,
   PopoverAnchor,
@@ -19,7 +23,8 @@ import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { type ChipSelection, chipKeyAction, selectionRange } from "./chip-keys";
-import { listKeyAction, searchKeyAction } from "./list-keys";
+import { listKeyAction, searchKeyAction, treeKeyAction } from "./list-keys";
+import { groupState, toggleChild, toggleGroup } from "./tree-select";
 
 export interface MultiOption {
   value: string;
@@ -28,6 +33,33 @@ export interface MultiOption {
   /** Muted, e.g. a retired product. */
   hint?: string;
 }
+
+/** One selectable group of the tree mode. */
+export interface MultiTreeGroup {
+  /** What gets stored when the whole group is picked. */
+  value: string;
+  /** Its heading; the options whose `group` equals it are its children. */
+  label: string;
+  /** Its chip when picked whole. */
+  chip: string;
+  /** Values outside its children that picking it whole also covers. */
+  covers?: (value: string) => boolean;
+}
+
+export interface MultiTree {
+  /** In display order. */
+  groups: readonly MultiTreeGroup[];
+  /** The note shown once unticking a child splits a picked group. */
+  splitNote: (group: MultiTreeGroup) => string;
+}
+
+interface TreeGroupView extends MultiTreeGroup {
+  children: MultiOption[];
+}
+
+type FirstPick =
+  | { kind: "option"; option: MultiOption }
+  | { kind: "group"; group: TreeGroupView };
 
 const SEARCH_FROM = 8;
 
@@ -43,6 +75,7 @@ export function MultiSelect({
   "aria-label": ariaLabel,
   invalid,
   className,
+  tree: treeConfig,
 }: {
   options: readonly MultiOption[];
   value: readonly string[];
@@ -51,6 +84,8 @@ export function MultiSelect({
   "aria-label"?: string;
   invalid?: boolean;
   className?: string;
+  /** Opt-in: selectable, collapsible groups (see MultiTree). */
+  tree?: MultiTree;
 }) {
   const [open, setOpen] = useState(false);
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -75,6 +110,10 @@ export function MultiSelect({
   const [selLo, selHi] = selection ? selectionRange(selection) : [-1, -2];
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
+  for (const g of treeConfig?.groups ?? []) labels.set(g.value, g.chip);
+  // Tree mode: groups the user opened, and the note after splitting a group.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [splitNote, setSplitNote] = useState<{ group: string; text: string } | null>(null);
   // Values no longer offered (a deleted product) still show, so they can be
   // unticked instead of riding along unseen.
   const missing = value.filter((v) => !labels.has(v));
@@ -104,13 +143,56 @@ export function MultiSelect({
     next?.focus();
   }, [value]);
 
+  const q = normalize(query.trim());
+  const searching = q !== "";
+
   const shown = useMemo(() => {
-    const q = normalize(query.trim());
     if (!q) return options;
     return options.filter((o) =>
       normalize(`${o.label} ${o.group ?? ""}`).includes(q)
     );
-  }, [options, query]);
+  }, [options, q]);
+
+  const tree = useMemo(() => {
+    if (!treeConfig) return null;
+    const byLabel = new Map(
+      treeConfig.groups.map((g): [string, TreeGroupView] => [g.label, { ...g, children: [] }])
+    );
+    const loose: MultiOption[] = [];
+    for (const option of options) {
+      const group = option.group === undefined ? undefined : byLabel.get(option.group);
+      if (group) group.children.push(option);
+      else loose.push(option);
+    }
+    return { groups: [...byLabel.values()], loose };
+  }, [treeConfig, options]);
+
+  // What the tree shows: while searching, each hit under its (open) group.
+  const treeView = useMemo(() => {
+    if (!tree) return null;
+    const hits = new Set(shown);
+    return {
+      loose: tree.loose.filter((o) => hits.has(o)),
+      groups: tree.groups.flatMap((g) => {
+        if (!searching) return [{ group: g, kids: g.children, nameHit: false }];
+        const kids = g.children.filter((o) => hits.has(o));
+        const nameHit = normalize(g.label).includes(q);
+        return kids.length > 0 || nameHit ? [{ group: g, kids, nameHit }] : [];
+      }),
+    };
+  }, [tree, shown, searching, q]);
+
+  // What Enter in the search box picks: the first row the query hits.
+  const firstPick = useMemo((): FirstPick | null => {
+    if (!searching) return null;
+    if (!treeView) return shown[0] ? { kind: "option", option: shown[0] } : null;
+    if (treeView.loose[0]) return { kind: "option", option: treeView.loose[0] };
+    const first = treeView.groups[0];
+    if (!first) return null;
+    return first.nameHit
+      ? { kind: "group", group: first.group }
+      : { kind: "option", option: first.kids[0] };
+  }, [searching, shown, treeView]);
 
   const groups = useMemo(() => {
     const out: { group: string | undefined; items: MultiOption[] }[] = [];
@@ -125,6 +207,34 @@ export function MultiSelect({
   function toggle(v: string) {
     setSelection(null);
     onChange(selected.has(v) ? value.filter((x) => x !== v) : [...value, v]);
+  }
+
+  const childValues = (g: TreeGroupView) => g.children.map((c) => c.value);
+
+  function toggleTreeGroup(g: TreeGroupView) {
+    setSelection(null);
+    if (!selected.has(g.value) && splitNote?.group === g.value) setSplitNote(null);
+    onChange(toggleGroup(value, g.value, childValues(g), g.covers));
+  }
+
+  function toggleTreeChild(g: TreeGroupView, child: string) {
+    setSelection(null);
+    const { values, split } = toggleChild(value, g.value, childValues(g), child);
+    if (split && treeConfig) {
+      const text = treeConfig.splitNote(g);
+      setSplitNote({ group: g.value, text });
+      announce(text);
+    }
+    onChange(values);
+  }
+
+  function setOpenGroup(group: string, open: boolean) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(group);
+      else next.delete(group);
+      return next;
+    });
   }
 
   function announce(text: string) {
@@ -159,16 +269,25 @@ export function MultiSelect({
     if (!action) {
       const list = searchKeyAction(e, {
         query: selection === null ? query : "",
-        results: shown.length,
+        results: tree ? (firstPick ? 1 : 0) : shown.length,
         items: checkboxes().length,
       });
       if (!list) return;
       e.preventDefault();
       e.stopPropagation();
-      if (list.type === "pick") {
-        const first = shown[0];
-        announce(`${selected.has(first.value) ? "Quitado" : "Agregado"}: ${first.label}`);
-        toggle(first.value);
+      if (list.type === "pick" && firstPick) {
+        if (firstPick.kind === "group") {
+          const g = firstPick.group;
+          announce(`${selected.has(g.value) ? "Quitado" : "Agregado"}: ${g.chip}`);
+          toggleTreeGroup(g);
+        } else {
+          const first = firstPick.option;
+          const parent = tree?.groups.find((g) => g.children.includes(first));
+          const on = selected.has(first.value) || (parent !== undefined && selected.has(parent.value));
+          announce(`${on ? "Quitado" : "Agregado"}: ${first.label}`);
+          if (parent) toggleTreeChild(parent, first.value);
+          else toggle(first.value);
+        }
         setQuery("");
       } else if (list.type === "list") {
         setSelection(null);
@@ -200,6 +319,28 @@ export function MultiSelect({
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const boxes = checkboxes();
     const index = boxes.indexOf(box);
+    if (tree && !searching) {
+      const group = box.dataset.treeGroup;
+      const parent = box.dataset.treeParent;
+      const move = treeKeyAction(
+        e,
+        group !== undefined
+          ? { kind: "group", expanded: expanded.has(group) }
+          : parent !== undefined
+            ? { kind: "child" }
+            : { kind: "item" }
+      );
+      if (move) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (move.type === "parent") {
+          focusBox(boxes.find((b) => b.dataset.treeGroup === parent));
+        } else if (group !== undefined) {
+          setOpenGroup(group, move.type === "expand");
+        }
+        return;
+      }
+    }
     const action = listKeyAction(e, {
       index,
       count: boxes.length,
@@ -223,7 +364,8 @@ export function MultiSelect({
     }
   }
 
-  const picking = query.trim() !== "" && shown.length > 0;
+  const isFirst = (o: MultiOption) =>
+    firstPick?.kind === "option" && firstPick.option === o;
 
   const liveText = (where: "list" | "field") =>
     announcement && open === (where === "list") ? (
@@ -240,6 +382,7 @@ export function MultiSelect({
         if (!next) {
           setQuery("");
           setSelection(null);
+          setSplitNote(null);
         }
       }}
     >
@@ -347,11 +490,57 @@ export function MultiSelect({
             </span>
           </>
         )}
+        {splitNote && (
+          <p className="px-2 pb-1 text-xs text-muted-foreground">{splitNote.text}</p>
+        )}
         <div ref={listRef} onKeyDown={onListKeyDown} className="max-h-64 overflow-y-auto">
           {missing.map((v) => (
             <Item key={v} label={labelOf(v)} checked onToggle={() => toggle(v)} />
           ))}
-          {groups.map(({ group, items }, i) => (
+          {treeView && (
+            <>
+              {treeView.loose.map((o) => (
+                <Item
+                  key={o.value}
+                  active={isFirst(o)}
+                  label={o.label}
+                  hint={o.hint}
+                  checked={selected.has(o.value)}
+                  onToggle={() => toggle(o.value)}
+                />
+              ))}
+              {treeView.groups.map(({ group: g, kids }) => {
+                const state = groupState(value, g.value, childValues(g));
+                const open = searching || expanded.has(g.value);
+                return (
+                  <div key={g.value} role="group" aria-label={g.label}>
+                    <GroupRow
+                      group={g}
+                      state={state}
+                      open={open}
+                      searching={searching}
+                      active={firstPick?.kind === "group" && firstPick.group === g}
+                      onToggle={() => toggleTreeGroup(g)}
+                      onOpenChange={(next) => setOpenGroup(g.value, next)}
+                    />
+                    {open &&
+                      kids.map((o) => (
+                        <Item
+                          key={o.value}
+                          parent={g.value}
+                          active={isFirst(o)}
+                          label={o.label}
+                          hint={o.hint}
+                          checked={state === "checked" || selected.has(o.value)}
+                          onToggle={() => toggleTreeChild(g, o.value)}
+                        />
+                      ))}
+                  </div>
+                );
+              })}
+            </>
+          )}
+          {!treeView && groups.map(({ group, items }, i) => (
             <div key={`${group ?? ""}-${i}`}>
               {group && (
                 <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
@@ -361,7 +550,7 @@ export function MultiSelect({
               {items.map((o) => (
                 <Item
                   key={o.value}
-                  active={picking && o === shown[0]}
+                  active={isFirst(o)}
                   label={o.label}
                   hint={o.hint}
                   checked={selected.has(o.value)}
@@ -370,7 +559,10 @@ export function MultiSelect({
               ))}
             </div>
           ))}
-          {shown.length === 0 && missing.length === 0 && (
+          {(treeView
+            ? treeView.loose.length === 0 && treeView.groups.length === 0
+            : shown.length === 0) &&
+            missing.length === 0 && (
             <p className="px-2 py-1.5 text-sm text-muted-foreground">Sin resultados</p>
           )}
         </div>
@@ -384,6 +576,7 @@ function Item({
   hint,
   checked,
   active,
+  parent,
   onToggle,
 }: {
   label: string;
@@ -391,12 +584,15 @@ function Item({
   checked: boolean;
   /** What Enter in the search box would pick. */
   active?: boolean;
+  /** Tree mode: the group value of a child row. */
+  parent?: string;
   onToggle: () => void;
 }) {
   return (
     <label
       className={cn(
         "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50",
+        parent !== undefined && "pl-9",
         active && "bg-accent text-accent-foreground"
       )}
     >
@@ -404,10 +600,67 @@ function Item({
         type="checkbox"
         checked={checked}
         onChange={onToggle}
+        data-tree-parent={parent}
         className="size-4 focus-visible:outline-none"
       />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
     </label>
+  );
+}
+
+/** A tree group: its chevron opens it, its checkbox picks it whole. */
+function GroupRow({
+  group,
+  state,
+  open,
+  searching,
+  active,
+  onToggle,
+  onOpenChange,
+}: {
+  group: TreeGroupView;
+  state: "checked" | "mixed" | "unchecked";
+  open: boolean;
+  /** While searching every group with hits is open. */
+  searching: boolean;
+  active: boolean;
+  onToggle: () => void;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const mixed = state === "mixed";
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-1 rounded-sm pl-1 hover:bg-accent hover:text-accent-foreground",
+        active && "bg-accent text-accent-foreground"
+      )}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`${open ? "Ocultar" : "Mostrar"} ${group.label}`}
+        disabled={searching}
+        onClick={() => onOpenChange(!open)}
+        className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50"
+      >
+        <ChevronRight className={cn("size-4 transition-transform", open && "rotate-90")} />
+      </button>
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm py-1.5 pr-2 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50">
+        <input
+          type="checkbox"
+          ref={(el) => {
+            if (el) el.indeterminate = mixed;
+          }}
+          checked={state === "checked"}
+          aria-checked={mixed ? "mixed" : undefined}
+          onChange={onToggle}
+          data-tree-group={group.value}
+          className="size-4 focus-visible:outline-none"
+        />
+        <span className="min-w-0 flex-1 truncate font-medium">{group.label}</span>
+        <span className="text-xs text-muted-foreground">{group.children.length}</span>
+      </label>
+    </div>
   );
 }

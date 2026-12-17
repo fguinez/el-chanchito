@@ -4,7 +4,7 @@
 // that field takes. Edits a ConditionDraft (lib/automations/form), so a
 // half-typed number never throws; the schema checks it on save and preview.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { MapPin, Trash2, X } from "lucide-react";
 import { KIND_INFO, PRODUCT_KINDS } from "@chanchito/product-model";
 import { Button } from "@/components/ui/button";
@@ -43,8 +43,9 @@ import {
 } from "@/lib/automations/form";
 import { categoryPath, effectiveColor, type TreeCategory } from "@/lib/category-tree";
 import type { LocationPick } from "@/lib/location-search";
+import { groupSlugOf, groupToken, wholeGroupText } from "@/lib/merchant-category";
 import { cn } from "@/lib/utils";
-import { MultiSelect, type MultiOption } from "./MultiSelect";
+import { MultiSelect, type MultiOption, type MultiTree } from "./MultiSelect";
 import type { AutomationOptions } from "./shared";
 
 const KIND_OPTIONS: MultiOption[] = PRODUCT_KINDS.map((kind) => ({
@@ -738,8 +739,9 @@ function ListField({ label, children }: { label: string; children: React.ReactNo
 }
 
 /**
- * A merchant category code condition: a multi-select over the labelled codes
- * ("5812 · Restaurantes"), plus a box to add a 4-digit code the list lacks.
+ * A rubro condition: a tree multi-select of the rubro groups and their
+ * labelled codes ("5812 · Restaurantes"), where a whole group is stored as
+ * its token, plus a box to add a 4-digit code the list lacks.
  */
 function MerchantCategoryCondition({
   id,
@@ -755,20 +757,50 @@ function MerchantCategoryCondition({
   options: AutomationOptions;
 }) {
   const [code, setCode] = useState("");
-  const listed = new Set(options.merchantCategories.map((m) => m.code));
-  // Codes added by hand stay listed (as their digits) so they can be unticked.
-  const choices: MultiOption[] = [
-    ...draft.values.filter((v) => !listed.has(v)).map((v) => ({ value: v, label: v })),
-    ...options.merchantCategories.map((m) => ({
+  const { merchantCategories, merchantCategoryGroups } = options;
+  const groupOf = useMemo(
+    () => new Map(merchantCategories.map((m) => [m.code, m.groupSlug])),
+    [merchantCategories]
+  );
+  const tree = useMemo(
+    (): MultiTree => ({
+      groups: merchantCategoryGroups.map((g) => ({
+        value: groupToken(g.slug),
+        label: g.name,
+        chip: wholeGroupText(g.name),
+        // Hand codes the group reaches through a fallback (viajes, otros).
+        covers: (v) => merchantCategoryGroupOf(v, groupOf) === g.slug,
+      })),
+      splitNote: (g) => `${g.label} ya no es el grupo completo: no incluirá códigos nuevos.`,
+    }),
+    [merchantCategoryGroups, groupOf]
+  );
+  const choices = useMemo((): MultiOption[] => {
+    const names = new Map(merchantCategoryGroups.map((g) => [g.slug, g.name]));
+    const rank = new Map(merchantCategoryGroups.map((g, i) => [g.slug, i]));
+    const byGroup = [...merchantCategories].sort(
+      (a, b) =>
+        (rank.get(a.groupSlug) ?? rank.size) - (rank.get(b.groupSlug) ?? rank.size) ||
+        a.code.localeCompare(b.code)
+    );
+    return byGroup.map((m) => ({
       value: m.code,
       label: `${m.code} · ${m.label}`,
-    })),
-  ];
+      group: names.get(m.groupSlug),
+    }));
+  }, [merchantCategories, merchantCategoryGroups]);
+  // Codes added by hand stay listed (as their digits) so they can be unticked.
+  const handCodes: MultiOption[] = draft.values
+    .filter((v) => groupSlugOf(v) === null && !groupOf.has(v))
+    .map((v) => ({ value: v, label: v }));
   const trimmed = code.trim();
   const valid = MCC_PATTERN.test(trimmed);
   const add = () => {
     if (!valid) return;
-    if (!draft.values.includes(trimmed)) {
+    // A code a picked group already covers adds nothing.
+    const group = groupOf.get(trimmed);
+    const covered = group !== undefined && draft.values.includes(groupToken(group));
+    if (!covered && !draft.values.includes(trimmed)) {
       onChange({ ...draft, values: [...draft.values, trimmed] });
     }
     setCode("");
@@ -778,7 +810,8 @@ function MerchantCategoryCondition({
       <ListField label="Rubros">
         <MultiSelect
           aria-label="Rubros del comercio"
-          options={choices}
+          options={handCodes.length > 0 ? [...handCodes, ...choices] : choices}
+          tree={tree}
           value={draft.values}
           invalid={invalid}
           onChange={(values) => onChange({ ...draft, values })}
@@ -807,8 +840,9 @@ function MerchantCategoryCondition({
         Agregar
       </Button>
       <p className="w-full text-xs text-muted-foreground">
-        El rubro es el código MCC que la red de la tarjeta asigna al comercio. Las transacciones
-        sin código nunca coinciden.
+        El rubro es el código MCC que la red de la tarjeta asigna al comercio. Un grupo completo
+        incluye también los códigos que se le agreguen más adelante. Las transacciones sin código
+        nunca coinciden.
       </p>
     </>
   );
