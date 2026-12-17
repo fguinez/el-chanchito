@@ -322,9 +322,8 @@ _ROW_RE = re.compile(
 # last one optionally a two-letter country code ("SANTIAGO CL").
 _PLACE_MAX_LENGTH = 40
 _PLACE_RE = re.compile(r"[^\W\d_]+(?:[ .'-]+[^\W\d_]+){0,5}\.?")
-# Country codes a place may end with. A list, not any two letters: the place
-# column is fixed width, so a cut-off city ("ESTACION CE") stays a city. No
-# code that is also a Spanish word ("DE", "ES"): "SAN JOSE DE" is a cut city.
+# Known codes only, none a Spanish word: the column is fixed width, so a cut
+# city ("ESTACION CE", "SAN JOSE DE") stays a city.
 _COUNTRY_CODES = frozenset(
     {"AR", "BO", "BR", "CA", "CL", "CN", "CO", "FR", "GB", "IE", "IT"}
     | {"MX", "NL", "PE", "PY", "US", "UY"}
