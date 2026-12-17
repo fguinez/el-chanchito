@@ -9,7 +9,9 @@ headless Playwright login, then the figures read from the rendered DOM
   2. Maintained library: none covers Banco Falabella with stable movement ids.
   3. Private API over plain HTTP: the data BFF (`/movement-cc/*`) encrypts its
      request bodies client-side (RSA + AES), so an HTTP client cannot ask it for
-     anything. The data is read from the rendered page instead.
+     anything. The data is read from the rendered page instead; the answers
+     are encrypted too, so the card's accounting dates and countries are taken
+     from the page's own decrypted payload (see `_WireFeed`), never the figures.
   5. E-mail notifications: not used here (the card leg needs balances too).
 
 Scope: three CLP products, each a singleton of its own existing kind (no
@@ -84,6 +86,7 @@ from product_model import (
     CreditCardMetrics,
     LineOfCreditAttributes,
     LineOfCreditMetrics,
+    TransactionLocation,
 )
 from scrapers.backends.banco_falabella_web import (
     FalabellaSession,
@@ -308,9 +311,10 @@ class BancoFalabellaScraper(BaseScraper):
         """One movement as a transaction on the singleton CMR card.
 
         `amount` is the signed full "Monto total" (money out negative) and
-        `scheduled_month` the first of the occurrence month. The card reports no
-        separate posting date, so `accounting_date` is left NULL. See
-        `external_id_for` for the identity and its collision limit.
+        `scheduled_month` the first of the occurrence month. `accounting_date`
+        and the location's country come from the movements payload, NULL when
+        no payload row matched. See `external_id_for` for the identity and its
+        collision limit.
 
         `billing_status` is the tab the row came from (None when unknown); a
         billed row carries its statement's closing date when the tab showed it.
@@ -328,6 +332,8 @@ class BancoFalabellaScraper(BaseScraper):
             scheduled_month=date(tx_date.year, tx_date.month, 1),
             billing_status=billing_status,
             statement_date=movement.statement_date if billing_status == "billed" else None,
+            accounting_date=movement.accounting_date,
+            location=TransactionLocation(country=movement.country) if movement.country else None,
         )
 
     def _checking_movement_to_transaction(
