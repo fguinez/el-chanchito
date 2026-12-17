@@ -432,6 +432,10 @@ export const transactions = pgTable(
     // ISO 18245 MCC (4 digits, V055), NULL when unreported; scrapers only fill a NULL code.
     // Labels: merchant_category_label().
     merchantCategoryCode: text("merchant_category_code"),
+    // A known rubro assigned by hand or by an automation (set_merchant_category,
+    // V059) while merchantCategoryCode is NULL. A rubro reader takes the
+    // effective one, transaction_merchant_category(), where the source wins.
+    assignedMerchantCategoryCode: text("assigned_merchant_category_code"),
     // A movement the source has not confirmed yet (V055), as the
     // source last reported it. Never true on a billed row (CHECK).
     isPending: boolean("is_pending").notNull().default(false),
@@ -467,6 +471,11 @@ export const transactions = pgTable(
     // Automation that set the location texts and coordinates (set_location,
     // V052; coordinates since V053).
     locationAutomationId: uuid("location_automation_id"),
+    assignedMerchantCategoryAutomationId: uuid("assigned_merchant_category_automation_id"),
+    // Set by the same trigger when the assigned rubro is set or cleared by hand (V059).
+    assignedMerchantCategoryIsManual: boolean("assigned_merchant_category_is_manual")
+      .notNull()
+      .default(false),
     notesIsManual: boolean("notes_is_manual").notNull().default(false),
     internalTransferIsManual: boolean("internal_transfer_is_manual")
       .notNull()

@@ -3,6 +3,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   accounts,
+  automations,
   categories,
   institutions,
   internalTransfers,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/transaction-location";
 import { failureBody, readJsonBody } from "@/lib/api/validation";
 import { recompute } from "@/lib/automations/db";
+import { isCheckViolation } from "@/lib/management";
 import { updateTransactionSchema } from "@/lib/api/schemas";
 import {
   effectiveBillingStatus,
@@ -35,6 +37,9 @@ import {
   type TransactionBilling,
 } from "@/lib/card-billing";
 import { santiagoDay } from "@/lib/rates";
+
+/** Named by the V059 trigger that guards the assigned rubro. */
+const ASSIGNED_MERCHANT_CATEGORY_CONSTRAINT = "chk_transactions_assigned_merchant_category";
 
 // Next 16: dynamic segment params arrive as a Promise on the context arg.
 type Context = { params: Promise<{ id: string }> };
@@ -104,6 +109,14 @@ export interface TransactionDetail {
   /** Its Spanish label (merchant_category_label: the code's row or its
    *  network range), or null when unknown or there is no code. */
   merchantCategoryLabel: string | null;
+  /** The rubro assigned while the source reported none (V059), by hand or by
+   *  an automation, and its label; inactive once `merchantCategoryCode` is set. */
+  assignedMerchantCategoryCode: string | null;
+  assignedMerchantCategoryLabel: string | null;
+  /** The user set or cleared the assigned rubro; automations leave it alone. */
+  assignedMerchantCategoryIsManual: boolean;
+  /** The automation that assigned it; `name` is null once it was deleted. */
+  assignedMerchantCategoryAutomation: { id: string; name: string | null } | null;
   /** A movement the source has not confirmed yet (V055). */
   isPending: boolean;
 }
@@ -134,6 +147,11 @@ const detailColumns = {
   statementDate: transactions.statementDate,
   merchantCategoryCode: transactions.merchantCategoryCode,
   merchantCategoryLabel: sql<string | null>`merchant_category_label(${transactions.merchantCategoryCode})`,
+  assignedMerchantCategoryCode: transactions.assignedMerchantCategoryCode,
+  assignedMerchantCategoryLabel: sql<string | null>`merchant_category_label(${transactions.assignedMerchantCategoryCode})`,
+  assignedMerchantCategoryIsManual: transactions.assignedMerchantCategoryIsManual,
+  assignedMerchantCategoryAutomationId: transactions.assignedMerchantCategoryAutomationId,
+  assignedMerchantCategoryAutomationName: automations.name,
   isPending: transactions.isPending,
   originalAmount: transactions.originalAmount,
   originalCurrency: transactions.originalCurrency,
@@ -184,6 +202,10 @@ async function loadTransactionDetail(id: string) {
     .innerJoin(accounts, eq(products.accountId, accounts.id))
     .innerJoin(institutions, eq(accounts.institutionId, institutions.id))
     .leftJoin(categories, eq(transactions.categoryId, categories.id))
+    .leftJoin(
+      automations,
+      eq(transactions.assignedMerchantCategoryAutomationId, automations.id)
+    )
     // A soft-deleted row (V033) is gone as far as the dashboard is concerned.
     .where(and(eq(transactions.id, id), notDeleted))
     .limit(1);
@@ -274,6 +296,17 @@ async function loadTransactionDetail(id: string) {
     billing,
     merchantCategoryCode: row.merchantCategoryCode ?? null,
     merchantCategoryLabel: row.merchantCategoryLabel ?? null,
+    assignedMerchantCategoryCode: row.assignedMerchantCategoryCode ?? null,
+    assignedMerchantCategoryLabel: row.assignedMerchantCategoryLabel ?? null,
+    assignedMerchantCategoryIsManual: row.assignedMerchantCategoryIsManual ?? false,
+    // No FK (V052): deleting an automation with a recompute leaves its id on
+    // rows whose source code made the assigned rubro inactive.
+    assignedMerchantCategoryAutomation: row.assignedMerchantCategoryAutomationId
+      ? {
+          id: row.assignedMerchantCategoryAutomationId,
+          name: row.assignedMerchantCategoryAutomationName ?? null,
+        }
+      : null,
     isPending: row.isPending ?? false,
   };
   return NextResponse.json(detail);
@@ -328,6 +361,9 @@ type TransactionUpdate = Partial<{
   locationLatitude: number | null;
   locationLongitude: number | null;
   locationIsManual: boolean;
+  assignedMerchantCategoryCode: string | null;
+  assignedMerchantCategoryIsManual: boolean;
+  assignedMerchantCategoryAutomationId: string | null;
   updatedAt: Date;
 }>;
 
@@ -335,8 +371,8 @@ type TransactionUpdate = Partial<{
  * PATCH /api/transactions/[id]: edit a transaction. The body is a non-empty
  * subset of `description`, `customDescription`, `amount` (signed CLP; negative =
  * expense), `transactionDate`, `scheduledMonth` (null unassigns it), `categoryId`
- * (null clears the category), `isInternalTransfer`, `productId`, `notes` and
- * `location`.
+ * (null clears the category), `isInternalTransfer`, `productId`, `notes`,
+ * `location` and `assignedMerchantCategoryCode`.
  *
  * `notes` is the user's free-text note, on manual and scraped rows alike (the
  * scrapers never write it, so it survives re-scrapes): it is trimmed, and a
@@ -350,7 +386,7 @@ type TransactionUpdate = Partial<{
  * original) and wins when both are present. Either one preloads the row's
  * `external_id` to pick the target, so a missing/deleted row 404s before the
  * write. An edit to a field automations match on (original description,
- * amount, date, product, location) re-applies them to the row.
+ * amount, date, product, location, assigned rubro) re-applies them to the row.
  *
  * `location` keeps the contract the detail panel's location field relies on:
  * `{ name?, city?, country?, latitude?, longitude? } | null` replaces the
@@ -358,6 +394,12 @@ type TransactionUpdate = Partial<{
  * and marks it as the user's, so later scrapes leave it alone. `categoryId`
  * also sets `is_manually_categorized`, clearing it (null) included, so
  * automations never fill or override the user's choice.
+ *
+ * `assignedMerchantCategoryCode` assigns a rubro (a 4-digit code that
+ * merchant_category_code_is_known accepts) to a row whose source reported
+ * none, or clears it with null (V059). It is refused with 400 on the field
+ * when the row has a source code or the code is not known. Set or cleared,
+ * the choice is the user's: automations never fill it again.
  *
  * Response contract: a location-only body returns `{ location, locationIsManual }`
  * (what `TransactionLocationField` reads); any body with another field returns
@@ -435,6 +477,41 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       update.isManuallyCategorized = true;
     }
 
+    if (body.assignedMerchantCategoryCode !== undefined) {
+      const code = body.assignedMerchantCategoryCode;
+      const [row] = await db
+        .select({
+          sourceCode: transactions.merchantCategoryCode,
+          known: sql<boolean>`merchant_category_code_is_known(${code})`,
+        })
+        .from(transactions)
+        .where(and(eq(transactions.id, id), notDeleted))
+        .limit(1);
+      if (!row) {
+        return NextResponse.json(
+          { error: "Transaction not found" },
+          { status: 404 }
+        );
+      }
+      const refusal =
+        row.sourceCode !== null
+          ? "The transaction's source already reports its merchant category code"
+          : code !== null && !row.known
+            ? "Unknown merchant category code"
+            : null;
+      if (refusal) {
+        return NextResponse.json(
+          failureBody({ error: refusal, field: "assignedMerchantCategoryCode" }),
+          { status: 400 }
+        );
+      }
+      // Set explicitly: re-saving the code an automation assigned changes no
+      // value, so the V059 manual-edit trigger would not claim it.
+      update.assignedMerchantCategoryCode = code;
+      update.assignedMerchantCategoryIsManual = true;
+      update.assignedMerchantCategoryAutomationId = null;
+    }
+
     const locationInBody = "location" in body;
     let location: TransactionLocation | null = null;
     if (locationInBody) {
@@ -461,6 +538,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       update.amount !== undefined ||
       update.transactionDate !== undefined ||
       update.productId !== undefined ||
+      update.assignedMerchantCategoryCode !== undefined ||
       locationInBody;
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -483,6 +561,16 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     }
     return await loadTransactionDetail(id);
   } catch (error) {
+    // A scrape filled the source code between the check above and the write.
+    if (isCheckViolation(error, ASSIGNED_MERCHANT_CATEGORY_CONSTRAINT)) {
+      return NextResponse.json(
+        failureBody({
+          error: "The transaction's source already reports its merchant category code",
+          field: "assignedMerchantCategoryCode",
+        }),
+        { status: 400 }
+      );
+    }
     console.error("PATCH /api/transactions/[id] failed:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
