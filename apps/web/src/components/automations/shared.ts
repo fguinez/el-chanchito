@@ -5,7 +5,7 @@
 import { categoryPath, type TreeCategory } from "@/lib/category-tree";
 import type { SummaryLookups } from "@/lib/automations";
 import { apiIssues, type FormIssue } from "@/lib/automations/form";
-import type { MerchantCategory } from "@/lib/merchant-category";
+import type { MerchantCategory, MerchantCategoryGroup } from "@/lib/merchant-category";
 
 export interface AutomationOptions {
   products: {
@@ -23,6 +23,8 @@ export interface AutomationOptions {
   /** Labelled merchant category codes, ordered by code (the `codes` of GET
    *  /api/merchant-categories). */
   merchantCategories: MerchantCategory[];
+  /** The rubro groups, ordered by sortOrder (the `groups` of the same route). */
+  merchantCategoryGroups: MerchantCategoryGroup[];
 }
 
 export const EMPTY_OPTIONS: AutomationOptions = {
@@ -31,6 +33,7 @@ export const EMPTY_OPTIONS: AutomationOptions = {
   currencies: [],
   locations: { countries: [], cities: [] },
   merchantCategories: [],
+  merchantCategoryGroups: [],
 };
 
 /** Names for the ids a summary shows; categories by their full path. */

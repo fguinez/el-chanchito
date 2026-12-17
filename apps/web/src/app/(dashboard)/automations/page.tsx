@@ -91,11 +91,11 @@ function AutomationsView() {
       const list: ApiAutomation[] = await automationsRes.json();
       // Categories and options only name things; the list still shows without them.
       const cats: ApiCategory[] = categoriesRes.ok ? await categoriesRes.json() : [];
+      const catalog: Partial<MerchantCategoryCatalog> = mccRes.ok ? await mccRes.json() : {};
       const opts: AutomationOptions = {
         ...(optionsRes.ok ? await optionsRes.json() : EMPTY_OPTIONS),
-        merchantCategories: mccRes.ok
-          ? ((await mccRes.json()) as Partial<MerchantCategoryCatalog>).codes ?? []
-          : [],
+        merchantCategories: catalog.codes ?? [],
+        merchantCategoryGroups: catalog.groups ?? [],
       };
       if (seq !== loadSeq.current) return;
       setAutomations(list);

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { PRODUCT_KINDS } from "@chanchito/product-model";
 import { AUTOMATION_MATCH_MODES, AUTOMATION_PRESETS } from "@/lib/db/schema";
 import { searchQuerySchema } from "@/lib/api/schemas";
+import { merchantCategoryCodeSchema as merchantCategoryCode } from "@/lib/merchant-category";
 
 export { AUTOMATION_MATCH_MODES, AUTOMATION_PRESETS } from "@/lib/db/schema";
 export type { AutomationMatchMode, AutomationPreset } from "@/lib/db/schema";
@@ -76,10 +77,12 @@ export const ACTION_KEYS = [
   "set_note",
   "mark_internal_transfer",
   "set_location",
+  "set_merchant_category",
 ] as const;
 export type ActionKey = (typeof ACTION_KEYS)[number];
 
-/** Why an action would not change a row (V052's automation_action_outcomes). */
+/** Why an action would not change a row (automation_action_outcomes, V052;
+ *  source_code and unknown_merchant_category since V059). */
 export const BLOCK_REASONS = [
   "no_match",
   "same_value",
@@ -88,6 +91,8 @@ export const BLOCK_REASONS = [
   "manual",
   "not_empty",
   "missing_category",
+  "source_code",
+  "unknown_merchant_category",
 ] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
@@ -142,13 +147,6 @@ const isoDate = z.iso
     error: `Must be on or after ${DATE_CONDITION_MIN}`,
   });
 const dayOfMonth = z.int().min(1).max(31);
-
-/** An ISO 18245 merchant category code: exactly four digits (V055). */
-export const MCC_PATTERN = /^\d{4}$/;
-const merchantCategoryCode = z
-  .string()
-  .trim()
-  .regex(MCC_PATTERN, { error: "Expected a 4-digit merchant category code" });
 
 /** A WGS84 coordinate within ±`bound` degrees, rounded as the columns store it. */
 function coordinate(bound: number) {
@@ -418,6 +416,9 @@ export const actionsSchema = z
     set_note: text.optional(),
     mark_internal_transfer: z.literal(true).optional(),
     set_location: locationActionSchema.optional(),
+    /** A rubro for rows whose source reported none (V059); the route checks
+     *  the code is known. */
+    set_merchant_category: merchantCategoryCode.optional(),
   })
   .refine((actions) => ACTION_KEYS.some((key) => actions[key] !== undefined), {
     error: "Set at least one action",

@@ -176,6 +176,10 @@ export function describeActions(
       parts.push(`Ubicación ${quote(where)}${pinned ? " con pin" : ""}`);
     }
   }
+  if (actions.set_merchant_category !== undefined) {
+    const code = actions.set_merchant_category;
+    parts.push(`Rubro ${lookups.merchantCategoryLabel?.(code) ?? code}`);
+  }
   return parts.join(", ");
 }
 

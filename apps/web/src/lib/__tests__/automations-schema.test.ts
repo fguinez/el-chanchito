@@ -138,6 +138,14 @@ describe("actionsSchema", () => {
     ).toEqual({ set_location: { name: "Tienda de ejemplo", latitude: -33, longitude: -70 } });
   });
 
+  it("keeps a rubro to assign, trimmed", () => {
+    const value = { set_merchant_category: " 5812 " };
+
+    const parsed = actionsSchema.parse(value);
+
+    expect(parsed).toEqual({ set_merchant_category: "5812" });
+  });
+
   it("keeps the set actions", () => {
     expect(
       actionsSchema.parse({
@@ -167,6 +175,9 @@ describe("actionsSchema", () => {
     ["half a pin with text", { set_location: { city: "x", longitude: -70 } }],
     ["a latitude past 90", { set_location: { latitude: 91, longitude: 0 } }],
     ["a string coordinate", { set_location: { latitude: "-33", longitude: -70 } }],
+    ["a 3-digit rubro", { set_merchant_category: "581" }],
+    ["a numeric rubro", { set_merchant_category: 5812 }],
+    ["a blank rubro", { set_merchant_category: "" }],
   ])("rejects %s", (_name, value) => {
     expect(actionsSchema.safeParse(value).success).toBe(false);
   });

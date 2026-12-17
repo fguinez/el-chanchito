@@ -118,6 +118,41 @@ describe("explanations", () => {
     ).toBe("Asignar ubicación: no cambiaría ninguna · 1 ya tiene un valor");
   });
 
+  it("explains a rubro blocked by the source's code", () => {
+    const summary: ActionSummary = {
+      pending: 1,
+      blocked: { source_code: 2 },
+      outranking: [],
+      outrankingMaxPriority: null,
+    };
+
+    const line = describeActionSummary("set_merchant_category", summary);
+    const title = outcomeTitle({
+      action: "set_merchant_category",
+      pending: false,
+      reason: "source_code",
+    });
+
+    expect(line).toBe(
+      "Asignar rubro: cambiaría en 1 · 2 con rubro informado por la red de la tarjeta"
+    );
+    expect(title).toBe("La red de la tarjeta ya informa su rubro, que es el que vale");
+  });
+
+  it("reads the rubro reasons from SQL", () => {
+    const raw = [
+      { action: "set_merchant_category", pending: false, reason: "source_code" },
+      { action: "set_merchant_category", pending: false, reason: "unknown_merchant_category" },
+    ];
+
+    const outcomes = toActionOutcomes(raw);
+
+    expect(outcomes.map((o) => !o.pending && o.reason)).toEqual([
+      "source_code",
+      "unknown_merchant_category",
+    ]);
+  });
+
   it("names the automation that outranks a row", () => {
     expect(
       outcomeTitle({

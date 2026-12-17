@@ -20,7 +20,6 @@ import {
   DIRECTIONS,
   LOCATION_OPS,
   LOCATION_SUBFIELDS,
-  MCC_PATTERN,
   NEAR_RADIUS_MAX_M,
   NEAR_RADIUS_MIN_M,
   formatRadius,
@@ -43,6 +42,7 @@ import {
 } from "@/lib/automations/form";
 import { categoryPath, effectiveColor, type TreeCategory } from "@/lib/category-tree";
 import type { LocationPick } from "@/lib/location-search";
+import { MCC_PATTERN } from "@/lib/merchant-category";
 import { cn } from "@/lib/utils";
 import { MultiSelect, type MultiOption } from "./MultiSelect";
 import type { AutomationOptions } from "./shared";

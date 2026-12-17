@@ -19,6 +19,8 @@ const REASON_COUNT: Record<Exclude<BlockReason, "outranked">, (n: number) => str
   manual: (n) => `${count(n)} ${n === 1 ? "editada" : "editadas"} a mano`,
   not_empty: (n) => `${count(n)} ya ${n === 1 ? "tiene" : "tienen"} un valor`,
   missing_category: (n) => `${count(n)} sin efecto: la categoría ya no existe`,
+  source_code: (n) => `${count(n)} con rubro informado por la red de la tarjeta`,
+  unknown_merchant_category: (n) => `${count(n)} sin efecto: el rubro ya no existe`,
 };
 
 /** A chip's short reason. */
@@ -30,6 +32,8 @@ export const REASON_SHORT: Record<BlockReason, string> = {
   manual: "editada a mano",
   not_empty: "ya tiene valor",
   missing_category: "categoría no existe",
+  source_code: "rubro informado",
+  unknown_merchant_category: "rubro no existe",
 };
 
 /** The reason in full, for a chip's tooltip. */
@@ -50,6 +54,10 @@ export function outcomeTitle(outcome: ActionOutcome): string {
       return "Ya tiene un valor; solo se completan campos vacíos";
     case "missing_category":
       return "La categoría ya no existe";
+    case "source_code":
+      return "La red de la tarjeta ya informa su rubro, que es el que vale";
+    case "unknown_merchant_category":
+      return "El rubro ya no existe";
     case "no_match":
       return "No coincide con las condiciones";
   }
