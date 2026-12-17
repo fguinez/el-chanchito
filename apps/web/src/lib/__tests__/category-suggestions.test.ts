@@ -1,19 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
   MIN_CONFIDENCE,
+  MIN_RUBRO_ROWS,
   buildHistoryIndex,
+  buildRubroIndex,
   descriptionTokens,
   dismissalKey,
   normalizeDescription,
   suggestCategory,
+  suggestCategoryFromRubro,
   suggestionReason,
   tokenSimilarity,
   type CategorizedGroup,
+  type RubroCategorizedGroup,
 } from "@/lib/category-suggestions";
 
 // The pure side of the category suggestions: normalisation, similarity and
-// the vote. Every description, id and category name is synthetic (see the
-// repo's personal data policy).
+// the votes by description and by rubro. Every description, id and category
+// name is synthetic (see the repo's personal data policy); MCC codes are
+// public standard data.
 
 const SUPER = "11111111-1111-4111-8111-111111111111";
 const FOOD = "22222222-2222-4222-8222-222222222222";
@@ -83,6 +88,7 @@ describe("suggestCategory", () => {
       matchCount: 3,
       exact: true,
       reason: "3 transacciones con la misma descripción están en Comida",
+      source: "description",
     });
   });
 
@@ -181,6 +187,130 @@ describe("suggestCategory", () => {
       matchCount: 4,
       confidence: 1,
     });
+  });
+});
+
+describe("suggestCategoryFromRubro", () => {
+  const GROUP_NAMES = new Map([
+    ["restaurantes", "Restaurantes"],
+    ["otros", "Otros"],
+  ]);
+
+  function rubro(
+    code: string,
+    groupSlug: string | null,
+    categoryId: string,
+    count: number,
+    codeLabel: string | null = null
+  ): RubroCategorizedGroup {
+    return { code, codeLabel, groupSlug, categoryId, count };
+  }
+
+  function suggestRubro(
+    code: string | null,
+    groupSlug: string | null,
+    history: RubroCategorizedGroup[]
+  ) {
+    return suggestCategoryFromRubro(
+      code,
+      groupSlug,
+      buildRubroIndex(history, GROUP_NAMES),
+      NAMES
+    );
+  }
+
+  it("suggests the category most rows with the same code have", () => {
+    const history = [
+      rubro("5812", "restaurantes", FOOD, 3, "Restaurantes"),
+      rubro("5812", "restaurantes", SUPER, 1, "Restaurantes"),
+    ];
+
+    const result = suggestRubro("5812", "restaurantes", history);
+
+    expect(result).toEqual({
+      categoryId: FOOD,
+      categoryName: "Comida",
+      confidence: 0.75,
+      matchCount: 3,
+      exact: false,
+      reason: "Así categorizas tus otras compras en Restaurantes",
+      source: "rubro",
+    });
+  });
+
+  it("names an unlabeled code by its number", () => {
+    const history = [rubro("9999", null, FOOD, MIN_RUBRO_ROWS)];
+
+    const result = suggestRubro("9999", null, history);
+
+    expect(result?.reason).toBe("Así categorizas tus otras compras en MCC 9999");
+  });
+
+  it("gives nothing for a split code, without asking its group", () => {
+    const history = [
+      rubro("5812", "restaurantes", FOOD, 2),
+      rubro("5812", "restaurantes", SUPER, 2),
+      rubro("5814", "restaurantes", FOOD, 10),
+    ];
+
+    const result = suggestRubro("5812", "restaurantes", history);
+
+    expect(result).toBeNull();
+  });
+
+  it("falls back to the group for a sparse code", () => {
+    const history = [
+      rubro("5812", "restaurantes", FOOD, 1),
+      rubro("5814", "restaurantes", FOOD, 2),
+      rubro("5813", "restaurantes", TRANSPORT, 1),
+    ];
+
+    const result = suggestRubro("5812", "restaurantes", history);
+
+    expect(result).toMatchObject({
+      categoryId: FOOD,
+      confidence: 0.75,
+      matchCount: 3,
+      reason: "Así categorizas tus otras compras en Restaurantes",
+      source: "rubro",
+    });
+  });
+
+  it("never lets the group overrule the sparse code's own rows", () => {
+    const history = [
+      rubro("5814", "restaurantes", SUPER, 2),
+      rubro("5812", "restaurantes", FOOD, 10),
+    ];
+
+    const result = suggestRubro("5814", "restaurantes", history);
+
+    expect(result).toBeNull();
+  });
+
+  it("never falls back to the catch-all group", () => {
+    const history = [rubro("4829", "otros", FOOD, 1), rubro("5933", "otros", FOOD, 5)];
+
+    const result = suggestRubro("4829", "otros", history);
+
+    expect(result).toBeNull();
+  });
+
+  it.each<[string, string | null, string | null, RubroCategorizedGroup[]]>([
+    ["no code", null, null, [rubro("5812", "restaurantes", FOOD, 5)]],
+    [
+      "a sparse code in a sparse group",
+      "5812",
+      "restaurantes",
+      [rubro("5812", "restaurantes", FOOD, 2)],
+    ],
+    [
+      "an unknown category",
+      "5812",
+      "restaurantes",
+      [rubro("5812", "restaurantes", "44444444-4444-4444-8444-444444444444", 5)],
+    ],
+  ])("returns null for %s", (_name, code, groupSlug, history) => {
+    expect(suggestRubro(code, groupSlug, history)).toBeNull();
   });
 });
 

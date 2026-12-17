@@ -4,6 +4,7 @@ import { argOf, createFakeDb, whereParams, type RecordedQuery } from "./fake-db"
 import {
   categories,
   dismissedCategorySuggestions,
+  merchantCategoryGroups,
   transactions,
 } from "@/lib/db/schema";
 
@@ -62,9 +63,12 @@ function respond(query: RecordedQuery): unknown {
   if (query.op === "select" && target === dismissedCategorySuggestions) {
     return world.dismissed;
   }
+  // No rubro history: the rubro vote runs in category-suggestions.db.test.ts.
+  if (query.op === "select" && target === merchantCategoryGroups) return [];
   if (query.op === "select" && target === transactions) {
     const fields = argOf(query, "select") as Record<string, unknown>;
     if ("sampleTransactionId" in fields) return world.targets;
+    if ("code" in fields) return [];
     if ("count" in fields) return world.history;
     return world.txn ? [world.txn] : [];
   }

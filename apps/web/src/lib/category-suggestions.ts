@@ -1,5 +1,7 @@
 // Category suggestions for uncategorized transactions, learned from the ones
-// already categorized (by hand or by a rule). Pure scoring and wording; the
+// already categorized (by hand or by a rule): first from similar
+// descriptions, then from the rubro (MCC) when the description says nothing
+// confident. Pure scoring and wording; the
 // queries live in lib/category-suggestions-db. Nothing here applies a
 // category: a suggestion is only shown, and the user applies or ignores it.
 //
@@ -145,6 +147,9 @@ export interface CategorySuggestion {
   /** Short Spanish explanation, e.g. "3 transacciones similares están en
    *  Supermercado". */
   reason: string;
+  /** What the suggestion was learned from: similar descriptions, or the
+   *  other rows with the same rubro (MCC). */
+  source: "description" | "rubro";
 }
 
 /**
@@ -216,6 +221,7 @@ export function suggestCategory(
     matchCount: vote.count,
     exact,
     reason: suggestionReason(vote.count, exact, categoryName),
+    source: "description",
   };
 }
 
@@ -231,6 +237,116 @@ export function suggestionReason(count: number, exact: boolean, categoryName: st
   return count === 1
     ? `1 transacción similar está en ${categoryName}`
     : `${n} transacciones similares están en ${categoryName}`;
+}
+
+/** A code or group with fewer categorized rows than this is not well
+ *  represented enough to suggest from. */
+export const MIN_RUBRO_ROWS = 3;
+
+/** The catch-all rubro group: too broad to say anything about a category. */
+const CATCH_ALL_GROUP = "otros";
+
+/** Categorized rows with one MCC and one category. */
+export interface RubroCategorizedGroup {
+  code: string;
+  /** merchant_category_label(code); null for an unlabeled code. */
+  codeLabel: string | null;
+  groupSlug: string | null;
+  categoryId: string;
+  count: number;
+}
+
+interface RubroVotes {
+  byCategory: Map<string, number>;
+  total: number;
+}
+
+/** The categorized history aggregated per MCC and per rubro group, with the
+ *  labels a reason names them by. */
+export interface RubroIndex {
+  byCode: Map<string, RubroVotes>;
+  byGroup: Map<string, RubroVotes>;
+  codeLabels: Map<string, string>;
+  groupNames: Map<string, string>;
+}
+
+export function buildRubroIndex(
+  groups: readonly RubroCategorizedGroup[],
+  groupNames: ReadonlyMap<string, string>
+): RubroIndex {
+  const byCode = new Map<string, RubroVotes>();
+  const byGroup = new Map<string, RubroVotes>();
+  const codeLabels = new Map<string, string>();
+  for (const group of groups) {
+    if (group.count <= 0) continue;
+    addVotes(byCode, group.code, group.categoryId, group.count);
+    if (group.groupSlug !== null) {
+      addVotes(byGroup, group.groupSlug, group.categoryId, group.count);
+    }
+    if (group.codeLabel !== null) codeLabels.set(group.code, group.codeLabel);
+  }
+  return { byCode, byGroup, codeLabels, groupNames: new Map(groupNames) };
+}
+
+function addVotes(map: Map<string, RubroVotes>, key: string, categoryId: string, count: number) {
+  const votes = map.get(key) ?? { byCategory: new Map<string, number>(), total: 0 };
+  votes.byCategory.set(categoryId, (votes.byCategory.get(categoryId) ?? 0) + count);
+  votes.total += count;
+  map.set(key, votes);
+}
+
+/**
+ * The category to suggest from the rubro, or null. A `code` with MIN_RUBRO_ROWS
+ * categorized rows decides alone (a split code gives null); a sparser one falls
+ * back to its group, never "otros", and only to a category the code's own rows
+ * already have. Ties as in `suggestCategory`.
+ */
+export function suggestCategoryFromRubro(
+  code: string | null,
+  groupSlug: string | null,
+  index: RubroIndex,
+  categoryNames: ReadonlyMap<string, string>
+): CategorySuggestion | null {
+  if (code === null) return null;
+  const codeVotes = index.byCode.get(code);
+  if (codeVotes && codeVotes.total >= MIN_RUBRO_ROWS) {
+    const label = index.codeLabels.get(code) ?? `MCC ${code}`;
+    return rubroVote(codeVotes, label, categoryNames);
+  }
+  if (groupSlug === null || groupSlug === CATCH_ALL_GROUP) return null;
+  const groupVotes = index.byGroup.get(groupSlug);
+  if (!groupVotes || groupVotes.total < MIN_RUBRO_ROWS) return null;
+  const byGroup = rubroVote(groupVotes, index.groupNames.get(groupSlug) ?? groupSlug, categoryNames);
+  if (byGroup && codeVotes && !codeVotes.byCategory.has(byGroup.categoryId)) return null;
+  return byGroup;
+}
+
+function rubroVote(
+  votes: RubroVotes,
+  label: string,
+  categoryNames: ReadonlyMap<string, string>
+): CategorySuggestion | null {
+  let winner: [string, number] | null = null;
+  for (const item of votes.byCategory) {
+    if (!winner || item[1] > winner[1] || (item[1] === winner[1] && item[0] < winner[0])) {
+      winner = item;
+    }
+  }
+  if (!winner) return null;
+  const [categoryId, count] = winner;
+  const categoryName = categoryNames.get(categoryId);
+  if (categoryName === undefined) return null;
+  const share = count / votes.total;
+  if (share < MIN_CONFIDENCE) return null;
+  return {
+    categoryId,
+    categoryName,
+    confidence: Math.round(share * 100) / 100,
+    matchCount: count,
+    exact: false,
+    reason: `Así categorizas tus otras compras en ${label}`,
+    source: "rubro",
+  };
 }
 
 /** The key a dismissal is stored and looked up under (V042). */

@@ -7,8 +7,9 @@ import { listCategorySuggestions } from "@/lib/category-suggestions-db";
  * learned from the categorized ones, as `{ suggestions }`. Each one has
  * `description`, `count` (uncategorized rows), `latestDate`,
  * `sampleTransactionId` (its most recent row), `categoryId`, `categoryName`,
- * `confidence` (0 to 1), `matchCount`, `exact` and a Spanish `reason`. Only
- * suggestions above the confidence threshold and not dismissed are listed,
+ * `confidence` (0 to 1), `matchCount`, `exact`, `source` ("description" or
+ * "rubro") and a Spanish `reason`. Only suggestions above the confidence
+ * threshold and not dismissed are listed,
  * most rows first. Nothing is applied: see .../apply, .../dismiss and
  * POST /api/transactions/[id]/category-rule.
  */
