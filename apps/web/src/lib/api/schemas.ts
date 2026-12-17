@@ -17,6 +17,7 @@ import {
 } from "@/lib/category-spend";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/transaction-search";
 import { MARKET_RATES_MAX_YEARS } from "@/lib/fx-history";
+import { merchantCategoryCodeSchema } from "@/lib/merchant-category";
 
 // ---------------------------------------------------------------------------
 // Shared fields
@@ -243,6 +244,8 @@ export const updateTransactionSchema = z
     productId: rowId,
     notes: transactionNotes.nullable(),
     location: z.unknown(),
+    // A known rubro for a row whose source reported none (V060); null clears it.
+    assignedMerchantCategoryCode: merchantCategoryCodeSchema.nullable(),
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, {

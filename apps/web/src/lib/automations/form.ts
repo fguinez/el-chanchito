@@ -81,6 +81,8 @@ export interface ActionsDraft {
     latitude: number | null;
     longitude: number | null;
   };
+  /** One code of the fixed rubro list, "" until picked. */
+  set_merchant_category: { on: boolean; value: string };
 }
 
 export interface AutomationForm {
@@ -123,6 +125,7 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
   set_note: "Agregar nota",
   mark_internal_transfer: "Marcar como transferencia interna",
   set_location: "Asignar ubicación",
+  set_merchant_category: "Asignar rubro",
 };
 
 /** Short labels for the preview's pending-action chips. */
@@ -132,6 +135,7 @@ export const ACTION_CHIP_LABELS: Record<ActionKey, string> = {
   set_note: "Nota",
   mark_internal_transfer: "Transferencia interna",
   set_location: "Ubicación",
+  set_merchant_category: "Rubro",
 };
 
 export const DESCRIPTION_OP_LABELS: Record<DescriptionOp, string> = {
@@ -385,6 +389,10 @@ function actionsDraft(actions: AutomationActions = {}): ActionsDraft {
       latitude: actions.set_location?.latitude ?? null,
       longitude: actions.set_location?.longitude ?? null,
     },
+    set_merchant_category: {
+      on: actions.set_merchant_category !== undefined,
+      value: actions.set_merchant_category ?? "",
+    },
   };
 }
 
@@ -408,6 +416,9 @@ export function actionsToInput(actions: ActionsDraft): Record<string, unknown> {
       location.longitude = longitude;
     }
     out.set_location = location;
+  }
+  if (actions.set_merchant_category.on) {
+    out.set_merchant_category = actions.set_merchant_category.value;
   }
   return out;
 }
@@ -549,6 +560,7 @@ const MESSAGES: Record<string, string> = {
 const SPANISH_MESSAGES = new Set([
   "El producto no existe",
   "La categoría no existe",
+  "El rubro no existe",
   "El grupo de rubros no existe",
 ]);
 
@@ -577,6 +589,12 @@ function rangeMessage(message: string): string | null {
 export function issueMessage(path: string, message: string): string {
   if (path === "actions.set_category" && message === "Expected a uuid") {
     return "Elige una categoría";
+  }
+  if (
+    path === "actions.set_merchant_category" &&
+    message === "Expected a 4-digit merchant category code"
+  ) {
+    return "Elige un rubro";
   }
   if (/^conditions\[\d+\]\.values\[\d+\]$/.test(path) && message === "Expected a uuid") {
     return "Elige una categoría válida";

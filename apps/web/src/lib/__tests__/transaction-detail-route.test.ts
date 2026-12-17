@@ -142,6 +142,11 @@ function joinedRow(overrides: Record<string, unknown> = {}) {
     statementDate: null,
     merchantCategoryCode: null,
     merchantCategoryLabel: null,
+    assignedMerchantCategoryCode: null,
+    assignedMerchantCategoryLabel: null,
+    assignedMerchantCategoryIsManual: false,
+    assignedMerchantCategoryAutomationId: null,
+    assignedMerchantCategoryAutomationName: null,
     isPending: false,
     productAttributes: { kind: "checking" },
     productMetrics: null,
@@ -240,6 +245,10 @@ describe("GET /api/transactions/[id]", () => {
       billing: null,
       merchantCategoryCode: null,
       merchantCategoryLabel: null,
+      assignedMerchantCategoryCode: null,
+      assignedMerchantCategoryLabel: null,
+      assignedMerchantCategoryIsManual: false,
+      assignedMerchantCategoryAutomation: null,
       isPending: false,
     });
     // Only a credit card movement reads its card's other movements.
@@ -264,6 +273,43 @@ describe("GET /api/transactions/[id]", () => {
     const columns = selectMock.mock.calls[0][0] as Record<string, unknown>;
     const label = new PgDialect().sqlToQuery(columns.merchantCategoryLabel as SQL).sql;
     expect(label).toContain("merchant_category_label(");
+  });
+
+  it("returns the assigned rubro and the automation that set it", async () => {
+    const AUTOMATION_ID = "00000000-0000-4000-8000-000000000006";
+    queuedRows.push([
+      joinedRow({
+        assignedMerchantCategoryCode: "5411",
+        assignedMerchantCategoryLabel: "Supermercados",
+        assignedMerchantCategoryAutomationId: AUTOMATION_ID,
+        assignedMerchantCategoryAutomationName: "Rubro de prueba",
+      }),
+    ]);
+
+    const body = await (await call(TXN_ID)).json();
+
+    expect(body).toMatchObject({
+      merchantCategoryCode: null,
+      assignedMerchantCategoryCode: "5411",
+      assignedMerchantCategoryLabel: "Supermercados",
+      assignedMerchantCategoryIsManual: false,
+      assignedMerchantCategoryAutomation: { id: AUTOMATION_ID, name: "Rubro de prueba" },
+    });
+  });
+
+  it("keeps a deleted automation's id with no name", async () => {
+    const AUTOMATION_ID = "00000000-0000-4000-8000-000000000006";
+    queuedRows.push([
+      joinedRow({
+        merchantCategoryCode: "5812",
+        assignedMerchantCategoryCode: "5411",
+        assignedMerchantCategoryAutomationId: AUTOMATION_ID,
+      }),
+    ]);
+
+    const body = await (await call(TXN_ID)).json();
+
+    expect(body.assignedMerchantCategoryAutomation).toEqual({ id: AUTOMATION_ID, name: null });
   });
 
   it("returns the internal transfer that links the row", async () => {
@@ -479,6 +525,8 @@ describe("PATCH /api/transactions/[id]", () => {
     ["a string coordinate", { location: { latitude: "-33", longitude: -70 } }, "location.latitude"],
     ["a latitude alone", { location: { latitude: -33 } }, "location.longitude"],
     ["a longitude alone", { location: { longitude: -70 } }, "location.latitude"],
+    ["a 3-digit rubro", { assignedMerchantCategoryCode: "581" }, "assignedMerchantCategoryCode"],
+    ["a numeric rubro", { assignedMerchantCategoryCode: 5812 }, "assignedMerchantCategoryCode"],
   ])("rejects %s with 400", async (_name, body, field) => {
     const res = await patch(TXN_ID, body);
     expect(res.status).toBe(400);
@@ -853,6 +901,88 @@ function del(id: string) {
     { params: Promise.resolve({ id }) }
   );
 }
+
+describe("PATCH /api/transactions/[id] assigned rubro", () => {
+  it("assigns a known rubro to a row without a source code and recomputes", async () => {
+    queuedRows.push(
+      [{ sourceCode: null, known: true }],
+      [{ id: TXN_ID }],
+      [joinedRow({ assignedMerchantCategoryCode: "5411", assignedMerchantCategoryIsManual: true })],
+      []
+    );
+
+    const res = await patch(TXN_ID, { assignedMerchantCategoryCode: " 5411 " });
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).assignedMerchantCategoryCode).toBe("5411");
+    expect(setMock).toHaveBeenCalledWith({
+      assignedMerchantCategoryCode: "5411",
+      assignedMerchantCategoryIsManual: true,
+      assignedMerchantCategoryAutomationId: null,
+      updatedAt: expect.any(Date),
+    });
+    const recomputed = executeMock.mock.calls.map(([q]) => new PgDialect().sqlToQuery(q as SQL).sql);
+    expect(recomputed.some((q) => q.includes("recompute_automations"))).toBe(true);
+    // The lookup asks the database whether the code is known.
+    const columns = selectMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(new PgDialect().sqlToQuery(columns.known as SQL).sql).toContain(
+      "merchant_category_code_is_known("
+    );
+  });
+
+  it("clears the assigned rubro with null", async () => {
+    queuedRows.push([{ sourceCode: null, known: false }], [{ id: TXN_ID }], [joinedRow()], []);
+
+    const res = await patch(TXN_ID, { assignedMerchantCategoryCode: null });
+
+    expect(res.status).toBe(200);
+    expect(setMock).toHaveBeenCalledWith({
+      assignedMerchantCategoryCode: null,
+      assignedMerchantCategoryIsManual: true,
+      assignedMerchantCategoryAutomationId: null,
+      updatedAt: expect.any(Date),
+    });
+  });
+
+  it("returns 400 when a scrape fills the source code between the check and the write", async () => {
+    const violation = Object.assign(new Error("check violation"), {
+      cause: { code: "23514", constraint_name: "chk_transactions_assigned_merchant_category" },
+    });
+    queuedRows.push([{ sourceCode: null, known: true }], violation);
+
+    const res = await patch(TXN_ID, { assignedMerchantCategoryCode: "5411" });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).field).toBe("assignedMerchantCategoryCode");
+  });
+
+  it.each([
+    ["the row has a source code", { sourceCode: "5812", known: true }, "5411"],
+    ["clearing on a row with a source code", { sourceCode: "5812", known: false }, null],
+    ["the code is not known", { sourceCode: null, known: false }, "0001"],
+  ])("rejects with 400 when %s", async (_name, lookup, code) => {
+    queuedRows.push([lookup]);
+
+    const res = await patch(TXN_ID, { assignedMerchantCategoryCode: code });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: expect.any(String),
+      field: "assignedMerchantCategoryCode",
+      issues: [{ path: "assignedMerchantCategoryCode", message: expect.any(String) }],
+    });
+    expect(setMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 for a missing or deleted row", async () => {
+    queuedRows.push([]);
+
+    const res = await patch(TXN_ID, { assignedMerchantCategoryCode: "5411" });
+
+    expect(res.status).toBe(404);
+    expect(setMock).not.toHaveBeenCalled();
+  });
+});
 
 describe("DELETE /api/transactions/[id]", () => {
   it("rejects a malformed id before reading", async () => {

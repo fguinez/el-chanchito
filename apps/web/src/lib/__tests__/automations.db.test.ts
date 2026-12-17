@@ -930,6 +930,24 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
     expect(n).toBe(1);
   });
 
+  it("refuses an unknown rubro to assign (400) and saves a known one", async () => {
+    const body = (code: string) => ({
+      name: "Rubro",
+      conditions: [{ field: "description", op: "contains", value: "x" }],
+      actions: { set_merchant_category: code },
+    });
+
+    const unknown = await collection.POST(send("POST", "/api/automations", body("0001")));
+    const known = await collection.POST(send("POST", "/api/automations", body("5812")));
+
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({
+      error: "El rubro no existe",
+      field: "actions.set_merchant_category",
+    });
+    expect(known.status).toBe(201);
+  });
+
   describe("POST /api/transactions/[id]/category-rule", () => {
     function apply(id: string, categoryId: string, extra = {}) {
       return categoryRule.POST(

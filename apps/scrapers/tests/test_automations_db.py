@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from db import writer
 from product_model import ScrapedTransaction, TransactionLocation
-from tests.conftest import apply_migrations
+from tests.conftest import MIGRATIONS_DIR, apply_migrations
 
 SEEDED_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 DAY = date(2026, 3, 10)
@@ -177,6 +177,9 @@ class TestDefinitionValidation:
             ("all", [_desc("exact", "A")], {"set_location": {"city": " "}}),
             ("all", [_desc("exact", "A")], {"set_location": {"city": None}}),
             ("all", [_desc("exact", "A")], {"set_location": "Ciudad Ficticia"}),
+            ("all", [_desc("exact", "A")], {"set_merchant_category": 5812}),
+            ("all", [_desc("exact", "A")], {"set_merchant_category": "581"}),
+            ("all", [_desc("exact", "A")], {"set_merchant_category": ["5812"]}),
         ],
     )
     def test_a_malformed_definition_is_rejected(self, db_conn, match_mode, conditions, actions):
@@ -210,6 +213,7 @@ class TestDefinitionValidation:
                 "set_description": "Etiqueta",
                 "set_note": "Nota",
                 "mark_internal_transfer": True,
+                "set_merchant_category": "5812",
             },
         )
 
@@ -1286,3 +1290,240 @@ class TestMigrationFromRulesAndAliases:
         assert rows[("COMPRA WEB", -1234.56)]["auto_description"] == "Dolares"
         assert rows[("COMPRA WEB", -999999.0)]["auto_description"] == "General"
         assert changed == 0
+
+
+def _assign(conn, txn_id, code):
+    """A manual write of the assigned rubro, as the web PATCH route does."""
+    conn.execute(
+        "UPDATE transactions SET assigned_merchant_category_code = %s WHERE id = %s",
+        (code, txn_id),
+    )
+
+
+def _rubro(conn, txn_id):
+    """The effective rubro, through the one SQL definition readers use."""
+    return conn.execute(
+        "SELECT transaction_merchant_category(t) AS code FROM transactions t WHERE id = %s",
+        (txn_id,),
+    ).fetchone()["code"]
+
+
+class TestAssignedMerchantCategory:
+    """V060: an assigned rubro fills the gap a source left; the source code wins."""
+
+    ASSIGN = {"set_merchant_category": "5812"}
+
+    def test_the_action_fills_a_row_without_a_source_code(self, db_conn, product):
+        """The automation writes the assigned column and its provenance only."""
+        rule = _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN)
+
+        row = _txn(db_conn, product)
+
+        assert row["merchant_category_code"] is None
+        assert row["assigned_merchant_category_code"] == "5812"
+        assert row["assigned_merchant_category_automation_id"] == rule
+        assert _rubro(db_conn, row["id"]) == "5812"
+
+    def test_the_action_is_blocked_on_a_row_with_a_source_code(self, db_conn, product):
+        """A reported code is never shadowed; the preview says why."""
+        _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN)
+
+        row = _txn(db_conn, product, merchant_category_code="5411")
+        outcomes = _outcomes(
+            db_conn, row["id"], [_desc("contains", "compra")], self.ASSIGN, 0, None
+        )
+
+        assert row["assigned_merchant_category_code"] is None
+        assert _rubro(db_conn, row["id"]) == "5411"
+        assert outcomes == [
+            {"action": "set_merchant_category", "pending": False, "reason": "source_code"}
+        ]
+
+    def test_a_manual_edit_drops_provenance_and_survives_recompute(self, db_conn, product):
+        """Set or cleared by hand, automations leave it alone from then on."""
+        _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN)
+        assigned = _txn(db_conn, product)
+        cleared = _txn(db_conn, product)
+
+        _assign(db_conn, assigned["id"], "5411")
+        _assign(db_conn, cleared["id"], None)
+        _recompute(db_conn)
+        mine, empty = _row(db_conn, assigned["id"]), _row(db_conn, cleared["id"])
+
+        assert (
+            mine["assigned_merchant_category_code"],
+            empty["assigned_merchant_category_code"],
+        ) == (
+            "5411",
+            None,
+        )
+        assert mine["assigned_merchant_category_automation_id"] is None
+        assert empty["assigned_merchant_category_automation_id"] is None
+        assert mine["assigned_merchant_category_is_manual"] is True
+        assert empty["assigned_merchant_category_is_manual"] is True
+
+    def test_recompute_resets_only_what_the_automation_owns(self, db_conn, product):
+        """Deleting the automation clears its rubro and keeps a manual one."""
+        rule = _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN)
+        owned = _txn(db_conn, product)
+        manual = _txn(db_conn, product, description="PAGO SINTETICO")
+        _assign(db_conn, manual["id"], "5411")
+        scope = _scope(db_conn, rule)
+
+        db_conn.execute("DELETE FROM automations WHERE id = %s", (rule,))
+        _recompute(db_conn, scope)
+
+        assert _row(db_conn, owned["id"])["assigned_merchant_category_code"] is None
+        assert _row(db_conn, owned["id"])["assigned_merchant_category_automation_id"] is None
+        assert _row(db_conn, manual["id"])["assigned_merchant_category_code"] == "5411"
+
+    def test_a_later_source_code_wins_and_the_assigned_one_stays(self, db_conn, product):
+        """A scrape that fills the source code makes it effective; the
+        automation's value stays stored (inactive) with its provenance."""
+        rule = _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN)
+        stored = _txn(db_conn, product)
+        scraped = ScrapedTransaction(
+            institution="banchile",
+            product_kind="credit_card",
+            description=stored["description"],
+            amount=stored["amount"],
+            transaction_date=DAY,
+            external_id="SINTETICO-0002",
+            merchant_category_code="5411",
+        )
+
+        writer._fill_stored_row(db_conn, stored["id"], scraped)
+        _recompute(db_conn, _scope(db_conn, rule))
+        row = _row(db_conn, stored["id"])
+
+        assert row["merchant_category_code"] == "5411"
+        assert row["assigned_merchant_category_code"] == "5812"
+        assert row["assigned_merchant_category_automation_id"] == rule
+        assert _rubro(db_conn, stored["id"]) == "5411"
+
+    @pytest.mark.parametrize("code", ["0001", "9998"])
+    def test_an_unknown_code_is_rejected(self, db_conn, product, code):
+        """Neither an automation nor a manual edit can assign an unlisted code."""
+        row = _txn(db_conn, product)
+
+        with pytest.raises(psycopg.errors.CheckViolation):
+            _automation(db_conn, [_desc("contains", "compra")], {"set_merchant_category": code})
+        with pytest.raises(psycopg.errors.CheckViolation):
+            _assign(db_conn, row["id"], code)
+
+    def test_a_brand_code_is_known(self, db_conn, product):
+        """3000-3999 codes are valid without a row of their own (V058)."""
+        row = _txn(db_conn, product)
+
+        _assign(db_conn, row["id"], "3005")
+
+        assert _rubro(db_conn, row["id"]) == "3005"
+
+    def test_a_row_with_a_source_code_takes_no_new_assigned_code(self, db_conn, product):
+        """The DB refuses what the PATCH route refuses."""
+        row = _txn(db_conn, product, merchant_category_code="5411")
+
+        with pytest.raises(psycopg.errors.CheckViolation) as raised:
+            _assign(db_conn, row["id"], "5812")
+        # The web route maps this constraint to a 400 when a scrape races its check.
+        assert raised.value.diag.constraint_name == "chk_transactions_assigned_merchant_category"
+
+    def test_the_condition_matches_the_assigned_rubro(self, db_conn, product):
+        """A manual rubro feeds the rubro condition on the next recompute."""
+        _automation(
+            db_conn, [{"field": "merchant_category_code", "values": ["5812"]}], _label("Comida")
+        )
+        row = _txn(db_conn, product)
+
+        _assign(db_conn, row["id"], "5812")
+        _recompute(db_conn, [row["id"]])
+
+        assert _row(db_conn, row["id"])["auto_description"] == "Comida"
+
+    def test_a_group_condition_matches_an_assigned_rubro(self, db_conn, product):
+        """V059's group tokens test the effective rubro too."""
+        _automation(
+            db_conn,
+            [{"field": "merchant_category_code", "values": ["group:restaurantes"]}],
+            _label("Comida"),
+        )
+        row = _txn(db_conn, product)
+        other = _txn(db_conn, product)
+
+        _assign(db_conn, row["id"], "5812")
+        _assign(db_conn, other["id"], "5411")
+        _recompute(db_conn, [row["id"], other["id"]])
+
+        assert _row(db_conn, row["id"])["auto_description"] == "Comida"
+        assert _row(db_conn, other["id"])["auto_description"] is None
+
+    def test_an_automation_rubro_never_feeds_a_condition(self, db_conn, product):
+        """No chaining: conditions see the row as it was before the pass."""
+        _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN, priority=10)
+        _automation(
+            db_conn, [{"field": "merchant_category_code", "values": ["5812"]}], _label("Comida")
+        )
+
+        row = _txn(db_conn, product)
+        _recompute(db_conn, [row["id"]])
+
+        assert _row(db_conn, row["id"])["assigned_merchant_category_code"] == "5812"
+        assert _row(db_conn, row["id"])["auto_description"] is None
+
+    def test_blocked_outcomes_name_their_reason(self, db_conn, product):
+        """Manual and already-assigned rows report why the action skips them."""
+        manual = _txn(db_conn, product, assigned_merchant_category_is_manual=True)
+        filled = _txn(db_conn, product)
+        _assign(db_conn, filled["id"], "5411")
+        db_conn.execute(
+            "UPDATE transactions SET assigned_merchant_category_is_manual = false WHERE id = %s",
+            (filled["id"],),
+        )
+
+        reasons = [
+            _outcomes(db_conn, txn, [_desc("contains", "compra")], self.ASSIGN, 0, None)[0][
+                "reason"
+            ]
+            for txn in (manual["id"], filled["id"])
+        ]
+
+        assert reasons == ["manual", "not_empty"]
+
+    def test_an_inactive_value_reports_the_source_code_not_its_owner(self, db_conn, product):
+        """Another automation's stored value on a source row is not an outranking."""
+        _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN, priority=10)
+        row = _txn(db_conn, product)
+        db_conn.execute(
+            "UPDATE transactions SET merchant_category_code = '5411' WHERE id = %s", (row["id"],)
+        )
+
+        outcomes = _outcomes(
+            db_conn,
+            row["id"],
+            [_desc("contains", "compra")],
+            {"set_merchant_category": "5814"},
+            0,
+            None,
+        )
+
+        assert outcomes[0]["reason"] == "source_code"
+
+    def test_a_pending_assignment_is_previewed(self, db_conn, product):
+        """A row with no code at all would take the rubro."""
+        row = _txn(db_conn, product)
+
+        outcomes = _outcomes(
+            db_conn, row["id"], [_desc("contains", "compra")], self.ASSIGN, 0, None
+        )
+
+        assert outcomes == [{"action": "set_merchant_category", "pending": True}]
+
+    def test_the_migration_reapplies_without_changes(self, db_conn, product):
+        """V060 is idempotent: rerunning it keeps rows and automations valid."""
+        rule = _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN)
+        row = _txn(db_conn, product)
+
+        db_conn.execute((MIGRATIONS_DIR / "V060__assigned_merchant_category.sql").read_bytes())
+
+        assert _row(db_conn, row["id"]) == row
+        assert _scope(db_conn, rule) == [row["id"]]

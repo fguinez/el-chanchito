@@ -36,14 +36,17 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
       deleted?: boolean;
       date?: string;
       mcc?: string;
+      assignedMcc?: string;
     } = {}
   ) {
     const [row] = await sql`
       INSERT INTO transactions (product_id, description, amount, transaction_date,
-        source, category_id, is_manually_categorized, deleted_at, merchant_category_code)
+        source, category_id, is_manually_categorized, deleted_at, merchant_category_code,
+        assigned_merchant_category_code)
       VALUES (${productId}, ${description}, -999999, ${extra.date ?? "2026-01-15"},
         'test', ${extra.categoryId ?? null}, ${extra.manual ?? false},
-        ${extra.deleted ? new Date() : null}, ${extra.mcc ?? null})
+        ${extra.deleted ? new Date() : null}, ${extra.mcc ?? null},
+        ${extra.assignedMcc ?? null})
       RETURNING id`;
     return row.id as string;
   }
@@ -175,6 +178,20 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
       expect.objectContaining({ ...expected, description: "LIBRERIA INVENTADA", count: 1 }),
     ]);
     expect(outcome).toEqual({ ok: true, suggestion: expected });
+  });
+
+  it("reads an assigned rubro like a reported one, in the history and the target (V060)", async () => {
+    await txn("CAFE DE PRUEBA", { categoryId: food, assignedMcc: "5812" });
+    await txn("RESTAURANTE FICTICIO", { categoryId: food, mcc: "5812" });
+    await txn("FONDA INVENTADA", { categoryId: food, assignedMcc: "5812" });
+    const target = await txn("LIBRERIA INVENTADA", { assignedMcc: "5812" });
+
+    const outcome = await lib.suggestionForTransaction(target);
+
+    expect(outcome).toEqual({
+      ok: true,
+      suggestion: expect.objectContaining({ categoryId: food, matchCount: 3, source: "rubro" }),
+    });
   });
 
   it("gives an uncoded row the rubro its description group mostly carries", async () => {

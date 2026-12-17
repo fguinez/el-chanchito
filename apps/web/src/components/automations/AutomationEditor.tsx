@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import { LocationPicker } from "@/components/transactions/location-picker";
+import { MerchantCategorySelect } from "@/components/transactions/merchant-category-select";
 import {
   ACTION_KEYS,
   AUTOMATION_CONDITIONS_MAX,
@@ -101,6 +102,10 @@ export function AutomationEditor({
   const [serverIssues, setServerIssues] = useState<FormIssue[] | null>(null);
 
   const lookups = useMemo(() => summaryLookups(categories, options), [categories, options]);
+  const rubroCatalog = useMemo(
+    () => ({ groups: options.merchantCategoryGroups, codes: options.merchantCategories }),
+    [options]
+  );
   const parsed = useMemo(() => parseFormDefinition(form), [form]);
   const built = useMemo(() => buildAutomationBody(form, lookups), [form, lookups]);
   const issues: FormIssue[] =
@@ -356,6 +361,30 @@ export function AutomationEditor({
                         describedBy={error ? `automation-${key}-error` : "automation-set_location-help"}
                         onChange={(value) => setAction("set_location", value)}
                       />
+                    )}
+                    {action.on && key === "set_merchant_category" && (
+                      <MerchantCategorySelect
+                        className="min-w-56 flex-1"
+                        catalog={rubroCatalog}
+                        value={form.actions.set_merchant_category.value}
+                        aria-label="Rubro a asignar"
+                        invalid={!!error}
+                        describedBy={
+                          error
+                            ? `automation-${key}-error`
+                            : "automation-set_merchant_category-help"
+                        }
+                        onChange={(value) => setAction("set_merchant_category", { value })}
+                      />
+                    )}
+                    {action.on && key === "set_merchant_category" && (
+                      <p
+                        id="automation-set_merchant_category-help"
+                        className="w-full text-xs text-muted-foreground"
+                      >
+                        Solo se asigna a transacciones sin rubro informado por la red de la
+                        tarjeta. Si después llega el informado, ese es el que vale.
+                      </p>
                     )}
                     {action.on && key === "set_location" && (
                       <p

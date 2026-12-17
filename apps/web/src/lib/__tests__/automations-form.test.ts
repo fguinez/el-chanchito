@@ -569,3 +569,36 @@ describe("replaceConditionDraft", () => {
     expect(next[2]).toBe(latest[2]);
   });
 });
+
+describe("set_merchant_category", () => {
+  it("round-trips the picked rubro and names it by its label", () => {
+    const form = presetForm("custom", { description: "CAFE" });
+    form.actions.set_merchant_category = { on: true, value: "5812" };
+
+    const built = buildAutomationBody(form, { merchantCategoryLabel: () => "Restaurantes" });
+    const back = formFromAutomation(automation({ actions: { set_merchant_category: "5812" } }));
+
+    expect(built.ok && built.body).toMatchObject({
+      actions: { set_merchant_category: "5812" },
+      name: 'Descripción contiene "CAFE" → Rubro Restaurantes',
+    });
+    expect(back.actions.set_merchant_category).toEqual({ on: true, value: "5812" });
+  });
+
+  it("asks for a rubro when none is picked, in Spanish", () => {
+    const form = presetForm("custom", { description: "CAFE" });
+    form.actions.set_merchant_category = { on: true, value: "" };
+
+    const built = buildAutomationBody(form);
+
+    expect(built.ok ? [] : issuesAt(built.issues, "actions.set_merchant_category")).toEqual([
+      { path: "actions.set_merchant_category", message: "Elige un rubro" },
+    ]);
+  });
+
+  it("passes the server's unknown rubro refusal through", () => {
+    const message = issueMessage("actions.set_merchant_category", "El rubro no existe");
+
+    expect(message).toBe("El rubro no existe");
+  });
+});

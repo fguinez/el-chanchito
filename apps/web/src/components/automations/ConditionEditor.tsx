@@ -20,7 +20,6 @@ import {
   DIRECTIONS,
   LOCATION_OPS,
   LOCATION_SUBFIELDS,
-  MCC_PATTERN,
   NEAR_RADIUS_MAX_M,
   NEAR_RADIUS_MIN_M,
   formatRadius,
@@ -44,6 +43,7 @@ import {
 import { categoryPath, effectiveColor, type TreeCategory } from "@/lib/category-tree";
 import type { LocationPick } from "@/lib/location-search";
 import {
+  MCC_PATTERN,
   groupSlugOf,
   groupToken,
   merchantCategoryGroupOf,
@@ -846,9 +846,10 @@ function MerchantCategoryCondition({
         Agregar
       </Button>
       <p className="w-full text-xs text-muted-foreground">
-        El rubro es el código MCC que la red de la tarjeta asigna al comercio. Un grupo completo
-        incluye también los códigos que se le agreguen más adelante, en las transacciones nuevas y
-        al reaplicar; las ya guardadas no cambian solas. Las transacciones sin código nunca coinciden.
+        El rubro es el código MCC que la red de la tarjeta asigna al comercio o, si no informó uno,
+        el que asignaste a mano. Un grupo completo incluye también los códigos que se le agreguen
+        más adelante, en las transacciones nuevas y al reaplicar; las ya guardadas no cambian
+        solas. Las transacciones sin rubro nunca coinciden.
       </p>
     </>
   );

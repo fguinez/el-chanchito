@@ -39,7 +39,7 @@ import { CategorySuggestionHint } from "@/components/transactions/category-sugge
 import { CATEGORY_PATH_SEPARATOR } from "@/lib/category-tree";
 import { SUGGESTIONS_ANCHOR } from "@/lib/transfer-suggestions";
 import { BILLING_STATUS_LABELS } from "@/lib/card-billing";
-import { merchantCategoryText } from "@/lib/merchant-category";
+import { TransactionMerchantCategoryField } from "@/components/transactions/transaction-merchant-category-field";
 import { PendingBadge } from "@/components/transactions/pending-badge";
 
 type LoadResult =
@@ -349,11 +349,14 @@ function TransactionDetailBody({
               )}
             </Field>
           )}
-          {txn.merchantCategoryCode && (
-            <Field label="Rubro del comercio">
-              {merchantCategoryText(txn.merchantCategoryCode, txn.merchantCategoryLabel)}
-            </Field>
-          )}
+          <TransactionMerchantCategoryField
+            key={txn.id}
+            txn={txn}
+            onSaved={onChanged}
+            renderRow={(label, children) => (
+              <Field label={label}>{children}</Field>
+            )}
+          />
           <Field label="Categoría">
             <span className="inline-flex flex-wrap items-center gap-2">
               {txn.category ? (

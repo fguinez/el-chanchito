@@ -1,5 +1,6 @@
 // Database side of the category suggestions: load the categorized history (by
-// description and by rubro, the MCC of V055 with its V058 group) and the
+// description and by rubro, the effective MCC of V055/V060 with its V058
+// group) and the
 // uncategorized rows, apply a suggestion once to every row with one
 // description, and remember a dismissed suggestion (V042). Scoring and
 // wording live in lib/category-suggestions. "Apply always" is the exact category
@@ -16,7 +17,7 @@ import {
   merchantCategoryGroups,
   transactions,
 } from "@/lib/db/schema";
-import { notDeleted } from "@/lib/db/transactions";
+import { effectiveMerchantCategoryCode as rubroCode, notDeleted } from "@/lib/db/transactions";
 import { isForeignKeyViolation } from "@/lib/monitors/adjustments";
 import {
   buildHistoryIndex,
@@ -46,12 +47,12 @@ const isTarget = and(
   not(transactions.isManuallyCategorized)
 );
 
-/** The rubro of a group of target rows with one description: its MCC when
- *  that is the only code among them and at least half of them carry it, so a
+/** The rubro of a group of target rows with one description: its effective
+ *  MCC when that is the only code among them and at least half of them carry it, so a
  *  few coded rows never speak for a mostly uncoded or mixed group. */
-const groupRubroCode = sql`CASE WHEN count(DISTINCT ${transactions.merchantCategoryCode}) = 1
-  AND 2 * count(${transactions.merchantCategoryCode}) >= count(*)
-  THEN min(${transactions.merchantCategoryCode}) END`;
+const groupRubroCode = sql`CASE WHEN count(DISTINCT ${rubroCode}) = 1
+  AND 2 * count(${rubroCode}) >= count(*)
+  THEN min(${rubroCode}) END`;
 const groupRubroColumns = {
   merchantCategoryCode: sql<string | null>`${groupRubroCode}`,
   merchantCategoryGroup: sql<string | null>`merchant_category_group(${groupRubroCode})`,
@@ -82,13 +83,9 @@ export async function loadSuggestionContext(): Promise<SuggestionContext> {
       .limit(HISTORY_GROUP_LIMIT),
     db
       .select({
-        code: transactions.merchantCategoryCode,
-        codeLabel: sql<
-          string | null
-        >`merchant_category_label(${transactions.merchantCategoryCode})`,
-        groupSlug: sql<
-          string | null
-        >`merchant_category_group(${transactions.merchantCategoryCode})`,
+        code: rubroCode,
+        codeLabel: sql<string | null>`merchant_category_label(${rubroCode})`,
+        groupSlug: sql<string | null>`merchant_category_group(${rubroCode})`,
         categoryId: transactions.categoryId,
         count: sql<number>`count(*)::int`,
       })
@@ -97,10 +94,10 @@ export async function loadSuggestionContext(): Promise<SuggestionContext> {
         and(
           notDeleted,
           isNotNull(transactions.categoryId),
-          isNotNull(transactions.merchantCategoryCode)
+          isNotNull(rubroCode)
         )
       )
-      .groupBy(transactions.merchantCategoryCode, transactions.categoryId),
+      .groupBy(rubroCode, transactions.categoryId),
     db
       .select({ slug: merchantCategoryGroups.slug, name: merchantCategoryGroups.name })
       .from(merchantCategoryGroups),

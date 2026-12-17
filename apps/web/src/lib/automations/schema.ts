@@ -8,7 +8,11 @@ import { z } from "zod";
 import { PRODUCT_KINDS } from "@chanchito/product-model";
 import { AUTOMATION_MATCH_MODES, AUTOMATION_PRESETS } from "@/lib/db/schema";
 import { searchQuerySchema } from "@/lib/api/schemas";
-import { MCC_GROUP_TOKEN_PATTERN } from "@/lib/merchant-category";
+import {
+  MCC_GROUP_TOKEN_PATTERN,
+  MCC_PATTERN,
+  merchantCategoryCodeSchema as merchantCategoryCode,
+} from "@/lib/merchant-category";
 
 export { AUTOMATION_MATCH_MODES, AUTOMATION_PRESETS } from "@/lib/db/schema";
 export type { AutomationMatchMode, AutomationPreset } from "@/lib/db/schema";
@@ -77,10 +81,12 @@ export const ACTION_KEYS = [
   "set_note",
   "mark_internal_transfer",
   "set_location",
+  "set_merchant_category",
 ] as const;
 export type ActionKey = (typeof ACTION_KEYS)[number];
 
-/** Why an action would not change a row (V052's automation_action_outcomes). */
+/** Why an action would not change a row (automation_action_outcomes, V052;
+ *  source_code and unknown_merchant_category since V060). */
 export const BLOCK_REASONS = [
   "no_match",
   "same_value",
@@ -89,6 +95,8 @@ export const BLOCK_REASONS = [
   "manual",
   "not_empty",
   "missing_category",
+  "source_code",
+  "unknown_merchant_category",
 ] as const;
 export type BlockReason = (typeof BLOCK_REASONS)[number];
 
@@ -144,8 +152,6 @@ const isoDate = z.iso
   });
 const dayOfMonth = z.int().min(1).max(31);
 
-/** An ISO 18245 merchant category code: exactly four digits (V055). */
-export const MCC_PATTERN = /^\d{4}$/;
 /** A rubro condition value: a code or a "group:<slug>" token (V059). Whether
  *  the group exists is checked against the database (checkReferences). */
 const merchantCategoryValue = z
@@ -329,9 +335,9 @@ export const locationConditionSchema = z.discriminatedUnion("op", [
   locationNearConditionSchema,
 ]);
 
-/** The row's merchant category code, or its rubro group as "group:<slug>",
- *  is one of `values` (V055, V059); a row whose source reported no code
- *  never matches. */
+/** The row's effective rubro (the source's code, else the assigned one), or
+ *  its rubro group as "group:<slug>", is one of `values` (V055, V059, V060);
+ *  a row with neither code never matches. */
 export const merchantCategoryCodeConditionSchema = z.object({
   field: z.literal("merchant_category_code"),
   values: list(merchantCategoryValue),
@@ -424,6 +430,9 @@ export const actionsSchema = z
     set_note: text.optional(),
     mark_internal_transfer: z.literal(true).optional(),
     set_location: locationActionSchema.optional(),
+    /** A rubro for rows whose source reported none (V060); the route checks
+     *  the code is known. */
+    set_merchant_category: merchantCategoryCode.optional(),
   })
   .refine((actions) => ACTION_KEYS.some((key) => actions[key] !== undefined), {
     error: "Set at least one action",

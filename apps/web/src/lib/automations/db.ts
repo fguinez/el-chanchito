@@ -75,8 +75,10 @@ export interface ReferenceFailure {
 }
 
 /** The first category, product or rubro group the definition names that
- *  does not exist, with its path, or null: matching would just skip it, so
- *  without this a typo would save an automation that silently does nothing. */
+ *  does not exist, or a rubro that is not known, with its path, or null:
+ *  matching would just skip it, so without this a typo would save an
+ *  automation that silently does nothing (or, for a rubro, fail its CHECK
+ *  trigger with a 500). */
 export async function checkReferences(
   tx: Executor,
   definition: { conditions?: AutomationCondition[]; actions?: AutomationActions }
@@ -135,6 +137,15 @@ export async function checkReferences(
   const missingGroup = groupRefs.find((r) => !groups.has(r.id));
   if (missingGroup) {
     return { ok: false, error: "El grupo de rubros no existe", field: missingGroup.field };
+  }
+  const rubro = definition.actions?.set_merchant_category;
+  if (rubro !== undefined) {
+    const [row] = await tx.execute<{ known: boolean }>(
+      sql`SELECT merchant_category_code_is_known(${rubro}) AS known`
+    );
+    if (!row?.known) {
+      return { ok: false, error: "El rubro no existe", field: "actions.set_merchant_category" };
+    }
   }
   return null;
 }
@@ -200,9 +211,12 @@ async function disown(tx: Tx, id: string): Promise<void> {
       description_automation_id = NULLIF(description_automation_id, ${id}::uuid),
       notes_automation_id = NULLIF(notes_automation_id, ${id}::uuid),
       internal_transfer_automation_id = NULLIF(internal_transfer_automation_id, ${id}::uuid),
-      location_automation_id = NULLIF(location_automation_id, ${id}::uuid)
+      location_automation_id = NULLIF(location_automation_id, ${id}::uuid),
+      assigned_merchant_category_automation_id =
+        NULLIF(assigned_merchant_category_automation_id, ${id}::uuid)
     WHERE ${id}::uuid IN (category_automation_id, description_automation_id,
-      notes_automation_id, internal_transfer_automation_id, location_automation_id)`);
+      notes_automation_id, internal_transfer_automation_id, location_automation_id,
+      assigned_merchant_category_automation_id)`);
 }
 
 /** Delete an automation (null when it does not exist). With `recompute`, the

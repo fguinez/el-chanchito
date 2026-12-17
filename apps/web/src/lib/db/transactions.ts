@@ -14,11 +14,13 @@ export function inCategoryScope(categoryId: string): SQL {
   return sql`${transactions.categoryId} IN (SELECT ${categories.id} FROM ${categories} WHERE ${categories.id} = ${categoryId} OR ${categories.parentId} = ${categoryId})`;
 }
 
-/** A transaction's effective rubro: the merchant category code (MCC, V055)
- *  the spend's rubro dimension groups by. Today the scraped code alone; #204
- *  makes it COALESCE(merchant_category_code, assigned_merchant_category_code)
- *  so an automation can give a rubro to rows the scraper left without one. */
-export const effectiveMerchantCategoryCode = sql<string | null>`${transactions.merchantCategoryCode}`;
+/** A transaction's effective rubro, the one every rubro reader uses: the
+ *  merchant category code (MCC, V055) its source reported, else the one
+ *  assigned by hand or by an automation (transaction_merchant_category, V060).
+ *  Reads the unaliased transactions table. */
+export const effectiveMerchantCategoryCode = sql<
+  string | null
+>`transaction_merchant_category(${transactions})`;
 
 /** How many of a product's newest movements its page lists. A credit card's
  *  billing cycle reads the statement dates of these same rows, so whatever
