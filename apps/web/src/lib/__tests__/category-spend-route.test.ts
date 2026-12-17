@@ -422,6 +422,21 @@ describe("GET /api/categories/spend?dimension=rubro", () => {
     ]);
   });
 
+  it("leaves income-only groups out of a category's rubro split", async () => {
+    world.sums = [
+      coded("5411", "supermercados", "Supermercados", "-1000000.00"),
+      sum({ key: null, amount: "2500000.00" }),
+    ];
+
+    const body = await (
+      await get(
+        `from=2026-01-01&to=2026-01-31&dimension=rubro&categoryId=${FOOD}&groupBy=category`
+      )
+    ).json();
+
+    expect(body.groups.map((g: { key: string }) => g.key)).toEqual(["supermercados"]);
+  });
+
   it("still filters by category", async () => {
     await get(`from=2026-01-01&to=2026-01-31&dimension=rubro&categoryId=${FOOD}`);
     expect(spendWhereSql()).toContain('"category_id" in (select');

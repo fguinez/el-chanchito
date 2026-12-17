@@ -278,8 +278,9 @@ export async function GET(request: NextRequest) {
         groupBy,
         // Empty months are filled in only over a closed window.
         from && to ? { from, to } : undefined,
-        // One category's panel shows where its income lands too.
-        { keepIncomeGroups: categoryId != null, labels }
+        // One category's panel shows where its income lands too; the rubro
+        // lens is expenses only, so it never lists income-only groups.
+        { keepIncomeGroups: categoryId != null && !rubro, labels }
       ).map((group) => {
         if (groupBy !== "category") {
           return { ...group, label: groupLabels.get(group.key) ?? group.key };
