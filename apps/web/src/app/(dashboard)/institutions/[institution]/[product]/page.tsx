@@ -43,6 +43,7 @@ import {
   CupoUtilizationCard,
   InvestmentCompositionCard,
   MonthlyFlowCard,
+  FxRateHistoryCard,
   PriceHistoryCard,
   TransactionWaterfallCard,
   TRANSACTION_KINDS,
@@ -55,6 +56,7 @@ import { ProductTransactionsCard } from "@/components/institutions/product-trans
 import { CategorySpendCard } from "@/components/institutions/category-spend-card";
 import { BillingCard } from "@/components/institutions/billing-card";
 import type { CardBillingSummary } from "@/lib/card-billing";
+import { buildFxRateSeries } from "@/lib/fx-history";
 import {
   productTicker,
   showsPriceHistory,
@@ -185,6 +187,7 @@ export default function ProductDetailPage() {
   const latestBalance = history.at(-1)?.balance ?? null;
   const hasHistory = chartData.some((p) => p.Saldo != null);
 
+  const fxSeries = buildFxRateSeries(transactions, product.currency);
   const isCreditKind =
     product.kind === "credit_card" || product.kind === "line_of_credit";
   const anchorBalance = product.currentBalance ?? latestBalance;
@@ -347,6 +350,7 @@ export default function ProductDetailPage() {
       {TRANSACTION_KINDS.has(product.kind) && transactions.length >= 2 && (
         <MonthlyFlowCard product={product} transactions={transactions} />
       )}
+      {fxSeries.length > 0 && <FxRateHistoryCard series={fxSeries} />}
       {TRANSACTION_KINDS.has(product.kind) && (
         <CategorySpendCard key={`category-spend-${product.id}`} scope={{ productId: product.id }} />
       )}
