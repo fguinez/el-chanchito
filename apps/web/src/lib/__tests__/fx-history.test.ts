@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildFxRateSeries, type FxTransactionInput } from "../fx-history";
+import {
+  buildFxRateSeries,
+  withMarketRates,
+  type FxTransactionInput,
+} from "../fx-history";
 
 // Synthetic figures only.
 function purchase(
@@ -86,5 +90,19 @@ describe("buildFxRateSeries", () => {
 
     expect(buildFxRateSeries(usdOnClp, "CLP")[0]).toMatchObject({ base: "USD", quote: "CLP" });
     expect(buildFxRateSeries(jpyOnUsd, "USD")[0]).toMatchObject({ base: "USD", quote: "JPY" });
+  });
+});
+
+describe("withMarketRates", () => {
+  it("takes the latest market rate on or before each day, within the lookback", () => {
+    const [series] = buildFxRateSeries(EUR_ON_USD, "USD");
+    const market = [
+      { date: "2025-12-20", rate: 1.5 },
+      { date: "2026-01-02", rate: 1.05 },
+    ];
+
+    const points = withMarketRates(series.points, market);
+
+    expect(points.map((p) => p.market)).toEqual([null, 1.05, 1.05]);
   });
 });

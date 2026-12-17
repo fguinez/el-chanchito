@@ -41,6 +41,8 @@ export interface FxDayPoint {
   median: number;
   range: [number, number];
   purchases: FxPurchase[];
+  /** The market rate that day (`withMarketRates`); null when none applies. */
+  market?: number | null;
 }
 
 export interface FxRateSeries {
@@ -143,4 +145,24 @@ export function buildFxRateSeries(
     });
   }
   return series.sort((a, b) => b.purchaseCount - a.purchaseCount);
+}
+
+/** How many days back a weekend or holiday purchase may take the last
+ *  published market rate from. */
+export const MARKET_LOOKBACK_DAYS = 4;
+
+/** Each point with the market rate of its day: the latest published on or
+ *  before it, within `MARKET_LOOKBACK_DAYS`. `market` is oldest first. */
+export function withMarketRates(
+  points: FxDayPoint[],
+  market: { date: string; rate: number }[]
+): FxDayPoint[] {
+  const lookbackMs = MARKET_LOOKBACK_DAYS * 24 * 60 * 60 * 1000;
+  let i = -1;
+  return points.map((point) => {
+    while (i + 1 < market.length && market[i + 1].date <= point.date) i++;
+    const hit = i >= 0 ? market[i] : null;
+    const fresh = hit != null && point.t - dayStartMs(hit.date) <= lookbackMs;
+    return { ...point, market: fresh ? hit.rate : null };
+  });
 }

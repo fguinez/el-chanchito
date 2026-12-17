@@ -482,3 +482,11 @@ export const adjustmentCandidatesQuerySchema = z.object({
     .max(MAX_ADJUSTMENT_CANDIDATES)
     .default(50),
 });
+
+const currencyCode = z.string().regex(/^[A-Z]{3}$/, { error: "Expected an ISO 4217 code" });
+
+/** GET /api/market-rates: a currency pair's daily rates over a date range. */
+export const marketRatesQuerySchema = z
+  .object({ base: currencyCode, quote: currencyCode, from: isoDate, to: isoDate })
+  .refine((q) => q.base !== q.quote, { error: "base and quote must differ", path: ["quote"] })
+  .refine((q) => q.from <= q.to, { error: "from must not be after to", path: ["to"] });

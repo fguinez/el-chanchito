@@ -7,6 +7,7 @@
 // types with the product API response live here so the page and the route
 // stay in sync.
 
+import { useEffect, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -66,7 +67,13 @@ import {
   rangeChange,
   type ProductPricePoint,
 } from "@/lib/price-history";
-import type { FxDayPoint, FxRateSeries } from "@/lib/fx-history";
+import {
+  MARKET_LOOKBACK_DAYS,
+  withMarketRates,
+  type FxDayPoint,
+  type FxRateSeries,
+} from "@/lib/fx-history";
+import type { MarketFxSeries } from "@/lib/market-fx";
 import type { TransactionBilling } from "@/lib/card-billing";
 import type { ProductMetrics } from "@chanchito/product-model";
 
@@ -887,12 +894,23 @@ function formatFxRate(rate: number, quote: string): string {
 /** Shown purchases per day in the tooltip; the rest are counted. */
 const FX_TOOLTIP_PURCHASES = 5;
 
+/** "1,2 % más caro que mercado": what the purchases cost against the market
+ *  rate. A higher rate costs more when the merchant's currency is the base
+ *  (1 EUR = x USD) and less when the card's is (1 USD = x MXN). */
+function marketGapLabel(rate: number, market: number, merchantIsBase: boolean): string {
+  const gap = merchantIsBase ? rate / market - 1 : market / rate - 1;
+  const pct = formatPercent(Math.abs(gap) * 100);
+  return gap >= 0 ? `${pct} más caro que mercado` : `${pct} más barato que mercado`;
+}
+
 function FxDayTooltip({
   point,
   format,
+  merchantIsBase,
 }: {
   point: FxDayPoint;
   format: (value: number) => string;
+  merchantIsBase: boolean;
 }) {
   const many = point.purchases.length > 1;
   const shown = point.purchases.slice(0, FX_TOOLTIP_PURCHASES);
@@ -914,6 +932,11 @@ function FxDayTooltip({
       ) : (
         <p className="tabular-nums">{format(point.rate)}</p>
       )}
+      {point.market != null && (
+        <p className="mt-1 text-muted-foreground tabular-nums">
+          Mercado {format(point.market)} · {marketGapLabel(point.rate, point.market, merchantIsBase)}
+        </p>
+      )}
       <ul className="mt-1 space-y-0.5 border-t pt-1">
         {shown.map((p) => (
           <li key={p.id} className="flex justify-between gap-3">
@@ -929,9 +952,37 @@ function FxDayTooltip({
   );
 }
 
+/** Shift a YYYY-MM-DD day by whole days. */
+function shiftDay(day: string, days: number): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** The pair's market series over the chart's days; null while loading, when
+ *  no source covers the pair, or when the source fails (the line is optional). */
+function useMarketFx(series: FxRateSeries): MarketFxSeries | null {
+  const from = shiftDay(series.points[0].date, -MARKET_LOOKBACK_DAYS);
+  const to = series.points[series.points.length - 1].date;
+  const [market, setMarket] = useState<MarketFxSeries | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ base: series.base, quote: series.quote, from, to });
+    fetch(`/api/market-rates?${query}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : { series: null }))
+      .then((body: { series: MarketFxSeries | null }) => setMarket(body.series))
+      .catch(() => setMarket(null));
+    return () => controller.abort();
+  }, [series.base, series.quote, from, to]);
+  return market;
+}
+
 function FxRateChart({ series }: { series: FxRateSeries }) {
   const chart = useTimeSeriesChart({ kind: "all" }, { kind: "fit" });
   const format = (value: number) => formatFxRate(value, series.quote);
+  const market = useMarketFx(series);
+  const points = market ? withMarketRates(series.points, market.points) : series.points;
+  const hasMarket = points.some((p) => p.market != null);
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -948,7 +999,7 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
         formatYValue={formatPriceAxisValue}
         height={240}
       >
-        <ComposedChart data={series.points}>
+        <ComposedChart data={points}>
           <CartesianGrid strokeDasharray="3 3" />
           <XAxis {...chart.xAxisProps} />
           <YAxis {...chart.yAxisProps} tickFormatter={formatPriceAxisValue} />
@@ -956,7 +1007,11 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
             content={({ active, payload }) => {
               const point = payload?.[0]?.payload as FxDayPoint | undefined;
               return active && point ? (
-                <FxDayTooltip point={point} format={format} />
+                <FxDayTooltip
+                  point={point}
+                  format={format}
+                  merchantIsBase={series.base === series.currency}
+                />
               ) : null;
             }}
           />
@@ -981,6 +1036,19 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
             fillOpacity={0.15}
             isAnimationActive={false}
           />
+          {hasMarket && (
+            <Line
+              type="linear"
+              dataKey="market"
+              name="Mercado"
+              stroke={COLORS.deposited}
+              strokeOpacity={0.6}
+              strokeWidth={1.5}
+              dot={false}
+              connectNulls
+              isAnimationActive={false}
+            />
+          )}
           <Line
             type="linear"
             dataKey="rate"
@@ -992,6 +1060,15 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
           />
         </ComposedChart>
       </InteractiveChart>
+      {hasMarket && market && (
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span
+            className="h-0.5 w-4 rounded opacity-60"
+            style={{ backgroundColor: COLORS.deposited }}
+          />
+          Tipo de cambio de mercado ({market.source})
+        </p>
+      )}
     </div>
   );
 }
