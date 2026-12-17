@@ -176,6 +176,14 @@ export interface SpendRubroCode {
   groupSlug: string | null;
 }
 
+/** How far a split code's color moves from its group's toward white, 0.15
+ *  to 0.65: a function of the code alone, so a code keeps its shade across
+ *  periods. Golden-ratio steps keep nearby codes apart. */
+export function rubroShade(code: string): number {
+  const step = (Number(code) * 0.6180339887) % 1;
+  return 0.15 + 0.5 * step;
+}
+
 /** The rubro lookup: groups under their slug, codes as children of their
  *  group so rollUpToParents sums them up. Codes sharing a label (network
  *  ranges) read merchantCategoryText's longer form to stay apart. */
@@ -199,14 +207,11 @@ export function rubroInfoFor(
         ? c.label
         : merchantCategoryText(c.code, c.label),
   }));
-  const shades = new Map<string, number>();
-  for (const c of named.sort((a, b) => a.name.localeCompare(b.name, "es"))) {
+  for (const c of named) {
     const groupColor = c.groupSlug ? (info.get(c.groupSlug)?.color ?? null) : null;
     let color = groupColor;
     if (split && c.groupSlug) {
-      const shade = shades.get(c.groupSlug) ?? 0;
-      shades.set(c.groupSlug, shade + 1);
-      color = lightenColor(groupColor ?? DEFAULT_CATEGORY_COLOR, 0.2 + 0.15 * (shade % 4));
+      color = lightenColor(groupColor ?? DEFAULT_CATEGORY_COLOR, rubroShade(c.code));
     }
     info.set(c.code, { id: c.code, name: c.name, color, parentId: c.groupSlug });
   }

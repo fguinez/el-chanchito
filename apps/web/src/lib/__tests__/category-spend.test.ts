@@ -5,6 +5,7 @@ import {
   categoryInfoFor,
   groupSpend,
   lightenColor,
+  rubroShade,
   rollUpToParents,
   SPLIT_DIRECT_NAME,
   monthWindow,
@@ -487,6 +488,21 @@ describe("rubro dimension", () => {
     expect(fast).not.toBe(full);
     expect(fast).not.toBe("#f97316");
     expect(lookup.get("restaurantes")?.color).toBe("#f97316");
+  });
+
+  it("keeps a code's split shade whatever other codes are present", () => {
+    const alone = rubroInfoFor(groups, codes.filter((c) => c.code === "5814"), { split: true });
+
+    const together = rubroInfoFor(groups, codes, { split: true });
+
+    expect(alone.get("5814")?.color).toBe(together.get("5814")?.color);
+  });
+
+  it.each(["0001", "3001", "5411", "5812", "9999"])("shades code %s within range", (code) => {
+    const shade = rubroShade(code);
+
+    expect(shade).toBeGreaterThanOrEqual(0.15);
+    expect(shade).toBeLessThan(0.65);
   });
 
   it("rolls codes into one entry per rubro group, Sin rubro apart from Otros", () => {
