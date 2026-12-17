@@ -27,14 +27,8 @@
 // subcategory plus SPLIT_DIRECT_NAME for the rows assigned to the parent
 // itself.
 //
-// Dimensions: the same math runs over another key than the category. With
-// the rubro dimension a row's key is its effective merchant category code
-// (MCC, V055) and the lookup (rubroInfoFor) makes each code a child of its
-// rubro group (V058), so rollUpToParents gives one entry per group and a
-// split one per code, as with subcategories. Rows without a code form "Sin
-// rubro" (NO_RUBRO_NAME), counted like "Sin categoría" (expenses only) and
-// distinct from the "Otros" group of the codes with no group of their own.
-// rubroCoverage says how much of the expense amount has a rubro at all.
+// Rubro dimension: key = MCC, parent = rubro group (rubroInfoFor), so
+// rollUpToParents and the split apply unchanged; no code reads "Sin rubro".
 
 import { DEFAULT_CATEGORY_COLOR } from "@/lib/categories";
 import { merchantCategoryText } from "@/lib/merchant-category";
@@ -182,15 +176,9 @@ export interface SpendRubroCode {
   groupSlug: string | null;
 }
 
-/**
- * The rubro lookup the summaries read: each rubro group under its slug and
- * each code under itself, as a child of its group (slugs and 4-digit codes
- * never collide), so rollUpToParents sums codes into groups. A code is named
- * by its label, or "MCC <code>" without one; codes that share a label (the
- * network ranges label many codes alike) read merchantCategoryText's longer
- * form instead. With `split`, each group's codes get lighter shades of the
- * group's color so the slices stay apart; otherwise they take its color.
- */
+/** The rubro lookup: groups under their slug, codes as children of their
+ *  group so rollUpToParents sums them up. Codes sharing a label (network
+ *  ranges) read merchantCategoryText's longer form to stay apart. */
 export function rubroInfoFor(
   groups: readonly { slug: string; name: string; color: string }[],
   codes: readonly SpendRubroCode[],

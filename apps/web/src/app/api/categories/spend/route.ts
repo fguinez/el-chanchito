@@ -57,13 +57,9 @@ const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchan
  * Beside the spend, every category, group and the whole scope carry their
  * gross `expenses`, `income` and `net`; with a `categoryId`, product and
  * institution groups with income alone are listed too.
- * `dimension=rubro` (default `category`) keys the entries by rubro instead:
- * the effective merchant category code of each row, rolled into its rubro
- * group (one entry per group; `split=1` one per code), with "Sin rubro" for
- * the rows without a code (not the "Otros" group) and the response's
- * `coverage`: how much of the expense amount has a rubro. Every filter,
- * `categoryId` included, still applies, and `groupBy=category` groups by the
- * dimension (rubro group or code).
+ * `dimension=rubro` keys entries by rubro group (`split=1`: by code), with
+ * "Sin rubro" for rows without a code and a `coverage` figure;
+ * `groupBy=category` then groups by rubro.
  * 400 for a bad query, 404 for an unknown product or institution.
  */
 export async function GET(request: NextRequest) {
@@ -126,10 +122,7 @@ export async function GET(request: NextRequest) {
       conditions.push(inCategoryScope(categoryId));
     }
 
-    // Partial sums per key (category or code), product and month, split by
-    // sign so the expenses without a key stay apart from the income without
-    // one. A code's group and label are functions of it, so grouping by them
-    // too keeps the same parts.
+    // Split by sign so keyless expenses stay apart from keyless income.
     const key = rubro ? effectiveMerchantCategoryCode : transactions.categoryId;
     const [sums, cats, rubroGroups, book] = await Promise.all([
       db
