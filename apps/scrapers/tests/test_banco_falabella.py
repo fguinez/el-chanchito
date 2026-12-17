@@ -9,10 +9,12 @@ scraper legs run against a faked `fetch_session`.
 
 import asyncio
 import dataclasses
+import json
 import os
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -1106,6 +1108,9 @@ class _SessionPage:
 
     def __init__(self):
         self.checking_polled = False
+        self.context = SimpleNamespace(
+            expose_binding=lambda name, callback: None, add_init_script=lambda script: None
+        )
 
     def on(self, event, handler):
         pass
@@ -1121,6 +1126,16 @@ class _SessionPage:
     def wait_for_timeout(self, ms):
         if self.checking_polled:
             raise RuntimeError("Target page, context or browser has been closed")
+
+
+def _card_read_hearing_a_payload(bindings: dict):
+    """A `_read_card_movements` stand-in whose page delivers one payload to the hook first."""
+
+    def read_card(page, feed, warnings):
+        bindings[web._WIRE_BINDING](None, json.dumps(_wire_payload(_wire_item())))
+        return web.movements_from_rows([_row()], "unbilled"), RawStatement()
+
+    return read_card
 
 
 class TestReadSession:
@@ -1172,6 +1187,242 @@ class TestReadSession:
         assert session.warnings == [
             "Banco Falabella: reading the checking and line of credit cards failed (RuntimeError)"
         ]
+
+    def test_card_rows_take_the_payload_heard_while_reading(self, monkeypatch):
+        """A payload the hook hears during the card read lands on the card's rows."""
+        page = _SessionPage()
+        bindings: dict = {}
+        page.context = SimpleNamespace(
+            expose_binding=lambda name, callback: bindings.__setitem__(name, callback),
+            add_init_script=lambda script: None,
+        )
+        monkeypatch.setattr(web, "_wait_for_card_text", lambda page: _DASHBOARD_CARD_TEXT)
+        monkeypatch.setattr(web, "_read_card_movements", _card_read_hearing_a_payload(bindings))
+        monkeypatch.setattr(web, "_return_home", lambda page, home_url: True)
+        monkeypatch.setattr(web, "_read_other_products", lambda page, warnings: (None, None))
+
+        session = web.read_session(page)
+
+        (movement,) = session.movements
+        assert (movement.accounting_date, movement.country) == (date(2025, 3, 17), "CHL")
+        assert session.warnings == []
+
+
+def _wire_item(
+    occurred: str = "2025-03-15T00:00:00Z",
+    posted: str | None = "2025-03-17",
+    description: str = "COMPRA COMERCIO SINTETICO",
+    amount: int = 12345,
+    country: str | None = "CHL",
+) -> dict[str, Any]:
+    """One synthetic `/movements` payload item, shaped like the decrypted answer."""
+    location: dict[str, Any] = {"commerce": {"code": 0}}
+    if country is not None:
+        location["country"] = country
+    item: dict[str, Any] = {
+        "transaction": {
+            "transactionId": "T00000000000000000001",
+            "description": description,
+            "transactionAmount": amount,
+            "transactionDate": occurred,
+            "accountingDate": posted,
+        },
+        "ownership": {"ownershipId": "T"},
+        "transactionLocation": location,
+        "transactionType": {"code": "E", "description": "Debito a cuenta"},
+        "transactionStatus": {"code": "N0"},
+        "currency": {"code": 152, "description": "CLP"},
+        "accountingActionType": {"code": "C", "description": "CARGO"},
+        "movementType": "E",
+    }
+    return item
+
+
+def _wire_payload(*items) -> dict:
+    return {
+        "status": "SUCCESS",
+        "payload": {
+            "transactions": list(items),
+            "paginationInfo": {"limit": 20, "page": 1, "prev": None, "next": None},
+        },
+    }
+
+
+class TestWireMovementsFromPayload:
+    def test_reads_the_match_keys_and_the_extra_fields(self):
+        """Date part of the timestamp, unsigned amount, accounting date and country."""
+        rows = web.wire_movements_from_payload(_wire_payload(_wire_item(amount=-12345)))
+
+        assert rows == [
+            web.WireMovement(
+                transaction_date=date(2025, 3, 15),
+                description="COMPRA COMERCIO SINTETICO",
+                amount=Decimal(12345),
+                accounting_date=date(2025, 3, 17),
+                country="CHL",
+            )
+        ]
+
+    def test_missing_country_and_accounting_date_are_none(self):
+        item = _wire_item(country=None, posted=None)
+
+        (row,) = web.wire_movements_from_payload(_wire_payload(item))
+
+        assert (row.accounting_date, row.country) == (None, None)
+
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            {"transaction": {"transactionDate": "not-a-date", "transactionAmount": 1}},
+            {"transaction": {"transactionDate": "2025-03-15", "transactionAmount": "1"}},
+            {"transaction": {"transactionDate": "2025-03-15", "transactionAmount": True}},
+            {"no-transaction": {}},
+            "not-an-object",
+        ],
+    )
+    def test_malformed_rows_are_skipped(self, broken):
+        rows = web.wire_movements_from_payload(_wire_payload(broken, _wire_item()))
+
+        assert [row.transaction_date for row in rows] == [date(2025, 3, 15)]
+
+    @pytest.mark.parametrize("payload", [None, [], {"payload": None}, {"payload": {}}])
+    def test_other_shapes_yield_nothing(self, payload):
+        assert web.wire_movements_from_payload(payload) == []
+
+
+class TestEnrichMovements:
+    def _wire(self, *items):
+        return web.wire_movements_from_payload(_wire_payload(*items))
+
+    def test_matching_row_adds_accounting_date_and_country(self):
+        movements = web.movements_from_rows([_row()], "unbilled")
+
+        (movement,) = web.enrich_movements(movements, self._wire(_wire_item()))
+
+        assert (movement.accounting_date, movement.country) == (date(2025, 3, 17), "CHL")
+        assert movement.amount == Decimal(-12345)
+
+    def test_a_credit_matches_its_unsigned_payload_amount(self):
+        movements = web.movements_from_rows([_row(monto="$-12.345")], "unbilled")
+
+        (movement,) = web.enrich_movements(movements, self._wire(_wire_item()))
+
+        assert movement.amount == Decimal(12345)
+        assert movement.accounting_date == date(2025, 3, 17)
+
+    @pytest.mark.parametrize(
+        "item",
+        [
+            _wire_item(occurred="2025-03-14T00:00:00Z"),
+            _wire_item(amount=12346),
+        ],
+    )
+    def test_no_match_leaves_the_row_as_read(self, item):
+        movements = web.movements_from_rows([_row()], "unbilled")
+
+        assert web.enrich_movements(movements, self._wire(item)) == movements
+
+    def test_description_breaks_a_same_day_same_amount_tie(self):
+        movements = web.movements_from_rows([_row()], "unbilled")
+        wire = self._wire(
+            _wire_item(description="OTRO COMERCIO SINTETICO", posted="2025-03-18"),
+            _wire_item(description="Compra  comercio sintetico", posted="2025-03-17"),
+        )
+
+        (movement,) = web.enrich_movements(movements, wire)
+
+        assert movement.accounting_date == date(2025, 3, 17)
+
+    def test_an_unresolved_tie_adds_nothing(self):
+        """Two candidates the description cannot tell apart, with different dates."""
+        movements = web.movements_from_rows([_row(descripcion="RENAMED ON BILLING")], "unbilled")
+        wire = self._wire(
+            _wire_item(description="A", posted="2025-03-17"),
+            _wire_item(description="B", posted="2025-03-18"),
+        )
+
+        (movement,) = web.enrich_movements(movements, wire)
+
+        assert (movement.accounting_date, movement.country) == (None, None)
+
+    def test_agreeing_candidates_still_enrich(self):
+        """An installment purchase repeated in the payload carries one posting date."""
+        movements = web.movements_from_rows([_row(descripcion="RENAMED ON BILLING")], "billed")
+        wire = self._wire(_wire_item(description="A"), _wire_item(description="B"))
+
+        (movement,) = web.enrich_movements(movements, wire)
+
+        assert movement.accounting_date == date(2025, 3, 17)
+
+
+class TestEnrichMovementsRepeats:
+    def test_a_repeat_without_details_does_not_block_the_match(self):
+        movements = web.movements_from_rows([_row()], "unbilled")
+        wire = web.wire_movements_from_payload(
+            _wire_payload(_wire_item(posted=None, country=None), _wire_item())
+        )
+
+        (movement,) = web.enrich_movements(movements, wire)
+
+        assert (movement.accounting_date, movement.country) == (date(2025, 3, 17), "CHL")
+
+    def test_an_overlong_country_is_dropped(self):
+        (row,) = web.wire_movements_from_payload(_wire_payload(_wire_item(country="X" * 300)))
+
+        assert row.country is None
+
+
+class _BindingContext:
+    def __init__(self):
+        self.bindings: dict = {}
+        self.scripts: list[str] = []
+
+    def expose_binding(self, name, callback):
+        self.bindings[name] = callback
+
+    def add_init_script(self, script):
+        self.scripts.append(script)
+
+
+class _BindingPage:
+    def __init__(self):
+        self.context = _BindingContext()
+        self.evaluated: list[str] = []
+
+    def evaluate(self, script, *args):
+        self.evaluated.append(script)
+
+
+class TestWireFeed:
+    def test_attach_installs_the_hook_now_and_on_later_documents(self):
+        page = _BindingPage()
+        feed = web._WireFeed()
+
+        feed.attach(page, [])
+
+        assert set(page.context.bindings) == {web._WIRE_BINDING}
+        assert page.context.scripts == [web._WIRE_CAPTURE_JS]
+        assert page.evaluated == [web._WIRE_CAPTURE_JS]
+
+    def test_payloads_reach_the_feed_through_the_binding(self):
+        page = _BindingPage()
+        feed = web._WireFeed()
+        feed.attach(page, [])
+        callback = page.context.bindings[web._WIRE_BINDING]
+
+        callback(None, json.dumps(_wire_payload(_wire_item())))
+        callback(None, "{not json")
+
+        assert [row.accounting_date for row in feed.movements] == [date(2025, 3, 17)]
+
+    def test_a_failed_attach_is_a_warning(self):
+        feed = web._WireFeed()
+        warnings: list[str] = []
+
+        feed.attach(SimpleNamespace(), warnings)
+
+        assert feed.movements == []
+        assert warnings == [web._WIRE_ATTACH_WARNING]
 
 
 @dataclasses.dataclass
@@ -1530,6 +1781,35 @@ class TestScraperLegs:
         asyncio.run(BancoFalabellaScraper().scrape_transactions())
 
         assert calls.headless == [expected]
+
+
+class TestEnrichedTransactions:
+    def _install(self, monkeypatch, session: FalabellaSession) -> None:
+        async def fake_fetch_session(rut, password, *, headless=True):
+            return session
+
+        monkeypatch.setattr(mod, "fetch_session", fake_fetch_session)
+
+    def test_accounting_date_and_country_reach_the_transaction(self, monkeypatch):
+        movement = dataclasses.replace(
+            web.movements_from_rows([_row()], "unbilled")[0],
+            accounting_date=date(2025, 3, 17),
+            country="CHL",
+        )
+        self._install(monkeypatch, _session(movements=[movement]))
+
+        (transaction,) = asyncio.run(BancoFalabellaScraper().scrape_transactions())
+
+        assert transaction.accounting_date == date(2025, 3, 17)
+        assert present(transaction.location).country == "CHL"
+        assert transaction.external_id == external_id_for(web.movements_from_rows([_row()])[0])
+
+    def test_unmatched_rows_carry_neither(self, monkeypatch):
+        self._install(monkeypatch, _session())
+
+        transactions = asyncio.run(BancoFalabellaScraper().scrape_transactions())
+
+        assert {(t.accounting_date, t.location) for t in transactions} == {(None, None)}
 
 
 class _OkBox:

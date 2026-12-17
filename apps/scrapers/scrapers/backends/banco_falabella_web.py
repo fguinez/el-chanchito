@@ -11,7 +11,9 @@ never touch a browser. `fetch_session` is the single mockable seam.
 
 The data BFF (`/movement-cc/*`) encrypts its request bodies client-side, so the
 figures come from the rendered page; the decision record is in
-`institutions/banco_falabella.py`.
+`institutions/banco_falabella.py`. The page decrypts the answers itself, and a
+read-only `JSON.parse` hook (`_WireFeed`) passes every movements-shaped payload to
+Python only to add what the table lacks: each row's accounting date and country.
 
 The browser half, in order:
 
@@ -61,6 +63,7 @@ Set `BANCO_FALABELLA_HEADLESS=0` to watch the browser while debugging.
 """
 
 import asyncio
+import json
 import logging
 import re
 import sys
@@ -153,6 +156,10 @@ class RawMovement:
     `statement_date` is the closing date of the billed statement the row was
     read on, when the tab showed one (billed rows only, and never a later
     installment, which an earlier statement billed first). Neither is identity.
+
+    `accounting_date` and `country` are not in the table: they come from the
+    component's own movements payload (`enrich_movements`), None when no
+    payload row matched. Neither is identity.
     """
 
     transaction_date: date
@@ -164,6 +171,23 @@ class RawMovement:
     cuotas_total: int | None = None
     billed: bool | None = None
     statement_date: date | None = None
+    accounting_date: date | None = None
+    country: str | None = None
+
+
+@dataclass(frozen=True)
+class WireMovement:
+    """One row of the movements payload: the match keys plus what the table lacks.
+
+    `amount` is unsigned (the payload signs through a separate cargo/abono
+    code); `country` is the ISO 3166 code the payload gives, when it gives one.
+    """
+
+    transaction_date: date
+    description: str
+    amount: Decimal
+    accounting_date: date | None
+    country: str | None
 
 
 @dataclass(frozen=True)
@@ -483,6 +507,92 @@ def movements_from_rows(
             "Banco Falabella: skipped %d unusable %s rows", skipped, section or "movement"
         )
     return movements
+
+
+# Well under `TransactionLocation`'s text cap, so an odd value can never fail the row.
+_COUNTRY_MAX_LENGTH = 64
+
+
+def _iso_date(raw: Any) -> date | None:
+    """The date part of an ISO date or timestamp ("2026-01-31T00:00:00Z")."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        return date.fromisoformat(raw.strip()[:10])
+    except ValueError:
+        return None
+
+
+def wire_movements_from_payload(payload: Any) -> list[WireMovement]:
+    """The rows of one decrypted `/movements` payload; a malformed row is skipped.
+
+    The payload is `{"payload": {"transactions": [...]}}`, each item holding a
+    `transaction` (`transactionDate`, `accountingDate`, `description`,
+    `transactionAmount`) and an optional `transactionLocation.country`.
+    """
+    body = payload.get("payload") if isinstance(payload, dict) else None
+    items = body.get("transactions") if isinstance(body, dict) else None
+    if not isinstance(items, list):
+        return []
+    rows: list[WireMovement] = []
+    for item in items:
+        transaction = item.get("transaction") if isinstance(item, dict) else None
+        if not isinstance(transaction, dict):
+            continue
+        occurred = _iso_date(transaction.get("transactionDate"))
+        amount = transaction.get("transactionAmount")
+        if occurred is None or isinstance(amount, bool) or not isinstance(amount, int | float):
+            continue
+        location = item.get("transactionLocation")
+        country = location.get("country") if isinstance(location, dict) else None
+        if not isinstance(country, str) or len(country.strip()) > _COUNTRY_MAX_LENGTH:
+            country = None
+        rows.append(
+            WireMovement(
+                transaction_date=occurred,
+                description=str(transaction.get("description") or ""),
+                amount=abs(Decimal(str(amount))),
+                accounting_date=_iso_date(transaction.get("accountingDate")),
+                country=(country.strip() or None) if country else None,
+            )
+        )
+    return rows
+
+
+def _match_wire(movement: RawMovement, wire: list[WireMovement]) -> WireMovement | None:
+    """The payload row for a table row: same date and amount, description to break ties.
+
+    None when nothing matches, or when the candidates left disagree on what
+    they would add (two same-day, same-amount rows the description cannot tell
+    apart): a wrong accounting date is worse than none.
+    """
+    candidates = [
+        w
+        for w in wire
+        if w.transaction_date == movement.transaction_date and w.amount == abs(movement.amount)
+    ]
+    if len(candidates) > 1:
+        described = [
+            w for w in candidates if _normalize(w.description) == _normalize(movement.description)
+        ]
+        candidates = described or candidates
+    # Repeated payloads (retries, tab switches) may carry a row with and without details.
+    candidates = [w for w in candidates if (w.accounting_date, w.country) != (None, None)]
+    details = {(w.accounting_date, w.country) for w in candidates}
+    return candidates[0] if len(details) == 1 else None
+
+
+def enrich_movements(movements: list[RawMovement], wire: list[WireMovement]) -> list[RawMovement]:
+    """`movements` with the accounting date and country of their payload row, when one matches."""
+    enriched: list[RawMovement] = []
+    for movement in movements:
+        match = _match_wire(movement, wire)
+        if match is not None:
+            movement = replace(
+                movement, accounting_date=match.accounting_date, country=match.country
+            )
+        enriched.append(movement)
+    return enriched
 
 
 def _labelled_value(texts: list[str], index: int, label: str) -> str | None:
@@ -1315,6 +1425,62 @@ class _MovementsFeed:
         return settled[-1]
 
 
+# Read-only hook: forwards each decrypted `payload.transactions` answer to Python.
+_WIRE_BINDING = "__chanchitoFalabellaMovements"
+_WIRE_CAPTURE_JS = """
+(() => {
+  if (window.__chanchitoWireHook) return;
+  window.__chanchitoWireHook = true;
+  const parse = JSON.parse;
+  JSON.parse = function () {
+    const result = parse.apply(this, arguments);
+    try {
+      const body = result && result.payload;
+      if (body && Array.isArray(body.transactions) && window.%s) {
+        window.%s(arguments[0]);
+      }
+    } catch (error) {}
+    return result;
+  };
+})();
+""" % (_WIRE_BINDING, _WIRE_BINDING)
+
+
+_WIRE_ATTACH_WARNING = (
+    "Banco Falabella: the movements payload hook did not attach (no accounting dates or countries)"
+)
+
+
+class _WireFeed:
+    """The decrypted movements payloads the page parsed, as `WireMovement`s.
+
+    Only an enrichment source: the figures still come from the rendered table,
+    so a feed that never attaches or never hears anything costs nothing but
+    the accounting dates and countries.
+    """
+
+    def __init__(self) -> None:
+        self.movements: list[WireMovement] = []
+
+    def attach(self, page, warnings: list[str]) -> None:
+        """Install the hook on this document and on every later one; a failure is a warning."""
+        try:
+            page.context.expose_binding(_WIRE_BINDING, self.on_payload)
+            page.context.add_init_script(_WIRE_CAPTURE_JS)
+            page.evaluate(_WIRE_CAPTURE_JS)
+        except Exception:
+            logger.warning(_WIRE_ATTACH_WARNING)
+            logger.debug("Banco Falabella: payload hook error", exc_info=True)
+            warnings.append(_WIRE_ATTACH_WARNING)
+
+    def on_payload(self, source, text) -> None:
+        """Binding callback: keep the rows of one payload; a bad one is dropped."""
+        try:
+            self.movements.extend(wire_movements_from_payload(json.loads(text)))
+        except Exception:
+            logger.debug("Banco Falabella: dropped an unreadable movements payload")
+
+
 def _click_retry(page) -> bool:
     """Click the component's "Reintentar", giving the error view a few polls to render."""
     for _ in range(_RETRY_CLICK_POLLS):
@@ -1498,6 +1664,8 @@ def read_session(page) -> FalabellaSession:
     home_url = page.url
     feed = _MovementsFeed()
     feed.attach(page)
+    wire = _WireFeed()
+    wire.attach(page, warnings)
     _keep_alive(page)
     _dismiss_overlays(page)
 
@@ -1507,6 +1675,7 @@ def read_session(page) -> FalabellaSession:
         warnings.append("Banco Falabella: the card available cupo did not parse")
         balance = None
     movements, statement = _read_card_movements(page, feed, warnings)
+    movements = enrich_movements(movements, wire.movements)
 
     checking, line = _guarded(
         lambda: _read_dashboard_products(page, home_url, warnings),
