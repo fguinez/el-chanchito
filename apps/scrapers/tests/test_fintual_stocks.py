@@ -416,6 +416,65 @@ class TestOtherMovements:
         assert txn.amount == Decimal("-12.34")
 
 
+class TestOriginalAmount:
+    """A deposit or withdrawal carries its peso side as the original amount."""
+
+    def test_a_deposit_carries_the_pesos_sent(self):
+        (txn,) = _transactions(stocksDomesticBankDeposits=[_deposit()])
+
+        assert txn.amount == Decimal("1234.56")
+        assert (txn.original_amount, txn.original_currency) == (Decimal("1000000.00"), "CLP")
+
+    def test_a_withdrawal_carries_the_pesos_paid_out_signed_like_the_wallet(self):
+        (txn,) = _transactions(stocksDomesticBankWithdrawals=[_withdrawal()])
+
+        assert txn.amount == Decimal("-100.00")
+        assert (txn.original_amount, txn.original_currency) == (Decimal("-1000000.00"), "CLP")
+
+    @pytest.mark.parametrize(
+        "capital",
+        [
+            pytest.param(None, id="absent"),
+            pytest.param(_money(999.99), id="usd"),
+            pytest.param(_money("1000000", "CLP"), id="not-a-number"),
+            pytest.param(_money(0, "CLP"), id="zero"),
+            pytest.param(_money(1000000, "clp"), id="not-an-iso-code"),
+            pytest.param(_money(1e17, "CLP"), id="too-large"),
+            pytest.param(_money(1e300, "CLP"), id="past-decimal-precision"),
+        ],
+    )
+    def test_an_unusable_peso_side_leaves_the_deposit_without_one(self, capital):
+        row = _deposit()
+        row["capital"] = capital
+        (txn,) = _transactions(stocksDomesticBankDeposits=[row])
+
+        assert txn.amount == Decimal("1234.56")
+        assert txn.original_amount is None and txn.original_currency is None
+
+    def test_a_withdrawal_reads_the_orders_domestic_side_not_the_request(self):
+        row = _withdrawal()
+        row["requestedCapital"] = _money(1000000, "CLP")
+        row["forexOrder"]["domesticCapital"] = None
+        (txn,) = _transactions(stocksDomesticBankWithdrawals=[row])
+
+        assert txn.original_amount is None
+
+    def test_a_negative_peso_figure_is_signed_by_the_movement(self):
+        row = _deposit()
+        row["capital"] = _money(-999999, "CLP")
+        (txn,) = _transactions(stocksDomesticBankDeposits=[row])
+
+        assert txn.original_amount == Decimal("999999.00")
+
+    def test_other_movements_carry_no_original_amount(self):
+        txns = _transactions(
+            stocksWalletAssetSubscriptionInstructions=[_order()],
+            stocksWalletDividends=[_dividend()],
+        )
+
+        assert all(t.original_amount is None and t.original_currency is None for t in txns)
+
+
 class TestSkippedRows:
     @pytest.mark.parametrize(
         "lists",
