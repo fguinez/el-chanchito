@@ -4,12 +4,8 @@ import { db } from "@/lib/db";
 import { merchantCategoryCodes, merchantCategoryGroups } from "@/lib/db/schema";
 import type { MerchantCategoryCatalog } from "@/lib/merchant-category";
 
-/** GET /api/merchant-categories: the standard rubro taxonomy, read-only.
- *  `{ groups, codes }`: the rubro groups (V058) ordered by sortOrder, and the
- *  labelled ISO 18245 merchant category codes (V055, V056) with their group,
- *  ordered by code. Reference data for pickers and legends (the automation
- *  builder's "Rubro del comercio" condition); a transaction may carry a code
- *  not listed here, which merchant_category_group() puts in a range group. */
+/** GET /api/merchant-categories: the read-only rubro taxonomy, `{ groups, codes }`
+ *  (groups by sortOrder, codes by code; V055, V056, V058). */
 export async function GET() {
   try {
     const [groups, codes] = await Promise.all([
