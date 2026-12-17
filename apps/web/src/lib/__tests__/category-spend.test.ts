@@ -9,6 +9,11 @@ import {
   SPLIT_DIRECT_NAME,
   monthWindow,
   monthsBetween,
+  NO_RUBRO_NAME,
+  RUBRO_SPEND_LABELS,
+  rubroCoverage,
+  rubroInfoFor,
+  spendKey,
   summarizeSpend,
   UNCATEGORIZED_COLOR,
   UNCATEGORIZED_NAME,
@@ -426,5 +431,149 @@ describe("categoryDetailHref", () => {
   it("opens a category, or none for uncategorized", () => {
     expect(categoryDetailHref(FOOD)).toBe(`/categories?category=${FOOD}`);
     expect(categoryDetailHref(null)).toBe("/categories?category=none");
+  });
+});
+
+describe("rubro dimension", () => {
+  // Synthetic rubro groups and codes shaped like V058's reference data.
+  const groups = [
+    { slug: "supermercados", name: "Supermercados", color: "#16a34a" },
+    { slug: "restaurantes", name: "Restaurantes y delivery", color: "#f97316" },
+    { slug: "viajes", name: "Viajes y turismo", color: "#06b6d4" },
+    { slug: "otros", name: "Otros", color: "#94a3b8" },
+  ];
+  const codes = [
+    { code: "5411", label: "Supermercados", groupSlug: "supermercados" },
+    { code: "5812", label: "Restaurantes", groupSlug: "restaurantes" },
+    { code: "5814", label: "Comida rápida", groupSlug: "restaurantes" },
+    { code: "3001", label: "Aerolíneas", groupSlug: "viajes" },
+    { code: "3002", label: "Aerolíneas", groupSlug: "viajes" },
+    { code: "9999", label: null, groupSlug: "otros" },
+  ];
+  const rows = [
+    row({ key: "5411", amount: -2_500_000 }),
+    row({ key: "5812", amount: -1_000_000 }),
+    row({ key: "5814", amount: -999_999 }),
+    row({ key: "9999", amount: -1_000_000 }),
+    row({ key: null, amount: -1_000_000 }),
+    row({ key: null, amount: 2_500_000 }),
+  ];
+
+  it("names codes by label, MCC code without one, and the long form for shared labels", () => {
+    const lookup = rubroInfoFor(groups, codes);
+    expect(lookup.get("supermercados")).toEqual({
+      id: "supermercados",
+      name: "Supermercados",
+      color: "#16a34a",
+      parentId: null,
+    });
+    expect(lookup.get("5812")).toEqual({
+      id: "5812",
+      name: "Restaurantes",
+      color: "#f97316",
+      parentId: "restaurantes",
+    });
+    expect(lookup.get("9999")?.name).toBe("MCC 9999");
+    expect(lookup.get("3001")?.name).toBe("Aerolíneas (MCC 3001)");
+    expect(lookup.get("3002")?.name).toBe("Aerolíneas (MCC 3002)");
+  });
+
+  it("shades a group's codes apart when split", () => {
+    const lookup = rubroInfoFor(groups, codes, { split: true });
+    const fast = lookup.get("5814")?.color;
+    const full = lookup.get("5812")?.color;
+    expect(fast).toMatch(/^#[0-9a-f]{6}$/);
+    expect(full).toMatch(/^#[0-9a-f]{6}$/);
+    expect(fast).not.toBe(full);
+    expect(fast).not.toBe("#f97316");
+    expect(lookup.get("restaurantes")?.color).toBe("#f97316");
+  });
+
+  it("rolls codes into one entry per rubro group, Sin rubro apart from Otros", () => {
+    const lookup = rubroInfoFor(groups, codes);
+    const result = summarizeSpend(rollUpToParents(rows, lookup), lookup, RUBRO_SPEND_LABELS);
+    expect(result.categories.map((c) => [c.key, c.name, c.amount])).toEqual([
+      ["supermercados", "Supermercados", 2_500_000],
+      ["restaurantes", "Restaurantes y delivery", 1_999_999],
+      ["otros", "Otros", 1_000_000],
+      [null, NO_RUBRO_NAME, 1_000_000],
+    ]);
+    expect(result.categories[3].color).toBe(UNCATEGORIZED_COLOR);
+    expect(result.categories[2].color).toBe("#94a3b8");
+  });
+
+  it("keeps codes apart when split", () => {
+    const lookup = rubroInfoFor(groups, codes, { split: true });
+    const result = summarizeSpend(rows, lookup, RUBRO_SPEND_LABELS);
+    expect(result.categories.map((c) => [c.key, c.amount])).toEqual([
+      ["5411", 2_500_000],
+      // Ties rank by name: "MCC 9999" before "Restaurantes".
+      ["9999", 1_000_000],
+      ["5812", 1_000_000],
+      ["5814", 999_999],
+      [null, 1_000_000],
+    ]);
+  });
+
+  it("nets refunds within a rubro", () => {
+    const lookup = rubroInfoFor(groups, codes);
+    const result = summarizeSpend(
+      rollUpToParents(
+        [
+          row({ key: "5812", amount: -2_500_000 }),
+          row({ key: "5814", amount: 1_000_000 }),
+          row({ key: "5411", amount: -999_999 }),
+          row({ key: "5411", amount: 999_999 }),
+        ],
+        lookup
+      ),
+      lookup,
+      RUBRO_SPEND_LABELS
+    );
+    expect(result.categories.map((c) => [c.key, c.amount])).toEqual([
+      ["restaurantes", 1_500_000],
+    ]);
+  });
+
+  it("names an unknown key Rubro and groups by the dimension", () => {
+    const lookup = rubroInfoFor(groups, []);
+    const [only] = summarizeSpend([row({ key: "1234" })], lookup, RUBRO_SPEND_LABELS)
+      .categories;
+    expect(only.name).toBe("Rubro");
+    const byKey = groupSpend(
+      rollUpToParents(rows, rubroInfoFor(groups, codes)),
+      rubroInfoFor(groups, codes),
+      "category",
+      undefined,
+      { labels: RUBRO_SPEND_LABELS }
+    );
+    // Ties rank by key: "none" before "otros".
+    expect(byKey.map((g) => g.key)).toEqual([
+      "supermercados",
+      "restaurantes",
+      spendKey(null),
+      "otros",
+    ]);
+    expect(byKey[2].categories[0].name).toBe(NO_RUBRO_NAME);
+  });
+
+  it("measures the coverage of the expense amount", () => {
+    expect(rubroCoverage(rows)).toEqual({
+      expenses: 6_499_999,
+      withRubro: 5_499_999,
+      percent: (5_499_999 / 6_499_999) * 100,
+    });
+    expect(
+      rubroCoverage([row({ key: "5411", amount: -1_000_000 }), row({ key: "5411", amount: 999_999 })])
+    ).toEqual({ expenses: 1_000_000, withRubro: 1_000_000, percent: 100 });
+  });
+
+  it("leaves transfers out of the coverage and has none without expenses", () => {
+    expect(
+      rubroCoverage([
+        row({ key: null, amount: 2_500_000 }),
+        row({ key: null, amount: -1_000_000, isInternalTransfer: true }),
+      ])
+    ).toEqual({ expenses: 0, withRubro: 0, percent: null });
   });
 });

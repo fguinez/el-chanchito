@@ -26,8 +26,18 @@
 // the split instead (categoryInfoFor with `splitParentId`): one slice per
 // subcategory plus SPLIT_DIRECT_NAME for the rows assigned to the parent
 // itself.
+//
+// Dimensions: the same math runs over another key than the category. With
+// the rubro dimension a row's key is its effective merchant category code
+// (MCC, V055) and the lookup (rubroInfoFor) makes each code a child of its
+// rubro group (V058), so rollUpToParents gives one entry per group and a
+// split one per code, as with subcategories. Rows without a code form "Sin
+// rubro" (NO_RUBRO_NAME), counted like "Sin categoría" (expenses only) and
+// distinct from the "Otros" group of the codes with no group of their own.
+// rubroCoverage says how much of the expense amount has a rubro at all.
 
 import { DEFAULT_CATEGORY_COLOR } from "@/lib/categories";
+import { merchantCategoryText } from "@/lib/merchant-category";
 import { countsTowardFlow } from "@/lib/transactions";
 
 /** The `categoryId` query value that selects uncategorized rows. */
@@ -42,6 +52,36 @@ export function spendKey(key: string | null): string {
 export const UNCATEGORIZED_NAME = "Sin categoría";
 /** Gray of the uncategorized slice. */
 export const UNCATEGORIZED_COLOR = "#cbd5e1";
+
+/** What a spend entry's key is: a category id, or (rubro) a rubro group slug
+ *  or merchant category code. */
+export const SPEND_DIMENSIONS = ["category", "rubro"] as const;
+export type SpendDimension = (typeof SPEND_DIMENSIONS)[number];
+
+/** The rubro dimension's entry for the rows without an effective rubro. */
+export const NO_RUBRO_NAME = "Sin rubro";
+
+/** The names a dimension gives the entries its lookup does not name. */
+export interface SpendLabels {
+  /** The entry of the rows without a key. */
+  unassigned: { name: string; color: string };
+  /** A key missing from the lookup. */
+  unknownName: string;
+}
+
+export const CATEGORY_SPEND_LABELS: SpendLabels = {
+  unassigned: { name: UNCATEGORIZED_NAME, color: UNCATEGORIZED_COLOR },
+  unknownName: "Categoría",
+};
+
+export const RUBRO_SPEND_LABELS: SpendLabels = {
+  unassigned: { name: NO_RUBRO_NAME, color: UNCATEGORIZED_COLOR },
+  unknownName: "Rubro",
+};
+
+export function spendLabelsFor(dimension: SpendDimension): SpendLabels {
+  return dimension === "rubro" ? RUBRO_SPEND_LABELS : CATEGORY_SPEND_LABELS;
+}
 
 export const SPEND_GROUP_BYS = [
   "none",
@@ -70,7 +110,8 @@ export interface SpendCategoryInfo {
   id: string;
   name: string;
   color: string | null;
-  /** The top-level category this one is a subcategory of (V046). */
+  /** The top-level category this one is a subcategory of (V046); for a
+   *  merchant category code, its rubro group's slug. */
   parentId?: string | null;
 }
 
@@ -133,6 +174,83 @@ export function categoryInfoFor(
   return info;
 }
 
+/** A merchant category code seen in the spend rows, with what the database
+ *  says of it (merchant_category_label() and merchant_category_group()). */
+export interface SpendRubroCode {
+  code: string;
+  label: string | null;
+  groupSlug: string | null;
+}
+
+/**
+ * The rubro lookup the summaries read: each rubro group under its slug and
+ * each code under itself, as a child of its group (slugs and 4-digit codes
+ * never collide), so rollUpToParents sums codes into groups. A code is named
+ * by its label, or "MCC <code>" without one; codes that share a label (the
+ * network ranges label many codes alike) read merchantCategoryText's longer
+ * form instead. With `split`, each group's codes get lighter shades of the
+ * group's color so the slices stay apart; otherwise they take its color.
+ */
+export function rubroInfoFor(
+  groups: readonly { slug: string; name: string; color: string }[],
+  codes: readonly SpendRubroCode[],
+  { split = false }: { split?: boolean } = {}
+): Map<string, SpendCategoryInfo> {
+  const info = new Map<string, SpendCategoryInfo>();
+  for (const g of groups) {
+    info.set(g.slug, { id: g.slug, name: g.name, color: g.color, parentId: null });
+  }
+  const labelCount = new Map<string, number>();
+  for (const c of codes) {
+    if (c.label) labelCount.set(c.label, (labelCount.get(c.label) ?? 0) + 1);
+  }
+  const named = codes.map((c) => ({
+    ...c,
+    name:
+      c.label && labelCount.get(c.label) === 1
+        ? c.label
+        : merchantCategoryText(c.code, c.label),
+  }));
+  const shades = new Map<string, number>();
+  for (const c of named.sort((a, b) => a.name.localeCompare(b.name, "es"))) {
+    const groupColor = c.groupSlug ? (info.get(c.groupSlug)?.color ?? null) : null;
+    let color = groupColor;
+    if (split && c.groupSlug) {
+      const shade = shades.get(c.groupSlug) ?? 0;
+      shades.set(c.groupSlug, shade + 1);
+      color = lightenColor(groupColor ?? DEFAULT_CATEGORY_COLOR, 0.2 + 0.15 * (shade % 4));
+    }
+    info.set(c.code, { id: c.code, name: c.name, color, parentId: c.groupSlug });
+  }
+  return info;
+}
+
+/** How much of the expense amount the rubro dimension covers. */
+export interface RubroCoverage {
+  /** Gross expenses of the counted rows, positive, in the scope's currency. */
+  expenses: number;
+  /** The part of `expenses` whose rows have an effective rubro. */
+  withRubro: number;
+  /** withRubro over expenses, 0 to 100; null without expenses. */
+  percent: number | null;
+}
+
+/** Coverage of `rows` keyed by rubro (a null key has none). */
+export function rubroCoverage(rows: readonly SpendRow[]): RubroCoverage {
+  let expenses = 0;
+  let withRubro = 0;
+  for (const row of rows) {
+    if (!countsTowardFlow(row) || !(row.amount < 0)) continue;
+    expenses -= row.amount;
+    if (row.key != null) withRubro -= row.amount;
+  }
+  return {
+    expenses,
+    withRubro,
+    percent: expenses > 0 ? (withRubro / expenses) * 100 : null,
+  };
+}
+
 /** Gross flows of a set of counted rows, in the scope's currency. */
 export interface SpendFlows {
   /** Sum of the negative rows, as a positive number. */
@@ -163,8 +281,8 @@ export interface CategorySpendSummary extends SpendFlows {
 }
 
 export interface CategorySpendGroup extends CategorySpendSummary {
-  /** YYYY-MM, product id, institution slug, or category id
-   *  (UNCATEGORIZED_PARAM for "Sin categoría"). */
+  /** YYYY-MM, product id, institution slug, or the dimension's key (see
+   *  spendKey: UNCATEGORIZED_PARAM for "Sin categoría" or "Sin rubro"). */
   key: string;
 }
 
@@ -177,11 +295,15 @@ export interface CategorySpendResponse extends CategorySpendSummary {
   month: string | null;
   /** The product's own currency for a product scope, else CLP. */
   currency: string;
+  dimension: SpendDimension;
   groupBy: SpendGroupBy;
   /** Present unless `groupBy` is "none"; `label` is the YYYY-MM month, the
-   *  product's display name, the institution's name or the category's name
-   *  (with its color, for category groups). */
+   *  product's display name, the institution's name or the name of the
+   *  dimension's entry (with its color, for "category" groups: by category,
+   *  or by rubro group or code with the rubro dimension). */
   groups?: (CategorySpendGroup & { label: string; color?: string })[];
+  /** Only with the rubro dimension. */
+  coverage?: RubroCoverage;
   /** Expense rows (amount < 0) left out because their currency has no CLP
    *  rate; unconvertible income never counts as spend, so it is not here. */
   unconvertedCount: number;
@@ -193,10 +315,12 @@ function flowsOf(expenses: number, income: number): SpendFlows {
   return { expenses, income, net: expenses - income };
 }
 
-/** Spend per category over `rows`, ranked, with shares of the total. */
+/** Spend per category (or the dimension's key) over `rows`, ranked, with
+ *  shares of the total. `labels` names the entries the lookup does not. */
 export function summarizeSpend(
   rows: readonly SpendRow[],
-  categoryInfo: ReadonlyMap<string, SpendCategoryInfo>
+  categoryInfo: ReadonlyMap<string, SpendCategoryInfo>,
+  labels: SpendLabels = CATEGORY_SPEND_LABELS
 ): CategorySpendSummary {
   // Gross expenses and income per category id ("" = uncategorized).
   const gross = new Map<string, { expenses: number; income: number }>();
@@ -224,8 +348,8 @@ export function summarizeSpend(
       if (entry.expenses > 0) {
         uncategorized = {
           key: null,
-          name: UNCATEGORIZED_NAME,
-          color: UNCATEGORIZED_COLOR,
+          name: labels.unassigned.name,
+          color: labels.unassigned.color,
           amount: entry.expenses,
           ...flows,
         };
@@ -236,7 +360,7 @@ export function summarizeSpend(
     const info = categoryInfo.get(key);
     ranked.push({
       key,
-      name: info?.name ?? "Categoría",
+      name: info?.name ?? labels.unknownName,
       color: info?.color ?? DEFAULT_CATEGORY_COLOR,
       amount: flows.net,
       ...flows,
@@ -282,19 +406,22 @@ export function monthsBetween(from: string, to: string): string[] {
 }
 
 /**
- * `rows` split by month, product or institution, each part summarized on its
- * own (shares are of the part's total). Month groups run oldest first and
+ * `rows` split by month, product, institution or "category" (the dimension's
+ * key), each part summarized on its own (shares are of the part's total). Month groups run oldest first and
  * cover every month of `window` when given, empty ones included, so a bar
  * chart keeps its gaps; product, institution and category groups run largest
  * first and leave out those with no spend, unless `keepIncomeGroups` keeps those with
- * income (ranked after the spenders, by income).
+ * income (ranked after the spenders, by income). `labels` as summarizeSpend.
  */
 export function groupSpend(
   rows: readonly SpendRow[],
   categoryInfo: ReadonlyMap<string, SpendCategoryInfo>,
   groupBy: Exclude<SpendGroupBy, "none">,
   window?: { from: string; to: string },
-  { keepIncomeGroups = false }: { keepIncomeGroups?: boolean } = {}
+  {
+    keepIncomeGroups = false,
+    labels = CATEGORY_SPEND_LABELS,
+  }: { keepIncomeGroups?: boolean; labels?: SpendLabels } = {}
 ): CategorySpendGroup[] {
   const parts = new Map<string, SpendRow[]>();
   if (groupBy === "month" && window) {
@@ -309,7 +436,7 @@ export function groupSpend(
 
   const groups = [...parts].map(([key, part]) => ({
     key,
-    ...summarizeSpend(part, categoryInfo),
+    ...summarizeSpend(part, categoryInfo, labels),
   }));
   if (groupBy === "month") return groups.sort((a, b) => a.key.localeCompare(b.key));
   return groups

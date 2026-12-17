@@ -37,15 +37,21 @@ describe.skipIf(!ADMIN_URL)("category spend (real PostgreSQL)", () => {
   async function txn(
     amount: number,
     date: string,
-    extra: { categoryId?: string | null; transfer?: boolean; deleted?: boolean } = {}
+    extra: {
+      categoryId?: string | null;
+      transfer?: boolean;
+      deleted?: boolean;
+      mcc?: string;
+    } = {}
   ) {
     // The insert trigger would categorize by rules; there are none here.
     await sql`
       INSERT INTO transactions (product_id, description, amount, transaction_date,
-        source, category_id, is_manually_categorized, is_internal_transfer, deleted_at)
+        source, category_id, is_manually_categorized, is_internal_transfer, deleted_at,
+        merchant_category_code)
       VALUES (${productId}, 'MOVIMIENTO DE PRUEBA', ${amount}, ${date}, 'test',
         ${extra.categoryId ?? null}, true, ${extra.transfer ?? false},
-        ${extra.deleted ? new Date() : null})`;
+        ${extra.deleted ? new Date() : null}, ${extra.mcc ?? null})`;
   }
 
   async function spend(query: string) {
@@ -131,6 +137,45 @@ describe.skipIf(!ADMIN_URL)("category spend (real PostgreSQL)", () => {
     expect(scoped.total).toBe(1_500_000);
     expect(scoped.groups).toEqual([
       expect.objectContaining({ key: "banco-de-prueba", label: "Banco de Prueba" }),
+    ]);
+  });
+
+  it("groups by rubro with Sin rubro apart from Otros and a coverage figure", async () => {
+    await txn(-2_500_000, "2026-01-10", { mcc: "5411" });
+    await txn(-1_000_000, "2026-01-11", { mcc: "5812" });
+    await txn(-999_999, "2026-01-12", { mcc: "5814" });
+    // Unlisted and outside the 3000-3999 brand range: the "otros" group.
+    await txn(-999_999, "2026-01-13", { mcc: "0001" });
+    await txn(-1_000_000, "2026-01-14");
+    await txn(2_500_000, "2026-01-15");
+    await txn(-1_000_000, "2026-01-16", { mcc: "5411", transfer: true });
+
+    const body = await spend("from=2026-01-01&to=2026-01-31&dimension=rubro");
+    expect(
+      body.categories.map((c: { key: string | null; name: string; amount: number }) => [
+        c.key,
+        c.name,
+        c.amount,
+      ])
+    ).toEqual([
+      ["supermercados", "Supermercados", 2_500_000],
+      ["restaurantes", "Restaurantes y delivery", 1_999_999],
+      ["otros", "Otros", 999_999],
+      [null, "Sin rubro", 1_000_000],
+    ]);
+    expect(body.coverage).toEqual({
+      expenses: 6_499_998,
+      withRubro: 5_499_998,
+      percent: (5_499_998 / 6_499_998) * 100,
+    });
+
+    const split = await spend("from=2026-01-01&to=2026-01-31&dimension=rubro&split=1");
+    expect(split.categories.map((c: { key: string | null }) => c.key)).toEqual([
+      "5411",
+      "5812",
+      "5814",
+      "0001",
+      null,
     ]);
   });
 });

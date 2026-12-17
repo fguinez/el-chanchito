@@ -510,6 +510,16 @@ is shown per category (`rollUpToParents` in `lib/category-spend`), and a
 matches only its own rows. Deleting a parent promotes its subcategories to
 top-level.
 
+`GET /api/categories/spend` takes `dimension=category|rubro` (default
+`category`). With `rubro` the same summaries key the rows by their effective
+merchant category code (`effectiveMerchantCategoryCode` in
+`lib/db/transactions`) instead of the category: codes roll into their rubro
+group (V058) like subcategories into their parent (`split=1` keeps codes
+apart), rows without a code form "Sin rubro" (not the "Otros" group), and the
+response adds `coverage`, the share of the expense amount with a rubro.
+Entries carry a neutral `key` (category id, group slug or code; null for the
+entry without one) in both dimensions.
+
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
 history is the visible categorized rows grouped by trimmed lowercase

@@ -1,9 +1,15 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
-import type { SQL } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { argOf, createFakeDb, type RecordedQuery } from "./fake-db";
-import { categories, institutions, products, transactions } from "@/lib/db/schema";
+import {
+  categories,
+  institutions,
+  merchantCategoryGroups,
+  products,
+  transactions,
+} from "@/lib/db/schema";
 import type { RateBook } from "@/lib/rates";
 
 // The wiring of GET /api/categories/spend: validation before any query, the
@@ -30,6 +36,8 @@ const TRIP = "33333333-3333-4333-8333-333333333333";
 
 interface Sum {
   key: string | null;
+  rubroGroup: string | null;
+  rubroLabel: string | null;
   productId: string;
   productName: string;
   productKind: string;
@@ -44,6 +52,8 @@ interface Sum {
 function sum(over: Partial<Sum>): Sum {
   return {
     key: FOOD,
+    rubroGroup: null,
+    rubroLabel: null,
     productId: CARD,
     productName: "Tarjeta de prueba",
     productKind: "credit_card",
@@ -68,6 +78,13 @@ function respond(query: RecordedQuery): unknown {
       { id: TRIP, name: "Viaje de prueba", color: null, parentId: FUN },
     ];
   }
+  if (from === merchantCategoryGroups) {
+    return [
+      { slug: "supermercados", name: "Supermercados", color: "#16a34a" },
+      { slug: "restaurantes", name: "Restaurantes y delivery", color: "#f97316" },
+      { slug: "otros", name: "Otros", color: "#94a3b8" },
+    ];
+  }
   if (from === products) return world.product ? [world.product] : [];
   if (from === institutions) return world.institution ? [{ id: "inst" }] : [];
   if (from === transactions) return world.sums;
@@ -81,6 +98,20 @@ function get(query: string) {
 function spendWhereSql(): string {
   const select = fake.queries.find((q) => argOf(q, "from") === transactions);
   return new PgDialect().sqlToQuery(argOf(select!, "where") as SQL).sql.toLowerCase();
+}
+
+/** The spend query's GROUP BY list, rendered. */
+function spendGroupBySql(): string {
+  const select = fake.queries.find((q) => argOf(q, "from") === transactions);
+  const keys = select!.calls.find((c) => c.method === "groupBy")!.args;
+  return new PgDialect()
+    .sqlToQuery(sql.join(keys.map((k) => sql`${k}`), sql`, `))
+    .sql.toLowerCase();
+}
+
+/** A partial sum of rows with a merchant category code. */
+function coded(code: string, group: string, label: string | null, amount: string): Sum {
+  return sum({ key: code, rubroGroup: group, rubroLabel: label, amount });
 }
 
 beforeEach(() => {
@@ -98,6 +129,7 @@ describe("GET /api/categories/spend validation", () => {
     ["from=2026-01-01&to=2026-01-31&groupBy=week", "groupBy"],
     ["from=2026-01-01&to=2026-01-31&categoryId=food", "categoryId"],
     ["from=2026-01-01&to=2026-01-31&productId=nope", "productId"],
+    ["from=2026-01-01&to=2026-01-31&dimension=foo", "dimension"],
   ])("rejects %s on %s before querying", async (query, field) => {
     const res = await get(query);
     expect(res.status).toBe(400);
@@ -297,5 +329,101 @@ describe("GET /api/categories/spend", () => {
     const sql = spendWhereSql();
     expect(sql).toContain('"scheduled_month" =');
     expect(sql).not.toContain('"transaction_date"');
+  });
+});
+
+describe("GET /api/categories/spend?dimension=rubro", () => {
+  const sums = () => [
+    coded("5411", "supermercados", "Supermercados", "-2500000.00"),
+    coded("5812", "restaurantes", "Restaurantes", "-1000000.00"),
+    coded("5814", "restaurantes", "Comida rápida", "-999999.00"),
+    coded("9999", "otros", null, "-999999.00"),
+    sum({ key: null, amount: "-1000000.00" }),
+    sum({ key: null, amount: "2500000.00" }),
+  ];
+
+  it("defaults to categories without coverage", async () => {
+    world.sums = [sum({ key: FOOD, amount: "-1000000.00" })];
+    const body = await (await get("from=2026-01-01&to=2026-01-31")).json();
+    expect(body.dimension).toBe("category");
+    expect(body.coverage).toBeUndefined();
+    expect(body.categories).toEqual([
+      expect.objectContaining({ key: FOOD, name: "Comida", amount: 1_000_000 }),
+    ]);
+    expect(spendGroupBySql()).toContain('"category_id"');
+    expect(spendGroupBySql()).not.toContain("merchant_category_group(");
+    expect(
+      fake.queries.some((q) => argOf(q, "from") === merchantCategoryGroups)
+    ).toBe(false);
+  });
+
+  it("groups by code into rubro groups with Sin rubro and coverage", async () => {
+    world.sums = sums();
+    const body = await (
+      await get("from=2026-01-01&to=2026-01-31&dimension=rubro")
+    ).json();
+    const groupBy = spendGroupBySql();
+    expect(groupBy).toContain('"merchant_category_code"');
+    expect(groupBy).toContain("merchant_category_group(");
+    expect(groupBy).not.toContain('"category_id"');
+    expect(fake.queries.some((q) => argOf(q, "from") === categories)).toBe(false);
+    expect(body.dimension).toBe("rubro");
+    expect(
+      body.categories.map((c: { key: string | null; name: string; amount: number }) => [
+        c.key,
+        c.name,
+        c.amount,
+      ])
+    ).toEqual([
+      ["supermercados", "Supermercados", 2_500_000],
+      ["restaurantes", "Restaurantes y delivery", 1_999_999],
+      ["otros", "Otros", 999_999],
+      [null, "Sin rubro", 1_000_000],
+    ]);
+    expect(body.coverage).toEqual({
+      expenses: 6_499_998,
+      withRubro: 5_499_998,
+      percent: (5_499_998 / 6_499_998) * 100,
+    });
+  });
+
+  it("keeps codes apart when split", async () => {
+    world.sums = sums();
+    const body = await (
+      await get("from=2026-01-01&to=2026-01-31&dimension=rubro&split=1")
+    ).json();
+    expect(
+      body.categories.map((c: { key: string | null; name: string }) => [c.key, c.name])
+    ).toEqual([
+      ["5411", "Supermercados"],
+      ["5812", "Restaurantes"],
+      ["5814", "Comida rápida"],
+      ["9999", "MCC 9999"],
+      [null, "Sin rubro"],
+    ]);
+  });
+
+  it("groups by the dimension with rubro labels and colors", async () => {
+    world.sums = sums();
+    const body = await (
+      await get("from=2026-01-01&to=2026-01-31&dimension=rubro&groupBy=category")
+    ).json();
+    expect(
+      body.groups.map((g: { key: string; label: string; color: string }) => [
+        g.key,
+        g.label,
+        g.color,
+      ])
+    ).toEqual([
+      ["supermercados", "Supermercados", "#16a34a"],
+      ["restaurantes", "Restaurantes y delivery", "#f97316"],
+      ["none", "Sin rubro", "#cbd5e1"],
+      ["otros", "Otros", "#94a3b8"],
+    ]);
+  });
+
+  it("still filters by category", async () => {
+    await get(`from=2026-01-01&to=2026-01-31&dimension=rubro&categoryId=${FOOD}`);
+    expect(spendWhereSql()).toContain('"category_id" in (select');
   });
 });
