@@ -432,9 +432,8 @@ export const transactions = pgTable(
     // ISO 18245 MCC (4 digits, V055), NULL when unreported; scrapers only fill a NULL code.
     // Labels: merchant_category_label().
     merchantCategoryCode: text("merchant_category_code"),
-    // A known rubro assigned by hand or by an automation (set_merchant_category,
-    // V060) while merchantCategoryCode is NULL. A rubro reader takes the
-    // effective one, transaction_merchant_category(), where the source wins.
+    // Rubro set by hand or by set_merchant_category (V060) while merchantCategoryCode
+    // is NULL; read via transaction_merchant_category().
     assignedMerchantCategoryCode: text("assigned_merchant_category_code"),
     // A movement the source has not confirmed yet (V055), as the
     // source last reported it. Never true on a billed row (CHECK).
