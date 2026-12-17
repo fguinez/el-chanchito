@@ -93,7 +93,9 @@ function AutomationsView() {
       const cats: ApiCategory[] = categoriesRes.ok ? await categoriesRes.json() : [];
       const opts: AutomationOptions = {
         ...(optionsRes.ok ? await optionsRes.json() : EMPTY_OPTIONS),
-        merchantCategories: mccRes.ok ? ((await mccRes.json()) as MerchantCategoryCatalog).codes : [],
+        merchantCategories: mccRes.ok
+          ? ((await mccRes.json()) as Partial<MerchantCategoryCatalog>).codes ?? []
+          : [],
       };
       if (seq !== loadSeq.current) return;
       setAutomations(list);
