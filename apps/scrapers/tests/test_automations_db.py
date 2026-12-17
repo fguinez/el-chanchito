@@ -1440,6 +1440,23 @@ class TestAssignedMerchantCategory:
 
         assert _row(db_conn, row["id"])["auto_description"] == "Comida"
 
+    def test_a_group_condition_matches_an_assigned_rubro(self, db_conn, product):
+        """V059's group tokens test the effective rubro too."""
+        _automation(
+            db_conn,
+            [{"field": "merchant_category_code", "values": ["group:restaurantes"]}],
+            _label("Comida"),
+        )
+        row = _txn(db_conn, product)
+        other = _txn(db_conn, product)
+
+        _assign(db_conn, row["id"], "5812")
+        _assign(db_conn, other["id"], "5411")
+        _recompute(db_conn, [row["id"], other["id"]])
+
+        assert _row(db_conn, row["id"])["auto_description"] == "Comida"
+        assert _row(db_conn, other["id"])["auto_description"] is None
+
     def test_an_automation_rubro_never_feeds_a_condition(self, db_conn, product):
         """No chaining: conditions see the row as it was before the pass."""
         _automation(db_conn, [_desc("contains", "compra")], self.ASSIGN, priority=10)
