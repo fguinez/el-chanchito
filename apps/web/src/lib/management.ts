@@ -611,6 +611,12 @@ export function isQueryCanceled(error: unknown): boolean {
   return isPgError(error, "57014");
 }
 
+/** True for a query on a table the database lacks, such as one from a
+ *  migration not applied yet (SQLSTATE 42P01). */
+export function isUndefinedTable(error: unknown): boolean {
+  return isPgError(error, "42P01");
+}
+
 /** True for a Postgres error with SQLSTATE `code`, optionally on one named
  *  constraint. Drizzle wraps driver errors, so the cause chain is walked
  *  too. */

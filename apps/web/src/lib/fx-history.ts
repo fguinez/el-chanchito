@@ -154,18 +154,21 @@ export const MARKET_RATES_MAX_YEARS = 5;
  *  published market rate from. */
 export const MARKET_LOOKBACK_DAYS = 4;
 
-/** Each point with the market rate of its day: the latest published on or
- *  before it, within `MARKET_LOOKBACK_DAYS`. `market` is oldest first. */
-export function withMarketRates(
-  points: FxDayPoint[],
+/** Each point (a day: `date` and its local midnight `t`, oldest first) with
+ *  the market rate of its day: the latest published on or before it, within
+ *  `MARKET_LOOKBACK_DAYS`. `market` is oldest first. */
+export function withMarketRates<P extends { t: number; date: string }>(
+  points: P[],
   market: { date: string; rate: number }[]
-): FxDayPoint[] {
-  const lookbackMs = MARKET_LOOKBACK_DAYS * 24 * 60 * 60 * 1000;
+): (P & { market: number | null })[] {
   let i = -1;
   return points.map((point) => {
     while (i + 1 < market.length && market[i + 1].date <= point.date) i++;
     const hit = i >= 0 ? market[i] : null;
-    const fresh = hit != null && point.t - dayStartMs(hit.date) <= lookbackMs;
+    // Whole calendar days, so a 25-hour DST day doesn't push the limit out.
+    const fresh =
+      hit != null &&
+      Math.round((point.t - dayStartMs(hit.date)) / 86_400_000) <= MARKET_LOOKBACK_DAYS;
     return { ...point, market: fresh ? hit.rate : null };
   });
 }

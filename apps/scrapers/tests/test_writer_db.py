@@ -3245,6 +3245,121 @@ class TestExchangeRates:
             )
 
 
+class TestExchangeRateObservations:
+    """`upsert_exchange_rate` also keeps one observation per scope and day (V057)."""
+
+    def _observations(self, conn):
+        return conn.execute(
+            "SELECT * FROM exchange_rate_observations ORDER BY product_id NULLS FIRST, observed_on"
+        ).fetchall()
+
+    def test_an_upsert_records_the_days_observation(self, db_conn):
+        upsert_product(_usd_card())
+        card = _only_product(db_conn)
+
+        upsert_exchange_rate(_usd_rate(rate="999.99"))
+
+        (row,) = self._observations(db_conn)
+        (current,) = db_conn.execute("SELECT * FROM exchange_rates").fetchall()
+        assert row["product_id"] == card["id"]
+        assert row["institution_id"] == current["institution_id"]
+        assert (row["base_currency"], row["quote_currency"]) == ("USD", "CLP")
+        assert row["observed_on"] == date(2026, 1, 1)
+        assert row["rate"] == Decimal("999.99")
+        assert row["source"] == "Pago internacional de tarjeta"
+        assert row["reported_as_of"] == date(2026, 1, 1)
+        assert row["observed_at"] == current["observed_at"]
+
+    def test_without_a_reported_date_the_day_is_the_santiago_scrape_day(self, db_conn):
+        upsert_product(_usd_card())
+
+        upsert_exchange_rate(_usd_rate(rate="999.99", reported_as_of=None))
+
+        (row,) = db_conn.execute(
+            "SELECT observed_on, reported_as_of, "
+            "(observed_at AT TIME ZONE 'America/Santiago')::date AS santiago_day "
+            "FROM exchange_rate_observations"
+        ).fetchall()
+        assert row["reported_as_of"] is None
+        assert row["observed_on"] == row["santiago_day"]
+
+    def test_a_rescrape_the_same_day_updates_that_days_row(self, db_conn):
+        upsert_product(_usd_card())
+        upsert_exchange_rate(_usd_rate(rate="999.99"))
+        (first,) = self._observations(db_conn)
+
+        upsert_exchange_rate(_usd_rate(rate="1000.00"))
+
+        (row,) = self._observations(db_conn)
+        assert row["id"] == first["id"]
+        assert row["rate"] == Decimal("1000.00")
+        assert row["observed_at"] > first["observed_at"]
+        assert row["updated_at"] == row["observed_at"]
+        assert row["created_at"] == first["created_at"]
+
+    def test_a_new_reported_date_adds_a_row(self, db_conn):
+        upsert_product(_usd_card())
+        upsert_exchange_rate(_usd_rate(rate="999.99"))
+
+        upsert_exchange_rate(_usd_rate(rate="1001.50", reported_as_of=date(2026, 1, 2)))
+
+        first, second = self._observations(db_conn)
+        assert (first["observed_on"], first["rate"]) == (date(2026, 1, 1), Decimal("999.99"))
+        assert (second["observed_on"], second["rate"]) == (
+            date(2026, 1, 2),
+            Decimal("1001.50"),
+        )
+
+    def test_re_reporting_an_earlier_day_updates_only_that_day(self, db_conn):
+        upsert_product(_usd_card())
+        upsert_exchange_rate(_usd_rate(rate="999.99"))
+        upsert_exchange_rate(_usd_rate(rate="1001.50", reported_as_of=date(2026, 1, 2)))
+        older_before, newer_before = self._observations(db_conn)
+
+        upsert_exchange_rate(_usd_rate(rate="1000.00"))
+
+        older, newer = self._observations(db_conn)
+        assert older["id"] == older_before["id"]
+        assert (older["observed_on"], older["rate"]) == (date(2026, 1, 1), Decimal("1000.00"))
+        assert older["observed_at"] > older_before["observed_at"]
+        assert newer == newer_before
+
+    def test_product_and_institution_scopes_are_kept_apart(self, db_conn):
+        upsert_product(_usd_card())
+        card = _only_product(db_conn)
+
+        upsert_exchange_rate(_usd_rate(rate="999.99", product=False))
+        upsert_exchange_rate(_usd_rate(rate="1000.00"))
+
+        institution_wide, product_scoped = self._observations(db_conn)
+        assert (institution_wide["product_id"], institution_wide["rate"]) == (
+            None,
+            Decimal("999.99"),
+        )
+        assert (product_scoped["product_id"], product_scoped["rate"]) == (
+            card["id"],
+            Decimal("1000.00"),
+        )
+        assert institution_wide["observed_on"] == product_scoped["observed_on"]
+
+    def test_an_unresolved_scope_records_nothing(self, db_conn):
+        with pytest.raises(UnresolvedRateScope):
+            upsert_exchange_rate(_usd_rate())
+
+        assert self._observations(db_conn) == []
+
+    def test_deleting_the_product_drops_its_observations(self, db_conn):
+        upsert_product(_usd_card())
+        upsert_exchange_rate(_usd_rate(rate="999.99"))
+        upsert_exchange_rate(_usd_rate(rate="1000.00", product=False))
+
+        db_conn.execute("DELETE FROM product_snapshots")
+        db_conn.execute("DELETE FROM products")
+
+        (row,) = self._observations(db_conn)
+        assert row["product_id"] is None
+
+
 def _stock_position(external_ref, name):
     return ScrapedProduct(
         institution="fintual",

@@ -41,6 +41,7 @@ import { ProductEditDialog } from "@/components/institutions/product-edit-dialog
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 import {
   CupoUtilizationCard,
+  ExchangeRateHistoryCard,
   InvestmentCompositionCard,
   MonthlyFlowCard,
   FxRateHistoryCard,
@@ -57,6 +58,10 @@ import { CategorySpendCard } from "@/components/institutions/category-spend-card
 import { BillingCard } from "@/components/institutions/billing-card";
 import type { CardBillingSummary } from "@/lib/card-billing";
 import { buildFxRateSeries } from "@/lib/fx-history";
+import {
+  showsInstitutionFxHistory,
+  type ExchangeRateHistory,
+} from "@/lib/institution-fx-history";
 import {
   productTicker,
   showsPriceHistory,
@@ -78,6 +83,9 @@ interface ProductDetailResponse {
   billing: CardBillingSummary | null;
   /** A stock's daily closes, oldest first; empty without a ticker. */
   prices: ProductPricePoint[];
+  /** The daily history of the institution or product rate behind
+   *  `product.exchangeRate`; null for provider rates or none recorded. */
+  exchangeRateHistory: ExchangeRateHistory | null;
 }
 
 /** Recharts rows from the balance history, own-currency balance. */
@@ -179,6 +187,7 @@ export default function ProductDetailPage() {
     transactionsTruncated,
     billing,
     prices,
+    exchangeRateHistory,
   } = data;
   const isLiability = KIND_INFO[product.kind].role === "liability";
   const chips = productDetailChips(product);
@@ -351,6 +360,12 @@ export default function ProductDetailPage() {
         <MonthlyFlowCard product={product} transactions={transactions} />
       )}
       {fxSeries.length > 0 && <FxRateHistoryCard series={fxSeries} />}
+      {showRate && showsInstitutionFxHistory(exchangeRateHistory) && (
+        <ExchangeRateHistoryCard
+          history={exchangeRateHistory}
+          institutionName={institution.name}
+        />
+      )}
       {TRANSACTION_KINDS.has(product.kind) && (
         <CategorySpendCard key={`category-spend-${product.id}`} scope={{ productId: product.id }} />
       )}

@@ -3,7 +3,8 @@
 // Per-product insight graphs for the product detail page. Which graphs render
 // depends on the product kind: credit products get cupo usage, products with
 // transactions get a movement waterfall + monthly flow, investments get their
-// value composition, and stock positions their daily price history. Shared
+// value composition, stock positions their daily price history, and
+// foreign-currency products the exchange rates they are billed at. Shared
 // types with the product API response live here so the page and the route
 // stay in sync.
 
@@ -74,6 +75,15 @@ import {
   type FxDayPoint,
   type FxRateSeries,
 } from "@/lib/fx-history";
+import {
+  buildInstitutionFxDays,
+  daysInWindow,
+  institutionFxSummaryText,
+  spreadLabel,
+  summarizeInstitutionFx,
+  type ExchangeRateHistory,
+  type InstitutionFxDay,
+} from "@/lib/institution-fx-history";
 import type { MarketFxSeries } from "@/lib/market-fx";
 import type { TransactionBilling } from "@/lib/card-billing";
 import type { ProductMetrics } from "@chanchito/product-model";
@@ -960,31 +970,42 @@ function shiftDay(day: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** The pair's market series over the chart's days; null while loading, when
- *  no source covers the pair, or when the source fails (the line is optional). */
-function useMarketFx(series: FxRateSeries): MarketFxSeries | null {
-  const to = series.points[series.points.length - 1].date;
-  // Older purchases than the endpoint's range cap get no market line.
+/** The pair's market series from `firstDay` to `lastDay` (YYYY-MM-DD); null
+ *  while loading, when no source covers the pair, or when the source fails
+ *  (the line is optional). */
+function useMarketFx(
+  base: string,
+  quote: string,
+  firstDay: string,
+  lastDay: string
+): MarketFxSeries | null {
+  const to = lastDay;
+  // Older days than the endpoint's range cap get no market line.
   const earliest = `${Number(to.slice(0, 4)) - MARKET_RATES_MAX_YEARS + 1}-01-01`;
-  const wanted = shiftDay(series.points[0].date, -MARKET_LOOKBACK_DAYS);
+  const wanted = shiftDay(firstDay, -MARKET_LOOKBACK_DAYS);
   const from = wanted < earliest ? earliest : wanted;
   const [market, setMarket] = useState<MarketFxSeries | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    const query = new URLSearchParams({ base: series.base, quote: series.quote, from, to });
+    const query = new URLSearchParams({ base, quote, from, to });
     fetch(`/api/market-rates?${query}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : { series: null }))
       .then((body: { series: MarketFxSeries | null }) => setMarket(body.series))
       .catch(() => setMarket(null));
     return () => controller.abort();
-  }, [series.base, series.quote, from, to]);
+  }, [base, quote, from, to]);
   return market;
 }
 
 function FxRateChart({ series }: { series: FxRateSeries }) {
   const chart = useTimeSeriesChart({ kind: "all" }, { kind: "fit" });
   const format = (value: number) => formatFxRate(value, series.quote);
-  const market = useMarketFx(series);
+  const market = useMarketFx(
+    series.base,
+    series.quote,
+    series.points[0].date,
+    series.points[series.points.length - 1].date
+  );
   const points = market ? withMarketRates(series.points, market.points) : series.points;
   const hasMarket = points.some((p) => p.market != null);
   return (
@@ -1093,6 +1114,150 @@ export function FxRateHistoryCard({ series }: { series: FxRateSeries[] }) {
         {series.map((s) => (
           <FxRateChart key={s.currency} series={s} />
         ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Institution exchange rate over time (exchange_rate_observations, V057)
+// ---------------------------------------------------------------------------
+
+/** "+$ 12,34" / "-$ 0,50": a rate difference with an explicit sign. */
+function signedDiff(diff: number, format: (value: number) => string): string {
+  const sign = diff > 0 ? "+" : diff < 0 ? "-" : "";
+  return `${sign}${format(Math.abs(diff))}`;
+}
+
+function InstitutionFxTooltip({
+  day,
+  format,
+  base,
+  institutionName,
+}: {
+  day: InstitutionFxDay;
+  format: (value: number) => string;
+  base: string;
+  institutionName: string;
+}) {
+  return (
+    <div className="rounded-md border bg-background p-2 text-xs shadow-sm">
+      <p className="mb-1 font-medium">{formatDateMs(day.t)}</p>
+      <dl className="grid grid-cols-[auto_auto] gap-x-3 tabular-nums">
+        <dt className="text-muted-foreground">{institutionName}</dt>
+        <dd>{format(day.rate)}</dd>
+        {day.market != null && (
+          <>
+            <dt className="text-muted-foreground">Mercado</dt>
+            <dd>{format(day.market)}</dd>
+          </>
+        )}
+      </dl>
+      {day.market != null && day.spread != null && (
+        <p className="mt-1 text-muted-foreground tabular-nums">
+          {spreadLabel(day.spread)} · {signedDiff(day.rate - day.market, format)} por{" "}
+          {base}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** How the institution's own rate for the product moved, day by day, against
+ *  the market rate of the same days. Render it only with enough days
+ *  (`showsInstitutionFxHistory`). */
+export function ExchangeRateHistoryCard({
+  history,
+  institutionName,
+}: {
+  history: ExchangeRateHistory;
+  institutionName: string;
+}) {
+  const chart = useTimeSeriesChart({ kind: "all" }, { kind: "fit" });
+  const { base, quote, points: observations } = history;
+  const format = (value: number) => formatFxRate(value, quote);
+  const market = useMarketFx(
+    base,
+    quote,
+    observations[0].date,
+    observations[observations.length - 1].date
+  );
+  const days = buildInstitutionFxDays(observations, market?.points ?? []);
+  const hasMarket = days.some((d) => d.market != null);
+  // The summary follows the time range control, like PriceHistoryCard's change.
+  const visible = daysInWindow(days, fixedWindowMs(chart.x.range));
+  const summary = visible.length > 0 ? summarizeInstitutionFx(visible) : null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Evolución del tipo de cambio</CardTitle>
+        <CardDescription>
+          1 {base} en {quote} según {institutionName} ({history.source})
+          {hasMarket ? ", contra el tipo de cambio de mercado" : ""}
+        </CardDescription>
+        <CardAction>
+          <TimeRangeControl control={chart.x} allowAll />
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <p className="mb-2 text-sm text-muted-foreground tabular-nums">
+          {summary ? institutionFxSummaryText(summary) : "Sin datos en este período"}
+        </p>
+        <InteractiveChart
+          {...chart.interactiveProps}
+          formatYValue={formatPriceAxisValue}
+          height={240}
+        >
+          <ComposedChart data={days}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis {...chart.xAxisProps} />
+            <YAxis {...chart.yAxisProps} tickFormatter={formatPriceAxisValue} />
+            <Tooltip
+              content={({ active, payload }) => {
+                const day = payload?.[0]?.payload as InstitutionFxDay | undefined;
+                return active && day ? (
+                  <InstitutionFxTooltip
+                    day={day}
+                    format={format}
+                    base={base}
+                    institutionName={institutionName}
+                  />
+                ) : null;
+              }}
+            />
+            {hasMarket && (
+              <Line
+                type="linear"
+                dataKey="market"
+                name="Mercado"
+                stroke={COLORS.deposited}
+                strokeOpacity={0.6}
+                strokeWidth={1.5}
+                dot={false}
+                connectNulls
+                isAnimationActive={false}
+              />
+            )}
+            <Line
+              type="linear"
+              dataKey="rate"
+              name={institutionName}
+              stroke={COLORS.balance}
+              strokeWidth={2}
+              dot={{ r: 3 }}
+              isAnimationActive={false}
+            />
+          </ComposedChart>
+        </InteractiveChart>
+        {hasMarket && market && (
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span
+              className="h-0.5 w-4 rounded opacity-60"
+              style={{ backgroundColor: COLORS.deposited }}
+            />
+            Tipo de cambio de mercado ({market.source})
+          </p>
+        )}
       </CardContent>
     </Card>
   );

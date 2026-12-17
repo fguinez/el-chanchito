@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
@@ -1886,14 +1887,18 @@ def _lookup_product(
     return row[0] if row else None
 
 
+# The scrape day of a rate the institution prints no validity date for.
+_RATE_DAY_TZ = ZoneInfo("America/Santiago")
+
+
 def upsert_exchange_rate(rate: ScrapedExchangeRate) -> None:
     """Record the latest reading of one institution or product exchange rate.
 
     One row per (institution, product or none, base, quote): a re-scrape
     updates the rate, source and `reported_as_of` in place and moves
-    `observed_at`, which is what the dashboard's staleness warning reads.
-    Raises `UnresolvedRateScope` when the institution or the product the
-    rate names does not exist yet.
+    `observed_at`; the same transaction upserts the day's
+    `exchange_rate_observations` row (V057). Raises `UnresolvedRateScope`
+    when the institution or the product the rate names does not exist yet.
     """
     pool = get_pool()
     with pool.connection() as conn:
@@ -1940,6 +1945,40 @@ def upsert_exchange_rate(rate: ScrapedExchangeRate) -> None:
                 product_id,
                 rate.base_currency,
                 rate.quote_currency,
+                rate.rate,
+                rate.source,
+                rate.reported_as_of,
+                now,
+                now,
+                now,
+            ),
+        )
+        observed_on = rate.reported_as_of or now.astimezone(_RATE_DAY_TZ).date()
+        conn.execute(
+            """
+            INSERT INTO exchange_rate_observations
+                (institution_id, product_id, base_currency, quote_currency,
+                 observed_on, rate, source, reported_as_of, observed_at,
+                 created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (
+                institution_id,
+                COALESCE(product_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                base_currency,
+                quote_currency,
+                observed_on
+            )
+            DO UPDATE SET rate = EXCLUDED.rate, source = EXCLUDED.source,
+                          reported_as_of = EXCLUDED.reported_as_of,
+                          observed_at = EXCLUDED.observed_at,
+                          updated_at = EXCLUDED.updated_at
+            """,
+            (
+                institution_id,
+                product_id,
+                rate.base_currency,
+                rate.quote_currency,
+                observed_on,
                 rate.rate,
                 rate.source,
                 rate.reported_as_of,

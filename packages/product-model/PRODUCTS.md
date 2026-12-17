@@ -32,9 +32,10 @@ one takes either value, `unbilled` becomes `billed`, `billed` never changes)
 and a missing statement date is filled, never overwritten. A third
 envelope, `ScrapedExchangeRate`, carries a rate an institution applies (scoped
 to one of its products through a `ProductRef`, or institution-wide); the writer
-keeps the latest one per scope in `exchange_rates` and never creates a product
-for it. A fourth, `ScrapedPriceHistory`, carries the daily closing prices of one
-product's unit (a stock position, named by a `ProductRef`); the writer keeps one
+keeps the latest one per scope in `exchange_rates`, plus one row per scope and
+day in `exchange_rate_observations`, and never creates a product for it. A
+fourth, `ScrapedPriceHistory`, carries the daily closing prices of one product's
+unit (a stock position, named by a `ProductRef`); the writer keeps one
 price per product and day in `product_prices`, again without creating the
 product.
 

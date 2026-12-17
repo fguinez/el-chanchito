@@ -234,9 +234,17 @@ bank's "Tipo de cambio" for its card), read by their scrapers: one current
 value per (institution, product or NULL, base currency, quote currency), with
 `rate` in quote units per base unit, a Spanish `source` label, the
 `reported_as_of` validity date when the institution prints one, and
-`observed_at`, which every scrape that reads the value moves forward. There is
-no history: past balances are valued at today's resolved rate, as they were
-with provider rates alone. The web reads only CLP-quoted rows.
+`observed_at`, which every scrape that reads the value moves forward. Past
+balances are valued at today's resolved rate, as they were with provider rates
+alone. The web reads only CLP-quoted rows.
+
+`exchange_rate_observations` (V057) keeps the history: one row per scope,
+currency pair and day. The day (`observed_on`) is the `reported_as_of` the
+institution prints, else the scrape day in `America/Santiago`.
+`upsert_exchange_rate` writes it in the same transaction as the current value;
+a re-scrape on the same day updates that day's row (rate, source,
+`reported_as_of`, `observed_at`) and a new day adds one. V057 seeded one row
+per `exchange_rates` row; nothing older can be rebuilt.
 
 Each request loads one `RateBook` (`lib/rate-book.ts` `getRateBook()`: the
 provider rates and every override, in parallel) and converts a product with
@@ -259,6 +267,21 @@ in a "Tipo de cambio" card with a "Desactualizado: no es de hoy" warning, and
 the family tables mark a stale "≈ CLP" with an amber icon. The card has no
 refresh of its own: the control server has no per-surface scoping, so an
 institution rate is reread by the institution page's "Actualizar".
+
+The product endpoint also returns `exchangeRateHistory` for a product whose
+rate is an institution or product override: the observations of that same
+scope (`scope`, `base`, `quote`, the latest `source`, and `points` of
+`{ date, rate }`, oldest first, the latest 1825 days), null for provider rates
+or no observations. With 3 or more distinct days
+(`lib/institution-fx-history.ts` `showsInstitutionFxHistory`) the product page
+shows an "Evolución del tipo de cambio" card: the institution's rate per day
+plus, as a fainter line, the market rate of the same days from
+`/api/market-rates` (the latest published on or before each day, within
+`MARKET_LOOKBACK_DAYS`, as in the per-purchase card). The tooltip gives the
+spread (institution rate / market - 1: "sobre" or "bajo mercado") and the CLP
+difference per unit; a summary line gives the average, minimum and maximum
+spread and the institution rate's change over the days the time range control
+shows (only the change when no market line is available).
 
 ## Database Schema (ER Diagram)
 
@@ -420,6 +443,14 @@ exchange_rates (V024)
           base_currency, quote_currency)
 
 
+exchange_rate_observations (V057)
+  same scope and pair columns as exchange_rates
+  observed_on                 -- day the rate is valid for
+  rate, source, reported_as_of, observed_at
+  UNIQUE (institution_id, COALESCE(product_id, nil uuid),
+          base_currency, quote_currency, observed_on)
+
+
 product_prices (V038)
   id PK
   product_id FK (cascade)
@@ -548,6 +579,7 @@ suggested category, cascading with the category.
 | `V052__automations.sql` | automations (conditions + actions JSONB, CHECK-validated) replace category_rules and description_aliases; transactions gain `auto_description`, five `*_automation_id` provenance columns (category, description, notes, internal transfer, location), `notes_is_manual` and `internal_transfer_is_manual`; a BEFORE UPDATE trigger clears provenance on manual writes; `apply_automations()` + BEFORE INSERT trigger replace V021's, `recompute_automations()`, `automation_scope()`, `automation_action_outcomes()`; migrates every rule and alias (ids and created_at kept, priorities renumbered by the old ranking) and backfills provenance and `auto_description` so no category or displayed description changes; drops the old tables, functions and trigger; idempotent |
 | `V053__automation_location_map.sql` | automations learn coordinates: a location condition can be `{op: "near", latitude, longitude, radius_m 50..50000, label?}` (haversine, `automation_distance_m()`; no coordinates, no match) and `set_location` takes `latitude` + `longitude` (both or neither; a pin alone is enough); replaces the validity, matching, apply, reset, recompute and preview functions so the automation-owned location includes its coordinates; no data changes; idempotent |
 | `V054__transaction_original_currency.sql` | transactions gain nullable `original_amount` (NUMERIC(18,2), signed like `amount`) and `original_currency` (ISO 4217 alpha, CHECK `^[A-Z]{3}$`), NULL together or set together (CHECK); any scraper may fill them through `ScrapedTransaction`; a later scrape fills or corrects the pair and one that reports none leaves it; no backfill; idempotent |
+| `V057__exchange_rate_observations.sql` | exchange_rate_observations: one exchange rate per institution or product scope, currency pair and day (`reported_as_of`, else the Santiago scrape day), upserted by `upsert_exchange_rate` with the current value; seeded from `exchange_rates`; idempotent |
 
 ## Scraper Architecture
 
@@ -1447,7 +1479,8 @@ institution-wide (`product` = None), with a Spanish `source` label and the
 product up by the same identity rule but never creates anything: a rate naming
 an unknown institution or product raises `UnresolvedRateScope` and becomes a
 run warning (`partial`), as does a failed write. A re-scrape updates the row in
-place (see [Exchange rates](#exchange-rates)).
+place and records the day's observation in `exchange_rate_observations` (see
+[Exchange rates](#exchange-rates)).
 
 `ScrapedPriceHistory` is the fourth: the daily closing prices of one
 product's unit (a stock position), as `points` of (`date`, `price`), each day
