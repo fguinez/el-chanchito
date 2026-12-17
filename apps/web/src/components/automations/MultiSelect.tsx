@@ -3,8 +3,8 @@
 // A checkbox list in a popover for the builder's list conditions (products,
 // institutions, currencies, product kinds, merchant categories). Options may
 // carry a group, shown as a heading (products under their institution); a
-// search box appears once the list is long, and from it the arrow keys and
-// Backspace walk and remove the chips.
+// search box appears once the list is long, and from it the arrow keys,
+// Shift, Cmd/Ctrl+A and Backspace walk, select and remove the chips.
 
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronsUpDown, X } from "lucide-react";
@@ -17,7 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
-import { chipKeyAction } from "./chip-keys";
+import { type ChipSelection, chipKeyAction, selectionRange } from "./chip-keys";
 
 export interface MultiOption {
   value: string;
@@ -58,13 +58,14 @@ export function MultiSelect({
   const refocusAt = useRef<number | null>(null);
   const summaryId = useId();
   const [query, setQuery] = useState("");
-  // Chip under the keyboard cursor while focus stays in the search box.
-  const [highlighted, setHighlighted] = useState<number | null>(null);
+  // Chips under the keyboard cursor while focus stays in the search box.
+  const [selection, setSelection] = useState<ChipSelection | null>(null);
   // Spoken in the list while it is open (the modal may hide the field), else in
   // the field. Each one gets a fresh node so a repeated text is said again.
   const [announcement, setAnnouncement] = useState<{ text: string; id: number } | null>(null);
   const announceId = useRef(0);
-  if (highlighted !== null && highlighted >= value.length) setHighlighted(null);
+  if (selection !== null && selectionRange(selection)[1] >= value.length) setSelection(null);
+  const [selLo, selHi] = selection ? selectionRange(selection) : [-1, -2];
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
   // Values no longer offered (a deleted product) still show, so they can be
@@ -105,7 +106,7 @@ export function MultiSelect({
   }, [shown]);
 
   function toggle(v: string) {
-    setHighlighted(null);
+    setSelection(null);
     onChange(selected.has(v) ? value.filter((x) => x !== v) : [...value, v]);
   }
 
@@ -120,25 +121,28 @@ export function MultiSelect({
   }
 
   const chipHint = (v: string) => `${labelOf(v)}. Retroceso para quitar`;
+  const selectionHint = (from: number, to: number) =>
+    from === to ? chipHint(value[from]) : `${to - from + 1} seleccionados. Retroceso para quitar`;
 
   function onSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    const action = chipKeyAction(e, { query, count: value.length, highlighted });
+    const action = chipKeyAction(e, { query, count: value.length, selection });
     if (!action) return;
-    // A printable key still types; everything else is ours.
-    if (e.key.length !== 1) e.preventDefault();
-    if (action.type === "highlight") {
-      setHighlighted(action.index);
-      announce(chipHint(value[action.index]));
+    // A printable key that only clears still types; everything else is ours.
+    if (!(action.type === "clear" && e.key.length === 1)) e.preventDefault();
+    if (action.type === "select") {
+      setSelection({ anchor: action.anchor, focus: action.focus });
+      announce(selectionHint(...selectionRange(action)));
     } else if (action.type === "clear") {
-      setHighlighted(null);
+      setSelection(null);
     } else {
-      const removed = value[action.index];
-      const after = value.filter((_, i) => i !== action.index);
+      const { from, to } = action;
+      const after = value.filter((_, i) => i < from || i > to);
       onChange(after);
-      setHighlighted(action.next);
+      setSelection(action.next === null ? null : { anchor: action.next, focus: action.next });
+      const removed = from === to ? `Quitado: ${labelOf(value[from])}` : `Quitados: ${to - from + 1}`;
       const next = action.next === null ? "" : `. ${chipHint(after[action.next])}`;
-      announce(`Quitado: ${labelOf(removed)}${next}`);
+      announce(`${removed}${next}`);
     }
   }
 
@@ -156,7 +160,7 @@ export function MultiSelect({
         setAnnouncement(null);
         if (!next) {
           setQuery("");
-          setHighlighted(null);
+          setSelection(null);
         }
       }}
     >
@@ -184,7 +188,7 @@ export function MultiSelect({
                 <span
                   key={v}
                   title={label}
-                  data-highlighted={highlighted === i ? "" : undefined}
+                  data-highlighted={i >= selLo && i <= selHi ? "" : undefined}
                   className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-secondary py-0.5 pr-0.5 pl-2 text-xs font-medium text-secondary-foreground data-highlighted:ring-2 data-highlighted:ring-ring"
                 >
                   <span className="truncate">{label}</span>
@@ -194,7 +198,7 @@ export function MultiSelect({
                     aria-label={`Quitar ${label}`}
                     onClick={(e) => {
                       if (document.activeElement === e.currentTarget) refocusAt.current = i;
-                      setHighlighted(null);
+                      setSelection(null);
                       removeChip(v);
                     }}
                     className="rounded-full p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
@@ -230,10 +234,10 @@ export function MultiSelect({
         align="start"
         className="w-(--radix-popover-trigger-width) min-w-64 p-1"
         onEscapeKeyDown={(e) => {
-          // Escape first drops the chip highlight; the next one closes the list.
-          if (highlighted === null) return;
+          // Escape first drops the chip selection; the next one closes the list.
+          if (selection === null) return;
           e.preventDefault();
-          setHighlighted(null);
+          setSelection(null);
         }}
         onInteractOutside={(e) => {
           if (fieldRef.current?.contains(e.target as Node)) e.preventDefault();
@@ -247,10 +251,10 @@ export function MultiSelect({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              if (e.target.value) setHighlighted(null);
+              if (e.target.value) setSelection(null);
             }}
             onKeyDown={onSearchKeyDown}
-            onBlur={() => setHighlighted(null)}
+            onBlur={() => setSelection(null)}
             placeholder="Buscar"
             aria-label="Buscar opciones"
             className="mb-1 h-8"
