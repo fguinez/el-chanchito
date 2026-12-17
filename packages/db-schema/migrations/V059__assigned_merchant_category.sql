@@ -110,9 +110,8 @@ COMMENT ON FUNCTION transaction_merchant_category(transactions) IS
     'The effective rubro of a transaction: the MCC its source reported, else '
     'the assigned one. The single definition every rubro reader uses.';
 
--- An assigned code must be known, and only a row without a source code may
--- take a new one. Checked on change only, so an inactive stored value never
--- blocks an unrelated update.
+-- Checked on change only, so an inactive stored value never blocks an
+-- unrelated update.
 CREATE OR REPLACE FUNCTION transaction_check_assigned_merchant_category()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -499,12 +498,8 @@ CREATE OR REPLACE TRIGGER trg_transactions_track_manual_edits
   FOR EACH ROW
   EXECUTE FUNCTION automation_track_manual_edits();
 
--- The row with every automation-owned field reset to empty and its provenance
--- cleared; fields without provenance (manual, scraper-set) are kept. A value
--- the user has since taken over (manual category or location, a transfer
--- link) stays and only loses its provenance. An assigned rubro on a row that
--- now has a source code stays as it is, provenance included: it is inactive,
--- and kept so the panel can still show who assigned it.
+-- As V053, plus the assigned rubro. An inactive one (the row now has a source
+-- code) keeps its value and provenance so the panel can show who set it.
 CREATE OR REPLACE FUNCTION automation_reset_owned(t transactions)
 RETURNS transactions
 LANGUAGE plpgsql
@@ -666,11 +661,8 @@ $$;
 -- Previews
 -- ---------------------------------------------------------------------------
 
--- For each action of a definition, what a recompute would do on the row if it
--- were saved (see V052). set_merchant_category comes last, and adds two
--- reasons: source_code (the row has a source code, so the assigned one is
--- never written or would be inactive) and unknown_merchant_category (the code
--- is no longer known).
+-- As V053, plus set_merchant_category with two new reasons: source_code and
+-- unknown_merchant_category (the code is no longer known).
 CREATE OR REPLACE FUNCTION automation_action_outcomes(
   match_mode text,
   conditions jsonb,

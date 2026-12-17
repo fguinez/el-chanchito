@@ -32,13 +32,8 @@ function AssignedBy({ txn }: { txn: TransactionDetail }) {
   return txn.assignedMerchantCategoryIsManual ? <>Asignado a mano</> : <>Asignado</>;
 }
 
-/**
- * The detail panel's "Rubro del comercio": the code the card network reported
- * or the one assigned when it reported none (V059), saying which and by whom;
- * with both, the assigned one shows as inactive. A row without a source code
- * can have its rubro assigned, changed or cleared by hand through PATCH
- * /api/transactions/[id]. Key it by the transaction id; `onSaved` reloads the row.
- */
+/** "Rubro del comercio": the reported or assigned code and who set it; a row
+ *  without a source code can be assigned by hand. Key it by the transaction id. */
 export function TransactionMerchantCategoryField({
   txn,
   onSaved,
