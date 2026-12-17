@@ -52,9 +52,12 @@ TRANSACTION_CURRENCY = "CLP"
 PAGE_SIZE = 50
 # 1000 movements per direction; past that the rest are left out, with a warning.
 MAX_PAGES = 20
-# Movements that never moved money. Both spellings of "annulled" are listed
-# because Buda's own (thought to be "anulled") is not verified live.
-FAILED_STATES = frozenset({"anulled", "annulled", "rejected", "cancelled", "canceled"})
+# Never moved money ("anulled" is Buda's unverified spelling; "simulated" is an
+# unplaced withdrawal quote).
+FAILED_STATES = frozenset({"anulled", "annulled", "rejected", "cancelled", "canceled", "simulated"})
+# Only "confirmed" has landed; any other state is imported as pending.
+SETTLED_STATE = "confirmed"
+KNOWN_PENDING_STATES = frozenset({"pending_confirmation", "pending", "retained"})
 
 
 def _check(resp: httpx.Response, path: str) -> None:
@@ -75,7 +78,8 @@ def _parse_movement(item: dict, tx_type: str) -> ScrapedTransaction | None:
     A movement in any currency other than CLP is skipped with a warning rather
     than truncated to whole units and filed under the CLP product. An amount
     with no currency marker is read as CLP, the currency of the endpoint it
-    came from. Annulled or rejected movements are skipped too.
+    came from. Annulled or rejected movements are skipped too; any other state
+    but "confirmed" is pending, and a movement with no state says nothing.
     """
     direction = tx_type.removesuffix("s")
     item_id = item.get("id")
@@ -86,6 +90,10 @@ def _parse_movement(item: dict, tx_type: str) -> ScrapedTransaction | None:
     if state in FAILED_STATES:
         logger.info("Buda %s %s is %s, skipping", direction, item_id, state)
         return None
+    if state and state != SETTLED_STATE and state not in KNOWN_PENDING_STATES:
+        logger.info(
+            "Buda %s %s has unknown state %s, importing as pending", direction, item_id, state
+        )
 
     amount = item.get("amount")
     if not isinstance(amount, list) or not amount:
@@ -128,6 +136,7 @@ def _parse_movement(item: dict, tx_type: str) -> ScrapedTransaction | None:
         transaction_date=tx_date,
         external_id=f"buda_{item_id}",
         scheduled_month=date(tx_date.year, tx_date.month, 1),
+        is_pending=(state != SETTLED_STATE) if state else None,
     )
 
 

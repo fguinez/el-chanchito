@@ -318,8 +318,10 @@ class ScrapedTransaction(BaseModel):
     is_pending: bool | None = Field(
         None,
         description=(
-            "True for a card authorization the merchant has not settled yet, "
-            "False for a settled movement; None when the source does not say. "
+            "True for a movement the source has not confirmed yet (a card "
+            "authorization the merchant has not settled, an unconfirmed Buda "
+            "transfer), False for a settled movement; None when the source does "
+            "not say. "
             "A stored row takes the latest reported value. Never True with "
             "billing_status 'billed'."
         ),
