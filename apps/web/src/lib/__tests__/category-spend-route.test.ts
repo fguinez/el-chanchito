@@ -363,7 +363,7 @@ describe("GET /api/categories/spend?dimension=rubro", () => {
       await get("from=2026-01-01&to=2026-01-31&dimension=rubro")
     ).json();
     const groupBy = spendGroupBySql();
-    expect(groupBy).toContain('"merchant_category_code"');
+    expect(groupBy).toContain('transaction_merchant_category("transactions")');
     expect(groupBy).toContain("merchant_category_group(");
     expect(groupBy).not.toContain('"category_id"');
     expect(fake.queries.some((q) => argOf(q, "from") === categories)).toBe(false);

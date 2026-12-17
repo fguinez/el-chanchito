@@ -42,16 +42,18 @@ describe.skipIf(!ADMIN_URL)("category spend (real PostgreSQL)", () => {
       transfer?: boolean;
       deleted?: boolean;
       mcc?: string;
+      assignedMcc?: string;
     } = {}
   ) {
     // The insert trigger would categorize by rules; there are none here.
     await sql`
       INSERT INTO transactions (product_id, description, amount, transaction_date,
         source, category_id, is_manually_categorized, is_internal_transfer, deleted_at,
-        merchant_category_code)
+        merchant_category_code, assigned_merchant_category_code)
       VALUES (${productId}, 'MOVIMIENTO DE PRUEBA', ${amount}, ${date}, 'test',
         ${extra.categoryId ?? null}, true, ${extra.transfer ?? false},
-        ${extra.deleted ? new Date() : null}, ${extra.mcc ?? null})`;
+        ${extra.deleted ? new Date() : null}, ${extra.mcc ?? null},
+        ${extra.assignedMcc ?? null})`;
   }
 
   async function spend(query: string) {
@@ -177,5 +179,21 @@ describe.skipIf(!ADMIN_URL)("category spend (real PostgreSQL)", () => {
       "0001",
       null,
     ]);
+  });
+
+  it("counts an assigned rubro where the source reported none (V060)", async () => {
+    await txn(-2_500_000, "2026-01-10", { mcc: "5411" });
+    await txn(-1_000_000, "2026-01-11", { assignedMcc: "5812" });
+    await txn(-999_999, "2026-01-12");
+
+    const body = await spend("from=2026-01-01&to=2026-01-31&dimension=rubro&split=1");
+    expect(
+      body.categories.map((c: { key: string | null; amount: number }) => [c.key, c.amount])
+    ).toEqual([
+      ["5411", 2_500_000],
+      ["5812", 1_000_000],
+      [null, 999_999],
+    ]);
+    expect(body.coverage.withRubro).toBe(3_500_000);
   });
 });

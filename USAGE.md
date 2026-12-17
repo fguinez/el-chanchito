@@ -1106,7 +1106,8 @@ rubro assigned to it, with who assigned it (by hand or which automation). Only
 a transaction without a reported rubro can have one assigned, changed or
 removed by hand, from the fixed list grouped by rubro group; automations then
 leave it alone. If the card network reports a rubro later, that one counts and
-the assigned one shows as inactive next to it.
+the assigned one shows as inactive next to it. Spend by rubro and the category
+suggestions read the same rubro, so an assigned one counts there too.
 
 ## Transaction locations
 

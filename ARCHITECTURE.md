@@ -531,7 +531,8 @@ top-level.
 `GET /api/categories/spend` takes `dimension=category|rubro` (default
 `category`). With `rubro` the same summaries key the rows by their effective
 merchant category code (`effectiveMerchantCategoryCode` in
-`lib/db/transactions`) instead of the category: codes roll into their rubro
+`lib/db/transactions`, over `transaction_merchant_category()`: the source's
+code, else the assigned one, V060) instead of the category: codes roll into their rubro
 group (V058) like subcategories into their parent (`split=1` keeps codes
 apart), rows without a code form "Sin rubro" (not the "Otros" group), and the
 response adds `coverage`, the share of the expense amount with a rubro.
@@ -551,7 +552,10 @@ times its best similarity, shown only at 0.6 or more. Targets are visible rows
 with no category and no manual flag. Applying once updates only those rows;
 "always" reuses the exact-rule path above. Dismissals (V042,
 `dismissed_category_suggestions`) are keyed by normalised description and
-suggested category, cascading with the category.
+suggested category, cascading with the category. When the description finds
+nothing, the rubro votes: both the history by rubro and a target group's rubro
+read the same effective rubro (`effectiveMerchantCategoryCode`), so an assigned
+rubro counts like a reported one.
 
 `exchange_rates` semantics, resolution order and staleness: see
 [Exchange rates](#exchange-rates).
