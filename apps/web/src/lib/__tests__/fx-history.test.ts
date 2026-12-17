@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { buildFxRateSeries, type FxTransactionInput } from "../fx-history";
+
+// Synthetic figures only.
+function purchase(
+  id: string,
+  date: string,
+  amount: number,
+  original: number | null,
+  currency: string | null
+): FxTransactionInput {
+  return {
+    id,
+    description: `Comercio ${id}`,
+    amount,
+    transactionDate: date,
+    originalAmount: original,
+    originalCurrency: currency,
+  };
+}
+
+const EUR_ON_USD = [
+  purchase("a", "2026-01-01", -11, -10, "EUR"),
+  purchase("b", "2026-01-01", -22, -20, "EUR"),
+  purchase("c", "2026-01-02", -12, -10, "EUR"),
+  purchase("d", "2026-01-03", -10, -10, "EUR"),
+  purchase("e", "2026-01-03", -33, -30, "EUR"),
+];
+
+describe("buildFxRateSeries", () => {
+  it("charts a currency with enough purchases over enough days", () => {
+    const [series] = buildFxRateSeries(EUR_ON_USD, "USD");
+
+    expect(series.base).toBe("EUR");
+    expect(series.quote).toBe("USD");
+    expect(series.points.map((p) => p.rate)).toEqual([1.1, 1.1, 1.2, 1, 1.1]);
+    expect(series.average).toBeCloseTo(88 / 80);
+  });
+
+  it("skips a currency below the purchase or day thresholds", () => {
+    const sameDay = EUR_ON_USD.map((t) => ({ ...t, transactionDate: "2026-01-01" }));
+
+    expect(buildFxRateSeries(EUR_ON_USD.slice(0, 4), "USD")).toEqual([]);
+    expect(buildFxRateSeries(sameDay, "USD")).toEqual([]);
+  });
+
+  it("leaves out refunds, same-currency rows and rows without a pair", () => {
+    const noise = [
+      purchase("r", "2026-01-04", 11, 10, "EUR"),
+      purchase("s", "2026-01-04", -5, -5, "USD"),
+      purchase("n", "2026-01-04", -5, null, null),
+      purchase("z", "2026-01-04", -5, 0, "EUR"),
+    ];
+
+    const [series] = buildFxRateSeries([...EUR_ON_USD, ...noise], "USD");
+
+    expect(series.points).toHaveLength(5);
+  });
+
+  it("quotes the stronger currency as the base", () => {
+    const usdOnClp = EUR_ON_USD.map((t) => ({
+      ...t,
+      amount: t.amount * 1000,
+      originalCurrency: "USD",
+    }));
+    const jpyOnUsd = EUR_ON_USD.map((t) => ({
+      ...t,
+      originalAmount: Number(t.amount) * 150,
+      originalCurrency: "JPY",
+    }));
+
+    expect(buildFxRateSeries(usdOnClp, "CLP")[0]).toMatchObject({ base: "USD", quote: "CLP" });
+    expect(buildFxRateSeries(jpyOnUsd, "USD")[0]).toMatchObject({ base: "USD", quote: "JPY" });
+  });
+});

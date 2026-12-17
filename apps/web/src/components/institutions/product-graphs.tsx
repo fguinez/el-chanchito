@@ -48,6 +48,7 @@ import {
 import {
   cn,
   formatAmount,
+  formatClpRate,
   formatAxisValue,
   formatPercent,
   formatPlainDateEs,
@@ -64,6 +65,7 @@ import {
   rangeChange,
   type ProductPricePoint,
 } from "@/lib/price-history";
+import type { FxRatePoint, FxRateSeries } from "@/lib/fx-history";
 import type { TransactionBilling } from "@/lib/card-billing";
 import type { ProductMetrics } from "@chanchito/product-model";
 
@@ -866,6 +868,94 @@ export function PriceHistoryCard({
             </span>
           )}
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Billed exchange rate (cards charged in another currency)
+// ---------------------------------------------------------------------------
+
+function formatFxRate(rate: number, quote: string): string {
+  return quote === "CLP"
+    ? formatClpRate(rate)
+    : `${rate.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${quote}`;
+}
+
+function FxRateChart({ series }: { series: FxRateSeries }) {
+  const chart = useTimeSeriesChart({ kind: "all" }, { kind: "fit" });
+  const format = (value: number) => formatFxRate(value, series.quote);
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium">
+          1 {series.base} en {series.quote}
+          <span className="ml-2 font-normal text-muted-foreground">
+            {series.points.length} compras
+          </span>
+        </p>
+        <TimeRangeControl control={chart.x} allowAll />
+      </div>
+      <InteractiveChart
+        {...chart.interactiveProps}
+        formatYValue={formatPriceAxisValue}
+        height={240}
+      >
+        <LineChart data={series.points}>
+          <CartesianGrid strokeDasharray="3 3" />
+          <XAxis {...chart.xAxisProps} />
+          <YAxis {...chart.yAxisProps} tickFormatter={formatPriceAxisValue} />
+          <Tooltip
+            formatter={(value, _name, item) => [
+              format(Number(value)),
+              (item?.payload as FxRatePoint | undefined)?.description ?? "Tasa",
+            ]}
+            labelFormatter={chart.labelFormatter}
+          />
+          <ReferenceLine
+            y={series.average}
+            stroke={COLORS.deposited}
+            strokeDasharray="6 4"
+            ifOverflow="extendDomain"
+            label={{
+              value: `Promedio ${format(series.average)}`,
+              position: "insideTopLeft",
+              fill: COLORS.deposited,
+              fontSize: 12,
+            }}
+          />
+          <Line
+            type="linear"
+            dataKey="rate"
+            name="Tasa"
+            stroke={COLORS.balance}
+            strokeWidth={2}
+            dot={{ r: 3 }}
+            isAnimationActive={false}
+          />
+        </LineChart>
+      </InteractiveChart>
+    </div>
+  );
+}
+
+/** The rate each foreign-currency purchase was billed at, one chart per
+ *  merchant currency with enough purchases (`buildFxRateSeries`). */
+export function FxRateHistoryCard({ series }: { series: FxRateSeries[] }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Tipo de cambio</CardTitle>
+        <CardDescription>
+          Tasa a la que se cobró cada compra en otra moneda (monto cobrado sobre
+          monto original, con recargos incluidos)
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        {series.map((s) => (
+          <FxRateChart key={s.currency} series={s} />
+        ))}
       </CardContent>
     </Card>
   );

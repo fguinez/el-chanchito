@@ -1,0 +1,109 @@
+// The exchange rate each foreign-currency purchase was billed at, implied by
+// its billed and original amounts (V054), grouped per merchant currency for
+// the product page's "Tipo de cambio" card. Plain functions, no components,
+// so they can be unit tested.
+
+import { dayStartMs } from "@/lib/utils";
+
+/** A currency gets its chart from this many purchases... */
+export const FX_MIN_TRANSACTIONS = 5;
+/** ...spread over at least this many distinct days. */
+export const FX_MIN_DAYS = 3;
+
+/** The fields of a product transaction the rate needs. */
+export interface FxTransactionInput {
+  id: string;
+  description: string;
+  amount: number;
+  transactionDate: string;
+  originalAmount: number | null;
+  originalCurrency: string | null;
+}
+
+/** One purchase on the chart: `t` is its day's local midnight (epoch ms). */
+export interface FxRatePoint {
+  t: number;
+  id: string;
+  description: string;
+  /** Units of `quote` per one unit of `base`. */
+  rate: number;
+  /** Absolute billed amount, the weight of the period average. */
+  billed: number;
+}
+
+export interface FxRateSeries {
+  /** The merchant's currency. */
+  currency: string;
+  /** The rate reads "1 base = rate quote", the stronger currency as base. */
+  base: string;
+  quote: string;
+  /** Oldest first. */
+  points: FxRatePoint[];
+  /** Billed-amount weighted average rate over every point. */
+  average: number;
+}
+
+/** Billed per original unit; null when the pair can't give a rate (zero
+ *  amounts, opposite signs such as a refund paired with a charge). */
+function impliedRate(billed: number, original: number): number | null {
+  if (billed === 0 || original === 0) return null;
+  if (Math.sign(billed) !== Math.sign(original)) return null;
+  const rate = billed / original;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** One series per merchant currency with enough purchases to chart, by
+ *  `FX_MIN_TRANSACTIONS` and `FX_MIN_DAYS`. Refunds (positive amounts) are
+ *  left out: a reversal is billed at the original purchase's rate or the
+ *  day's, and either would distort the series. */
+export function buildFxRateSeries(
+  transactions: FxTransactionInput[],
+  productCurrency: string
+): FxRateSeries[] {
+  const byCurrency = new Map<string, { tx: FxTransactionInput; rate: number }[]>();
+  for (const tx of transactions) {
+    const currency = tx.originalCurrency;
+    if (!currency || currency === productCurrency) continue;
+    if (tx.originalAmount == null || tx.amount >= 0) continue;
+    const rate = impliedRate(tx.amount, Number(tx.originalAmount));
+    if (rate == null) continue;
+    const list = byCurrency.get(currency) ?? [];
+    list.push({ tx, rate });
+    byCurrency.set(currency, list);
+  }
+
+  const series: FxRateSeries[] = [];
+  for (const [currency, rows] of byCurrency) {
+    const days = new Set(rows.map((r) => r.tx.transactionDate));
+    if (rows.length < FX_MIN_TRANSACTIONS || days.size < FX_MIN_DAYS) continue;
+
+    // "1 USD = 950 CLP" reads better than "1 CLP = 0.00105 USD".
+    const invert = median(rows.map((r) => r.rate)) < 1;
+    const points = rows
+      .map(({ tx, rate }) => ({
+        t: dayStartMs(tx.transactionDate),
+        id: tx.id,
+        description: tx.description,
+        rate: invert ? 1 / rate : rate,
+        billed: Math.abs(tx.amount),
+      }))
+      .sort((a, b) => a.t - b.t || a.id.localeCompare(b.id));
+    const totalBilled = points.reduce((sum, p) => sum + p.billed, 0);
+    const average =
+      points.reduce((sum, p) => sum + p.rate * p.billed, 0) / totalBilled;
+    series.push({
+      currency,
+      base: invert ? productCurrency : currency,
+      quote: invert ? currency : productCurrency,
+      points,
+      average,
+    });
+  }
+  return series.sort((a, b) => b.points.length - a.points.length);
+}
