@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { merchantCategoryCodes } from "@/lib/db/schema";
+import { merchantCategoryCodes, merchantCategoryGroups } from "@/lib/db/schema";
 import { argOf, createFakeDb } from "./fake-db";
 
 // GET /api/merchant-categories over a recording double of the db.
@@ -13,33 +13,46 @@ beforeEach(() => {
   fake.reset();
 });
 
+const GROUPS = [
+  { slug: "supermercados", name: "Supermercados", color: "#16a34a", icon: "shopping-cart", sortOrder: 1 },
+  { slug: "otros", name: "Otros", color: "#94a3b8", icon: null, sortOrder: 17 },
+];
+const CODES = [
+  { code: "5411", label: "Supermercados", groupSlug: "supermercados" },
+  { code: "7399", label: "Servicios empresariales", groupSlug: "otros" },
+];
+
 describe("GET /api/merchant-categories", () => {
-  it("answers the reference table ordered by code", async () => {
-    fake.respondWith(() => [
-      { code: "5411", label: "Supermercados" },
-      { code: "5812", label: "Restaurantes" },
-    ]);
+  it("answers the groups by sort order and the codes by code", async () => {
+    fake.respondWith((query) =>
+      argOf(query, "from") === merchantCategoryGroups ? GROUPS : CODES
+    );
 
     const response = await GET();
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual([
-      { code: "5411", label: "Supermercados" },
-      { code: "5812", label: "Restaurantes" },
-    ]);
-    const [query] = fake.queries;
-    expect(argOf(query, "from")).toBe(merchantCategoryCodes);
-    expect(query.calls.some((c) => c.method === "orderBy")).toBe(true);
+    await expect(response.json()).resolves.toEqual({ groups: GROUPS, codes: CODES });
+    const groupsQuery = fake.queries.find((q) => argOf(q, "from") === merchantCategoryGroups);
+    const codesQuery = fake.queries.find((q) => argOf(q, "from") === merchantCategoryCodes);
+    expect(groupsQuery?.op).toBe("select");
+    expect(codesQuery?.op).toBe("select");
+    expect(groupsQuery?.calls.some((c) => c.method === "orderBy")).toBe(true);
+    expect(codesQuery?.calls.some((c) => c.method === "orderBy")).toBe(true);
+    expect(fake.queries.every((q) => q.op === "select")).toBe(true);
   });
 
-  it("answers 500 when the query fails", async () => {
+  it("answers 500 when either query fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    fake.respondWith(() => {
-      throw new Error("db down");
-    });
+    for (const failing of [merchantCategoryGroups, merchantCategoryCodes]) {
+      fake.reset();
+      fake.respondWith((query) => {
+        if (argOf(query, "from") === failing) throw new Error("db down");
+        return [];
+      });
 
-    const response = await GET();
+      const response = await GET();
 
-    expect(response.status).toBe(500);
+      expect(response.status).toBe(500);
+    }
   });
 });

@@ -491,10 +491,23 @@ export const transactions = pgTable(
   ]
 );
 
-// MCC -> Spanish label reference (V055); prefer merchant_category_label(), which adds the network ranges.
+// Standard rubro groups (V058): fixed reference data, never written by the app.
+export const merchantCategoryGroups = pgTable("merchant_category_groups", {
+  slug: text("slug").primaryKey(),
+  name: text("name").notNull(),
+  color: text("color").notNull(),
+  icon: text("icon"),
+  sortOrder: integer("sort_order").notNull().unique(),
+});
+
+// MCC -> Spanish label and rubro group (V055, V058); prefer merchant_category_label()
+// and merchant_category_group(), which add the network ranges and defaults.
 export const merchantCategoryCodes = pgTable("merchant_category_codes", {
   code: text("code").primaryKey(),
   label: text("label").notNull(),
+  groupSlug: text("group_slug")
+    .notNull()
+    .references(() => merchantCategoryGroups.slug),
 });
 
 // ---------------------------------------------------------------------------

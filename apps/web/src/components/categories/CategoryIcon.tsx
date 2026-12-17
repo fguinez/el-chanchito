@@ -4,12 +4,15 @@ import {
   Car,
   Circle,
   Coffee,
+  Dices,
   Fuel,
   Gamepad2,
   Gift,
   GraduationCap,
   HeartPulse,
   House,
+  Landmark,
+  MonitorPlay,
   PawPrint,
   PiggyBank,
   Pill,
@@ -58,6 +61,9 @@ export const CATEGORY_ICONS: Record<
   "piggy-bank": { icon: PiggyBank, label: "Ahorro" },
   receipt: { icon: Receipt, label: "Cuentas" },
   briefcase: { icon: Briefcase, label: "Trabajo" },
+  "monitor-play": { icon: MonitorPlay, label: "Suscripciones" },
+  landmark: { icon: Landmark, label: "Gobierno" },
+  dices: { icon: Dices, label: "Juegos de azar" },
 };
 
 /** A stored icon name narrowed to the curated list, or null. */

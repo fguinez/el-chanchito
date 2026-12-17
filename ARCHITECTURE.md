@@ -359,6 +359,7 @@ transactions ──────────┐
   statement_date (V044)       -- statement that billed it (billed rows only)
   merchant_category_code      -- ISO 18245 MCC, 4 digits | NULL (not reported);
     (V055)                    -- labels: merchant_category_codes (full list V056) + merchant_category_label()
+                              -- rubro groups (V058): merchant_category_groups + merchant_category_group()
   is_pending (V055)           -- unsettled card authorization or unconfirmed
                               -- Buda transfer; never on a billed row
   original_amount,
@@ -580,6 +581,7 @@ suggested category, cascading with the category.
 | `V053__automation_location_map.sql` | automations learn coordinates: a location condition can be `{op: "near", latitude, longitude, radius_m 50..50000, label?}` (haversine, `automation_distance_m()`; no coordinates, no match) and `set_location` takes `latitude` + `longitude` (both or neither; a pin alone is enough); replaces the validity, matching, apply, reset, recompute and preview functions so the automation-owned location includes its coordinates; no data changes; idempotent |
 | `V054__transaction_original_currency.sql` | transactions gain nullable `original_amount` (NUMERIC(18,2), signed like `amount`) and `original_currency` (ISO 4217 alpha, CHECK `^[A-Z]{3}$`), NULL together or set together (CHECK); any scraper may fill them through `ScrapedTransaction`; a later scrape fills or corrects the pair and one that reports none leaves it; no backfill; idempotent |
 | `V057__exchange_rate_observations.sql` | exchange_rate_observations: one exchange rate per institution or product scope, currency pair and day (`reported_as_of`, else the Santiago scrape day), upserted by `upsert_exchange_rate` with the current value; seeded from `exchange_rates`; idempotent |
+| `V058__merchant_category_groups.sql` | merchant_category_groups: the standard rubro groups (slug, Spanish name, `#rrggbb` color, lucide icon, unique sort order; Otros last and neutral), fixed reference data never edited from the app; `merchant_category_codes.group_slug` (NOT NULL FK), every listed code mapped by consumer intent from one VALUES list (an unmapped code aborts the migration); `merchant_category_group(mcc)`: the code's group, else `viajes` for 3000-3999, else `otros` for any 4-digit code, NULL for NULL or malformed; `GET /api/merchant-categories` answers `{ groups, codes }` read-only; idempotent |
 
 ## Scraper Architecture
 
