@@ -1,5 +1,4 @@
-// Keyboard over MultiSelect chips while focus stays in the search box: the
-// highlighted chip is virtual focus (aria-activedescendant).
+// Keyboard over MultiSelect chips while focus stays in the search box.
 
 export type ChipKeyAction =
   | { type: "highlight"; index: number }
@@ -13,6 +12,9 @@ export interface ChipKey {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
+  shiftKey?: boolean;
+  /** Auto-repeat from a held key. */
+  repeat?: boolean;
 }
 
 export function chipKeyAction(
@@ -22,8 +24,11 @@ export function chipKeyAction(
   const { key } = event;
   const { query, count, highlighted } = state;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (event.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return null;
 
   if (highlighted === null) {
+    // A held Backspace that just emptied the query must not run into the chips.
+    if (event.repeat) return null;
     if (query === "" && count > 0 && (key === "ArrowLeft" || key === "Backspace")) {
       return { type: "highlight", index: count - 1 };
     }
@@ -39,6 +44,7 @@ export function chipKeyAction(
         : { type: "highlight", index: highlighted + 1 };
     case "Backspace":
     case "Delete":
+      if (event.repeat) return null;
       return {
         type: "remove",
         index: highlighted,

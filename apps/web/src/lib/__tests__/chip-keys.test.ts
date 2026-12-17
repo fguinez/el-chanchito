@@ -45,6 +45,34 @@ describe("chipKeyAction", () => {
     expect(chipKeyAction({ key }, at(1))).toBeNull();
   });
 
+  it.each(["ArrowLeft", "Backspace"])("a held %s does not enter the chips", (key) => {
+    expect(chipKeyAction({ key, repeat: true }, idle)).toBeNull();
+  });
+
+  it.each(["Backspace", "Delete"])("a held %s does not remove chips", (key) => {
+    expect(chipKeyAction({ key, repeat: true }, at(1))).toBeNull();
+  });
+
+  it("a held arrow keeps moving between chips", () => {
+    expect(chipKeyAction({ key: "ArrowLeft", repeat: true }, at(2))).toEqual({
+      type: "highlight",
+      index: 1,
+    });
+    expect(chipKeyAction({ key: "ArrowRight", repeat: true }, at(0))).toEqual({
+      type: "highlight",
+      index: 1,
+    });
+  });
+
+  it.each(["ArrowLeft", "ArrowRight"])("ignores Shift+%s", (key) => {
+    expect(chipKeyAction({ key, shiftKey: true }, idle)).toBeNull();
+    expect(chipKeyAction({ key, shiftKey: true }, at(1))).toBeNull();
+  });
+
+  it("Shift with a letter still clears the highlight", () => {
+    expect(chipKeyAction({ key: "A", shiftKey: true }, at(1))).toEqual({ type: "clear" });
+  });
+
   it.each([{ ctrlKey: true }, { metaKey: true }, { altKey: true }])(
     "ignores modifier combos (%j)",
     (mods) => {

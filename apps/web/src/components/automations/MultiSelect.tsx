@@ -57,11 +57,13 @@ export function MultiSelect({
   // instead of falling back to <body> when the chip unmounts.
   const refocusAt = useRef<number | null>(null);
   const summaryId = useId();
-  const chipId = useId();
   const [query, setQuery] = useState("");
   // Chip under the keyboard cursor while focus stays in the search box.
   const [highlighted, setHighlighted] = useState<number | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  // Spoken in the list while it is open (the modal may hide the field), else in
+  // the field. Each one gets a fresh node so a repeated text is said again.
+  const [announcement, setAnnouncement] = useState<{ text: string; id: number } | null>(null);
+  const announceId = useRef(0);
   if (highlighted !== null && highlighted >= value.length) setHighlighted(null);
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
@@ -107,23 +109,43 @@ export function MultiSelect({
     onChange(selected.has(v) ? value.filter((x) => x !== v) : [...value, v]);
   }
 
+  function announce(text: string) {
+    announceId.current += 1;
+    setAnnouncement({ text, id: announceId.current });
+  }
+
   function removeChip(v: string) {
-    setAnnouncement(`Quitado: ${labelOf(v)}`);
+    announce(`Quitado: ${labelOf(v)}`);
     onChange(value.filter((x) => x !== v));
   }
 
+  const chipHint = (v: string) => `${labelOf(v)}. Retroceso para quitar`;
+
   function onSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const action = chipKeyAction(e, { query, count: value.length, highlighted });
     if (!action) return;
     // A printable key still types; everything else is ours.
     if (e.key.length !== 1) e.preventDefault();
-    if (action.type === "highlight") setHighlighted(action.index);
-    else if (action.type === "clear") setHighlighted(null);
-    else {
-      removeChip(value[action.index]);
+    if (action.type === "highlight") {
+      setHighlighted(action.index);
+      announce(chipHint(value[action.index]));
+    } else if (action.type === "clear") {
+      setHighlighted(null);
+    } else {
+      const removed = value[action.index];
+      const after = value.filter((_, i) => i !== action.index);
+      onChange(after);
       setHighlighted(action.next);
+      const next = action.next === null ? "" : `. ${chipHint(after[action.next])}`;
+      announce(`Quitado: ${labelOf(removed)}${next}`);
     }
   }
+
+  const liveText = (where: "list" | "field") =>
+    announcement && open === (where === "list") ? (
+      <span key={announcement.id}>{announcement.text}</span>
+    ) : null;
 
   return (
     <Popover
@@ -131,6 +153,7 @@ export function MultiSelect({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
+        setAnnouncement(null);
         if (!next) {
           setQuery("");
           setHighlighted(null);
@@ -160,7 +183,6 @@ export function MultiSelect({
               return (
                 <span
                   key={v}
-                  id={`${chipId}-${i}`}
                   title={label}
                   data-highlighted={highlighted === i ? "" : undefined}
                   className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-secondary py-0.5 pr-0.5 pl-2 text-xs font-medium text-secondary-foreground data-highlighted:ring-2 data-highlighted:ring-ring"
@@ -200,7 +222,7 @@ export function MultiSelect({
               : `Seleccionados: ${value.map(labelOf).join(", ")}`}
           </span>
           <span aria-live="polite" className="sr-only">
-            {announcement}
+            {liveText("field")}
           </span>
         </div>
       </PopoverAnchor>
@@ -217,6 +239,9 @@ export function MultiSelect({
           if (fieldRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
       >
+        <span aria-live="polite" className="sr-only">
+          {liveText("list")}
+        </span>
         {options.length >= SEARCH_FROM && (
           <Input
             value={query}
@@ -228,7 +253,6 @@ export function MultiSelect({
             onBlur={() => setHighlighted(null)}
             placeholder="Buscar"
             aria-label="Buscar opciones"
-            aria-activedescendant={highlighted === null ? undefined : `${chipId}-${highlighted}`}
             className="mb-1 h-8"
             autoFocus
           />
