@@ -104,7 +104,7 @@ export interface TransactionDetail {
   /** Its Spanish label (merchant_category_label: the code's row or its
    *  network range), or null when unknown or there is no code. */
   merchantCategoryLabel: string | null;
-  /** A card authorization the merchant has not settled yet (V055). */
+  /** A movement the source has not confirmed yet (V055). */
   isPending: boolean;
 }
 

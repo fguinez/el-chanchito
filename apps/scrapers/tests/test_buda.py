@@ -182,22 +182,48 @@ class TestParseMovement:
 
         assert _parse_movement(item, "deposits") is None
 
-    @pytest.mark.parametrize("state", ["anulled", "annulled", "rejected", "Canceled"])
+    @pytest.mark.parametrize("state", ["anulled", "annulled", "rejected", "Canceled", "simulated"])
     def test_failed_movement_is_skipped(self, state):
         """An annulled or rejected movement never moved money, so it is not imported."""
         item = {**_movement(1011, "1000000.0"), "state": state}
 
         assert _parse_movement(item, "withdrawals") is None
 
-    @pytest.mark.parametrize("state", ["confirmed", "pending", None])
-    def test_other_states_are_imported(self, state):
-        """Confirmed, pending and unmarked movements keep being imported."""
+    @pytest.mark.parametrize(
+        ("state", "is_pending"),
+        [
+            ("confirmed", False),
+            ("Confirmed", False),
+            ("pending_confirmation", True),
+            ("pending", True),
+            ("retained", True),
+            ("some_new_state", True),
+            (None, None),
+            ("", None),
+        ],
+    )
+    @pytest.mark.parametrize("tx_type", ["deposits", "withdrawals"])
+    def test_other_states_are_imported_with_their_pending_flag(self, state, is_pending, tx_type):
+        """Only a confirmed movement is settled; an unmarked one says nothing."""
         item = {**_movement(1012, "1000000.0"), "state": state}
 
-        txn = _parse_movement(item, "deposits")
+        txn = _parse_movement(item, tx_type)
 
         assert txn is not None
-        assert txn.amount == 1_000_000
+        assert abs(txn.amount) == 1_000_000
+        assert txn.is_pending is is_pending
+
+    def test_a_confirmation_settles_the_same_row(self):
+        """The key is the movement id alone, so the writer updates the pending row."""
+        pending = {**_movement(1013, "1000000.0"), "state": "pending_confirmation"}
+        confirmed = {**pending, "state": "confirmed"}
+
+        before = _parse_movement(pending, "deposits")
+        after = _parse_movement(confirmed, "deposits")
+
+        assert before is not None and after is not None
+        assert before.is_pending is True and after.is_pending is False
+        assert before.model_dump(exclude={"is_pending"}) == after.model_dump(exclude={"is_pending"})
 
     @pytest.mark.parametrize(
         "item",

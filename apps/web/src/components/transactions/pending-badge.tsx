@@ -8,12 +8,12 @@ import { cn } from "@/lib/utils";
 
 /** What the "Pendiente" badge means, one line each, shown on hover or focus. */
 const PENDING_LINES = [
-  "El banco autorizó el cargo, pero el comercio aún no lo confirma.",
+  "La institución aún no confirma este movimiento.",
   "La transacción puede cambiar o desaparecer.",
 ];
 const PENDING_EXPLANATION = PENDING_LINES.join(" ");
 
-/** A card authorization the merchant has not settled yet (V055's is_pending). */
+/** A movement the source has not confirmed yet (V055's is_pending). */
 export function PendingBadge({ className }: { className?: string }) {
   return (
     <Tooltip delayDuration={300}>
