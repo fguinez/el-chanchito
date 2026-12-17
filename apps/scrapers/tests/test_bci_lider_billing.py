@@ -24,10 +24,11 @@ from scrapers.backends.bci_lider_billing import (
     current_billing_from_data,
     exchange_rate_from_rows,
     parse_rate,
+    place_location,
     statement_from_text,
 )
 from scrapers.backends.bci_lider_web import BciLiderCardResult
-from scrapers.base import ScrapedProduct
+from scrapers.base import ScrapedProduct, TransactionLocation
 from tests.narrowing import metrics_as, present
 
 # A synthetic statement as pypdf's layout mode renders it: header, previous
@@ -170,6 +171,7 @@ class TestStatementText:
         assert statement.billed_amount == 1000000.0
         assert statement.minimum_payment == 99999.0
         assert statement.next_period_end == date(2026, 4, 10)
+        assert statement.paid_previous_period == 999999.0
 
     def test_reads_the_movements_signed_like_the_scraper(self):
         """A charge is negative, a payment positive; a 0 fee line and the
@@ -183,6 +185,43 @@ class TestStatementText:
             (date(2026, 3, 3), -999999),
             (date(2026, 3, 5), 999999),
         ]
+
+    def test_reads_each_rows_place(self):
+        """The place before the date is the row's location; a row that prints
+        none (the payment, the fee) has none."""
+        statement = present(statement_from_text(STATEMENT_TEXT))
+
+        assert statement.locations == {
+            (date(2026, 3, 1), -35000): TransactionLocation(city="SANTIAGO"),
+            (date(2026, 3, 3), -999999): TransactionLocation(city="SANTIAGO", country="CL"),
+        }
+
+    def test_the_place_does_not_change_the_movements(self):
+        """Reading the place leaves the movement list as it was without one."""
+        placeless = "\n".join(
+            line.replace("SANTIAGO CL", "           ").replace("SANTIAGO", "        ")
+            for line in STATEMENT_TEXT.splitlines()
+        )
+
+        with_place = present(statement_from_text(STATEMENT_TEXT))
+        without = present(statement_from_text(placeless))
+
+        assert without.movements == with_place.movements
+        assert without.locations == {}
+
+    def test_reads_a_paid_figure_with_the_minus_before_the_dollar(self):
+        text = (
+            "Fecha Estado de Cuenta 01/03/2026\n"
+            "Monto Pagado Período Anterior   -$ 999.999\n"
+            "2. Período Actual\n"
+        )
+
+        assert present(statement_from_text(text)).paid_previous_period == 999999.0
+
+    def test_no_paid_line_is_no_payments(self):
+        text = "Fecha Estado de Cuenta 01/03/2026\n2. Período Actual\n"
+
+        assert present(statement_from_text(text)).paid_previous_period is None
 
     def test_without_a_period_the_closing_is_the_day_before_the_issue(self):
         text = "Fecha Estado de Cuenta 01/03/2026\n2. Período Actual\n"
@@ -220,6 +259,31 @@ class TestStatementText:
     @pytest.mark.parametrize("text", ["", None, "Detalle sin fechas"])
     def test_not_a_statement(self, text):
         assert statement_from_text(text) is None
+
+
+class TestPlaceLocation:
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("SANTIAGO", TransactionLocation(city="SANTIAGO")),
+            ("  SANTIAGO   CL ", TransactionLocation(city="SANTIAGO", country="CL")),
+            ("VINA DEL MAR", TransactionLocation(city="VINA DEL MAR")),
+            ("PUERTO MONTT CL", TransactionLocation(city="PUERTO MONTT", country="CL")),
+            ("CL", TransactionLocation(country="CL")),
+            ("ESTACION CE", TransactionLocation(city="ESTACION CE")),
+            ("SAN JOSE DE", TransactionLocation(city="SAN JOSE DE")),
+            ("Ñuñoa", TransactionLocation(city="Ñuñoa")),
+        ],
+    )
+    def test_a_place(self, raw, expected):
+        assert place_location(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        ["", "   ", None, "LOCAL 123", "$ 1.000", "SYNTHETIC (T)", "A" * 41],
+    )
+    def test_not_a_place(self, raw):
+        assert place_location(raw) is None
 
 
 class TestBillingMetrics:
@@ -287,7 +351,21 @@ class TestBillingMetrics:
             "payment_due_date": date(2026, 3, 21),
             "billed_amount": 1000000.0,
             "minimum_payment": 99999.0,
+            "payments": 999999.0,
         }
+
+    def test_payments_come_from_the_matching_statement_only(self):
+        """The portal has no payments figure: the matching statement's
+        "Monto Pagado Período Anterior" is it, and another period's is not."""
+        matching = replace(
+            _statement(date(2026, 3, 11), date(2026, 3, 10)), paid_previous_period=999999.0
+        )
+        older = replace(
+            _statement(date(2026, 2, 11), date(2026, 2, 10)), paid_previous_period=35000.0
+        )
+
+        assert billing_metrics(_current(), [matching, older])["payments"] == 999999.0
+        assert "payments" not in billing_metrics(_current(), [older])
 
     def test_month_charges_stand_in_for_a_missing_total(self):
         fields = billing_metrics(_current(total_to_pay=None), [])

@@ -54,7 +54,7 @@ from decimal import Decimal
 from typing import Any
 
 from scrapers.backends import real_chrome
-from scrapers.base import ProductRef, ScrapedExchangeRate
+from scrapers.base import ProductRef, ScrapedExchangeRate, TransactionLocation
 from scrapers.errors import log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
@@ -265,6 +265,10 @@ class LiderStatement:
     facturación"); `period_start`/`period_end` the billed period, whose last
     day is the closing date. `movements` are (date, amount) pairs signed like
     the scraper's movements: a charge negative, a payment or credit positive.
+    `locations` maps a movement's (date, amount) to the place its row prints
+    (the city, sometimes followed by a country code), when it prints one.
+    `paid_previous_period` is "Monto Pagado Período Anterior" as a positive
+    amount: what was paid between the previous statement and this one.
     """
 
     issued_on: datetime.date | None
@@ -275,6 +279,8 @@ class LiderStatement:
     minimum_payment: float | None
     next_period_end: datetime.date | None
     movements: list[tuple[datetime.date, int]] = field(default_factory=list)
+    locations: dict[tuple[datetime.date, int], TransactionLocation] = field(default_factory=dict)
+    paid_previous_period: float | None = None
 
     @property
     def closing_date(self) -> datetime.date | None:
@@ -295,6 +301,7 @@ _ISSUED_RE = re.compile(r"Fecha\s+Estado\s+de\s+Cuenta\s+" + _DATE, re.I)
 _PERIOD_RE = re.compile(r"Per[ií]odo\s+Facturado\s+" + _DATE + r"\s+" + _DATE, re.I)
 _DUE_RE = re.compile(r"Pagar\s+Hasta\s+" + _DATE, re.I)
 _BILLED_RE = re.compile(r"Monto\s+Total\s+Facturado\s+\$\s*(-?[\d.]{1,15})", re.I)
+_PAID_RE = re.compile(r"Monto\s+Pagado\s+Per[ií]odo\s+Anterior\s+-?\$\s*(-?[\d.]{1,15})", re.I)
 _MINIMUM_RE = re.compile(r"Monto\s+M[ií]nimo\s+a\s+Pagar\s+\$\s*(-?[\d.]{1,15})", re.I)
 _NEXT_RE = re.compile(
     r"Pr[oó]ximo\s+Per[ií]odo\s+de\s+Facturaci[oó]n\s+" + _DATE + r"\s+" + _DATE, re.I
@@ -305,10 +312,21 @@ _DETAIL_END_RE = re.compile(r"Monto\s+Total\s+Facturado", re.I)
 # One movement line: [place] DATE  DESCRIPTION  $  AMOUNT [more columns]. The
 # layout text keeps each row on one line, so nothing here crosses a newline.
 # Only the first "$" figure is read (the operation amount); a minus sign may
-# sit on either side of the "$".
+# sit on either side of the "$". The place (group 1) is everything before the
+# date; `place_location` decides whether it is one.
 _ROW_RE = re.compile(
-    r"^[^\n]*?" + _DATE + r"[ \t]{2,}\S[^\n]*?[ \t](-?)\$[ \t]*(-?\d{1,3}(?:\.\d{3})*)\b",
+    r"^([^\n]*?)" + _DATE + r"[ \t]{2,}\S[^\n]*?[ \t](-?)\$[ \t]*(-?\d{1,3}(?:\.\d{3})*)\b",
     re.M,
+)
+# A place: a few words of letters (a city, "SANTIAGO", "VINA DEL MAR"), the
+# last one optionally a two-letter country code ("SANTIAGO CL").
+_PLACE_MAX_LENGTH = 40
+_PLACE_RE = re.compile(r"[^\W\d_]+(?:[ .'-]+[^\W\d_]+){0,5}\.?")
+# Known codes only, none a Spanish word: the column is fixed width, so a cut
+# city ("ESTACION CE", "SAN JOSE DE") stays a city.
+_COUNTRY_CODES = frozenset(
+    {"AR", "BO", "BR", "CA", "CL", "CN", "CO", "FR", "GB", "IE", "IT"}
+    | {"MX", "NL", "PE", "PY", "US", "UY"}
 )
 
 
@@ -320,6 +338,18 @@ def _pesos(raw: str | None) -> int | None:
         return int(raw.replace(".", ""))
     except ValueError:
         return None
+
+
+def place_location(raw: str | None) -> TransactionLocation | None:
+    """A statement row's place column as a city (and a trailing known country
+    code split off), as printed; None when blank or not a place."""
+    text = " ".join((raw or "").split())
+    if not text or len(text) > _PLACE_MAX_LENGTH or not _PLACE_RE.fullmatch(text):
+        return None
+    words = text.split(" ")
+    country = words[-1] if words[-1] in _COUNTRY_CODES else None
+    city = " ".join(words[:-1] if country else words) or None
+    return TransactionLocation(city=city, country=country)
 
 
 def statement_from_text(text: str | None) -> LiderStatement | None:
@@ -353,16 +383,25 @@ def statement_from_text(text: str | None) -> LiderStatement | None:
     if end:
         region = region[: end.start()]
     movements: list[tuple[datetime.date, int]] = []
+    locations: dict[tuple[datetime.date, int], TransactionLocation] = {}
     for match in _ROW_RE.finditer(region):
-        day = parse_date(match.group(1))
-        sign, figure = match.group(2), match.group(3)
+        day = parse_date(match.group(2))
+        sign, figure = match.group(3), match.group(4)
         charged = _pesos(figure.lstrip("-"))
         if day is None or not charged:
             continue
         if sign or figure.startswith("-"):
             charged = -charged
         # The statement lists what was charged; the movement is its opposite.
-        movements.append((day, -charged))
+        movement = (day, -charged)
+        movements.append(movement)
+        location = place_location(match.group(1))
+        if location is not None:
+            locations.setdefault(movement, location)
+
+    # A payment prints negative; the metric is its positive size.
+    paid = _PAID_RE.search(text)
+    paid_pesos = _pesos(paid.group(1).lstrip("-")) if paid else None
 
     return LiderStatement(
         issued_on=issued_on,
@@ -373,6 +412,8 @@ def statement_from_text(text: str | None) -> LiderStatement | None:
         minimum_payment=pesos_of(_MINIMUM_RE),
         next_period_end=date_of(_NEXT_RE, 2),
         movements=movements,
+        locations=locations,
+        paid_previous_period=float(paid_pesos) if paid_pesos is not None else None,
     )
 
 
@@ -397,7 +438,8 @@ def billing_metrics(
     in (its period ends the day before it is issued). The amounts
     and the due date prefer the portal's figures and fall back to the PDF's.
     `billed_amount` is "Total a pagar" (the statement's "Monto Total
-    Facturado").
+    Facturado"); `payments` is the matching statement's "Monto Pagado Período
+    Anterior" (the portal has no such figure).
     """
     latest = max(
         (s for s in statements if s.issued_on or s.period_end),
@@ -422,6 +464,7 @@ def billing_metrics(
             payment_due_date=latest.payment_due_date,
             billed_amount=latest.billed_amount,
             minimum_payment=latest.minimum_payment,
+            payments=latest.paid_previous_period,
         )
     if current is not None:
         if latest is None:
