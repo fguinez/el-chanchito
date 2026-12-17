@@ -3,8 +3,7 @@
 // A checkbox list in a popover for the builder's list conditions (products,
 // institutions, currencies, product kinds, merchant categories). Options may
 // carry a group, shown as a heading (products under their institution); a
-// search box appears once the list is long. Picked values show as removable
-// chips in the field, so every choice stays visible.
+// search box appears once the list is long.
 
 import { useMemo, useState } from "react";
 import { ChevronsUpDown, X } from "lucide-react";
