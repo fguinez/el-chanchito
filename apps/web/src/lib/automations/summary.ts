@@ -4,6 +4,7 @@
 // an unknown id reads as such instead of failing.
 
 import { KIND_INFO, type ProductKind } from "@chanchito/product-model";
+import { groupSlugOf, wholeGroupText } from "@/lib/merchant-category";
 import type {
   AutomationActions,
   AutomationCondition,
@@ -16,6 +17,8 @@ export interface SummaryLookups {
   institutionName?: (slug: string) => string | undefined;
   /** A merchant category code's Spanish label (GET /api/merchant-categories). */
   merchantCategoryLabel?: (code: string) => string | undefined;
+  /** A rubro group's name, by slug (GET /api/merchant-categories). */
+  merchantCategoryGroupName?: (slug: string) => string | undefined;
 }
 
 const WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
@@ -135,7 +138,11 @@ export function describeCondition(
       } ${quote(cond.value)}`;
     case "merchant_category_code":
       return `Rubro ${either(
-        cond.values.map((code) => lookups.merchantCategoryLabel?.(code) ?? code)
+        cond.values.map((value) => {
+          const slug = groupSlugOf(value);
+          if (slug === null) return lookups.merchantCategoryLabel?.(value) ?? value;
+          return wholeGroupText(lookups.merchantCategoryGroupName?.(slug) ?? slug);
+        })
       )}`;
     case "category":
       return cond.op === "is_empty"

@@ -9,9 +9,11 @@ import {
   automations,
   categories,
   institutions,
+  merchantCategoryGroups,
   products,
   transactions,
 } from "@/lib/db/schema";
+import { groupSlugOf } from "@/lib/merchant-category";
 import { descriptionMatches, displayDescription, notDeleted } from "@/lib/db/transactions";
 import { categoryPreset } from "./presets";
 import { summarizeOutcomes, toActionOutcomes, type OutcomeGroup } from "./preview";
@@ -72,15 +74,16 @@ export interface ReferenceFailure {
   field: string;
 }
 
-/** The first category or product id the definition names that does not
- *  exist, with its path, or null: matching would just skip it, so without
- *  this a typo would save an automation that silently does nothing. */
+/** The first category, product or rubro group the definition names that
+ *  does not exist, with its path, or null: matching would just skip it, so
+ *  without this a typo would save an automation that silently does nothing. */
 export async function checkReferences(
   tx: Executor,
   definition: { conditions?: AutomationCondition[]; actions?: AutomationActions }
 ): Promise<ReferenceFailure | null> {
   const categoryRefs: { id: string; field: string }[] = [];
   const productRefs: { id: string; field: string }[] = [];
+  const groupRefs: { id: string; field: string }[] = [];
   if (definition.actions?.set_category !== undefined) {
     categoryRefs.push({ id: definition.actions.set_category, field: "actions.set_category" });
   }
@@ -93,6 +96,11 @@ export async function checkReferences(
       cond.values.forEach((id, j) =>
         productRefs.push({ id, field: `conditions[${i}].values[${j}]` })
       );
+    } else if (cond.field === "merchant_category_code") {
+      cond.values.forEach((value, j) => {
+        const slug = groupSlugOf(value);
+        if (slug !== null) groupRefs.push({ id: slug, field: `conditions[${i}].values[${j}]` });
+      });
     }
   });
   const known = async (ids: string[], table: typeof categories | typeof products) => {
@@ -103,9 +111,18 @@ export async function checkReferences(
       .where(inArray(table.id, [...new Set(ids)]));
     return new Set(rows.map((r) => r.id));
   };
-  const [cats, prods] = await Promise.all([
+  const knownGroups = async (slugs: string[]) => {
+    if (slugs.length === 0) return new Set<string>();
+    const rows = await tx
+      .select({ slug: merchantCategoryGroups.slug })
+      .from(merchantCategoryGroups)
+      .where(inArray(merchantCategoryGroups.slug, [...new Set(slugs)]));
+    return new Set(rows.map((r) => r.slug));
+  };
+  const [cats, prods, groups] = await Promise.all([
     known(categoryRefs.map((r) => r.id), categories),
     known(productRefs.map((r) => r.id), products),
+    knownGroups(groupRefs.map((r) => r.id)),
   ]);
   const missingCategory = categoryRefs.find((r) => !cats.has(r.id));
   if (missingCategory) {
@@ -115,12 +132,16 @@ export async function checkReferences(
   if (missingProduct) {
     return { ok: false, error: "El producto no existe", field: missingProduct.field };
   }
+  const missingGroup = groupRefs.find((r) => !groups.has(r.id));
+  if (missingGroup) {
+    return { ok: false, error: "El grupo de rubros no existe", field: missingGroup.field };
+  }
   return null;
 }
 
 /** Insert an automation; with `applyToExisting`, recompute the rows it
  *  matches so they take its actions now (only empty fields fill). A
- *  reference to a missing category or product is refused. */
+ *  reference to a missing category, product or rubro group is refused. */
 export function createAutomation(
   input: CreateAutomationInput
 ): Promise<{ ok: true; automation: AutomationRow; changed: number } | ReferenceFailure> {

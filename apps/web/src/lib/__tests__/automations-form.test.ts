@@ -309,9 +309,10 @@ describe("issueMessage", () => {
     ["actions.set_category", "Expected a uuid", "Elige una categoría"],
     [
       "conditions[0].values[0]",
-      "Expected a 4-digit merchant category code",
-      "El código MCC debe tener 4 dígitos",
+      "Expected a 4-digit merchant category code or a rubro group",
+      "Elige un rubro de la lista o un código MCC de 4 dígitos",
     ],
+    ["conditions[0].values[1]", "El grupo de rubros no existe", "El grupo de rubros no existe"],
     // A server-side refusal keeps its own Spanish message.
     ["actions.set_category", "La categoría no existe", "La categoría no existe"],
   ])("reads %s %j in Spanish", (path, message, expected) => {

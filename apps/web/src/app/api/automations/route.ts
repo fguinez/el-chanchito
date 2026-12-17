@@ -19,7 +19,7 @@ export async function GET() {
  * priority?, enabled?, preset?, applyToExisting? }`. With `applyToExisting`
  * (default true) the rows it matches take its actions now (empty fields
  * only). 201 `{ automation, changed }`; 400 `{ error, field, issues }`,
- * also for a category or product id that does not exist.
+ * also for a category, product or rubro group that does not exist.
  */
 export const POST = withJsonBody(createAutomationSchema, async (body) => {
   try {
