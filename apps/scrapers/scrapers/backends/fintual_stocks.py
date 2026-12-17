@@ -19,9 +19,11 @@ the product: a buy is money out of the wallet and into the stock. Money that
 only changes product (deposits, buys, the wallet side of a dividend) is
 flagged an internal transfer; a dividend counts as income once, on the
 stock. A deposit or withdrawal also carries the peso side of its currency
-exchange as `original_amount`. `sold_out_products` values at zero, from its ledger totals, a stock
-the positions list dropped after the ledger shows it sold. Every figure in
-this module's tests is synthetic.
+exchange as `original_amount`, and a dated movement Fintual recorded on a
+later day than it is dated carries that day as `accounting_date`.
+`sold_out_products` values at zero, from its ledger totals, a stock the
+positions list dropped after the ledger shows it sold. Every figure in this
+module's tests is synthetic.
 """
 
 import math
@@ -365,7 +367,8 @@ class LedgerEntry:
 
     `original` is the other currency's side of a deposit or withdrawal (the
     pesos sent or received, unsigned), None when the row doesn't report it.
-    Not identity.
+    `posted` is the day Fintual recorded a dated movement, set only when it
+    is after `day`. Neither is identity.
     """
 
     type: MovementType
@@ -374,6 +377,7 @@ class LedgerEntry:
     amount: Decimal
     asset: Asset | None = None
     original: tuple[Decimal, str] | None = None
+    posted: date | None = None
 
     @property
     def wallet_amount(self) -> Decimal:
@@ -477,6 +481,7 @@ class _Row(NamedTuple):
     amount: Decimal
     asset: Asset | None = None
     original: tuple[Decimal, str] | None = None
+    posted: date | None = None
 
 
 # A row as read, or None while it is not executed.
@@ -553,14 +558,20 @@ def _asset_order(row: dict) -> _Parsed:
 
 
 def _dated(amount_key: str, with_asset: bool = False) -> Callable[[dict], _Parsed]:
-    """A movement stamped with the day it happened, its amount under `amount_key`."""
+    """A movement stamped with the day it happened, its amount under
+    `amount_key`. Its `createdAt`, when Fintual recorded it, is its posting
+    day when that is a later day (a dividend paid on its `date` and booked
+    after it); an earlier or unreadable one is no posting day."""
 
     def parse(row: dict) -> _Parsed:
+        day = _day(row.get("date"))
+        posted = local_date(row.get("createdAt"))
         return _Row(
             _source_id(row.get("id")),
-            _day(row.get("date")),
+            day,
             _money(row.get(amount_key)),
             _asset(row.get("asset")) if with_asset else None,
+            posted=posted if posted is not None and posted > day else None,
         )
 
     return parse
@@ -674,7 +685,8 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
     The two legs carry their own external ids (`fintual_wallet_<tag>_<id>`,
     `fintual_stock_<tag>_<id>`): ids are unique across a whole batch. A
     deposit's or withdrawal's pesos are its `original_amount`, signed like the
-    wallet's amount (only the wallet has a row for them).
+    wallet's amount (only the wallet has a row for them); `posted` is both
+    legs' `accounting_date`.
     """
     transactions: list[ScrapedTransaction] = []
     for entry in entries:
@@ -683,6 +695,7 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
             currency=STOCKS_CURRENCY,
             description=entry.description,
             transaction_date=entry.day,
+            accounting_date=entry.posted,
             scheduled_month=date(entry.day.year, entry.day.month, 1),
         )
         original_amount = original_currency = None

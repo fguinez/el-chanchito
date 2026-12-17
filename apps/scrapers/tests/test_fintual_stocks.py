@@ -475,6 +475,64 @@ class TestOriginalAmount:
         assert all(t.original_amount is None and t.original_currency is None for t in txns)
 
 
+class TestAccountingDate:
+    """A dated movement Fintual recorded after its date is posted that day."""
+
+    def test_a_dividend_booked_later_is_posted_on_the_booking_day_on_both_legs(self):
+        row = _dividend(day="2026-01-10")
+        row["createdAt"] = "2026-01-12T15:00:00Z"
+        txns = _transactions(stocksWalletDividends=[row])
+
+        assert {t.transaction_date for t in txns} == {date(2026, 1, 10)}
+        assert {t.accounting_date for t in txns} == {date(2026, 1, 12)}
+
+    def test_the_booking_day_is_the_chilean_one(self):
+        """01:30Z on the 11th is still the 10th in Santiago: the same day."""
+        row = _dividend(day="2026-01-10")
+        row["createdAt"] = "2026-01-11T01:30:00Z"
+        (wallet, _) = _transactions(stocksWalletDividends=[row])
+
+        assert wallet.accounting_date is None
+
+    @pytest.mark.parametrize(
+        "created_at",
+        [
+            pytest.param("2026-01-10T12:00:00Z", id="same-day"),
+            pytest.param("2026-01-08T12:00:00Z", id="earlier"),
+            pytest.param(None, id="absent"),
+            pytest.param("not a date", id="unreadable"),
+        ],
+    )
+    def test_no_later_booking_day_is_no_accounting_date(self, created_at):
+        row = _dated("6101", 12.34, day="2026-01-10")
+        row["createdAt"] = created_at
+        (txn,) = _transactions(stocksWalletCashInterests=[row])
+
+        assert txn.transaction_date == date(2026, 1, 10)
+        assert txn.accounting_date is None
+
+    def test_nested_lists_are_posted_too(self):
+        row = _dated("6401", 12.34, day="2026-01-10")
+        row["createdAt"] = "2026-01-13T12:00:00Z"
+        (txn,) = _transactions(
+            stocksWalletAcatCashActivities={"fees": [row], "cashInbounds": [], "cashOutbounds": []}
+        )
+
+        assert txn.accounting_date == date(2026, 1, 13)
+
+    def test_executed_movements_have_no_accounting_date(self):
+        """A deposit's, withdrawal's or order's one date is when it executed."""
+        row = _withdrawal()
+        row["paidAt"] = "2026-01-22T15:00:00Z"
+        row["paymentDate"] = "2026-01-22"
+        txns = _transactions(
+            stocksDomesticBankWithdrawals=[row],
+            stocksWalletAssetSubscriptionInstructions=[_order()],
+        )
+
+        assert all(t.accounting_date is None for t in txns)
+
+
 class TestSkippedRows:
     @pytest.mark.parametrize(
         "lists",
