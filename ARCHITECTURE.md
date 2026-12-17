@@ -854,7 +854,12 @@ carries that `statement_date`, and `billed_statements()` hands each
 statement's keys to `run_scraper`, whose `mark_billed_statements` moves the
 stored rows of older cycles forward the same way (`_billing_fill`, oldest
 statement first; it never inserts). A statement row that the bank re-dated
-from the movements list keys differently and stays unmarked. The payment
+from the movements list keys differently and stays unmarked. A statement
+row also prints the charge's place (the city, sometimes a two-letter country
+code) before its date: a scraped charge the statement lists carries it as its
+`location` (city and country), which the writer only puts into NULL columns;
+the description and the key are untouched, so stored rows keep their
+`external_id`. The payment
 gateway (pasarelapagos.retailcard.cl) is never opened: its "Facturado
 pendiente" needs the payment hand-off, and the dashboard derives the same
 figure (billed amount minus payments since the closing).

@@ -26,6 +26,12 @@ statement lists is `billed` on that statement's closing date, and
 `billed_statements()` hands the same keys to `run_scraper`, which marks the
 stored rows of older cycles too (never inserting one). The products leg adds
 the USD card's dollar rate and the CLP card's latest statement figures.
+
+Location: a statement row prints the place of the charge (its city, sometimes
+a country code) before the date. A charge a statement lists takes that place
+as its `location` (city and country only). It rides on the transaction, never
+on its key or description, so stored rows keep their `external_id` and only
+gain the location columns they still have NULL.
 """
 
 import asyncio
@@ -47,6 +53,7 @@ from scrapers.base import (
     BilledStatement,
     ProductScrapeResult,
     ScrapedTransaction,
+    TransactionLocation,
     one_per_key_billed_first,
 )
 
@@ -71,6 +78,19 @@ def statement_dates_by_key(statements: list[LiderStatement]) -> dict[str, dateti
     return dates
 
 
+def statement_locations_by_key(
+    statements: list[LiderStatement],
+) -> dict[str, TransactionLocation]:
+    """Each listed movement's key -> its place from the OLDEST statement that
+    prints one for it (usually the statement `statement_dates_by_key` picks)."""
+    locations: dict[str, TransactionLocation] = {}
+    closed = [(s.closing_date, s) for s in statements if s.closing_date is not None]
+    for _, statement in sorted(closed, key=lambda pair: pair[0]):
+        for (tx_date, amount), location in statement.locations.items():
+            locations.setdefault(movement_external_id(tx_date, amount), location)
+    return locations
+
+
 class BciLiderScraper(BaseScraper):
     method = "web"
     institution = "bci_lider"
@@ -86,7 +106,10 @@ class BciLiderScraper(BaseScraper):
         self._statements: list[LiderStatement] = []
 
     def _movement_to_transaction(
-        self, movement: dict, statement_date: datetime.date | None = None
+        self,
+        movement: dict,
+        statement_date: datetime.date | None = None,
+        location: TransactionLocation | None = None,
     ) -> ScrapedTransaction:
         """Convert a raw backend movement dict to a ScrapedTransaction.
 
@@ -103,7 +126,8 @@ class BciLiderScraper(BaseScraper):
         `billing_status` is the period view the charge was read in (the
         backend's `billed`: True, False or None when unconfirmed), unless
         `statement_date` (the closing date of a statement listing it) is
-        given: then it is billed on that statement.
+        given: then it is billed on that statement. `location` is the place
+        that statement prints for it.
 
         Known limitation: two genuinely distinct charges sharing date and amount
         collapse to one row; without a per-movement id this is unavoidable, and it
@@ -129,6 +153,7 @@ class BciLiderScraper(BaseScraper):
                 else BILLING_STATUS_BY_FLAG.get(movement.get("billed"))
             ),
             statement_date=statement_date,
+            location=location,
         )
 
     async def _scrape_once(self) -> BciLiderCardResult:
@@ -163,16 +188,19 @@ class BciLiderScraper(BaseScraper):
         The same charge read in both period views (its description rewritten on
         billing, so the backend kept both) is emitted once, as its billed copy
         (`one_per_key_billed_first`). A charge a statement lists carries that
-        statement's closing date.
+        statement's closing date and the place it prints.
         """
         result = await self._scrape_once()
         self._statements = list(result.statements)
         billed_on = statement_dates_by_key(self._statements)
+        places = statement_locations_by_key(self._statements)
         converted: list[ScrapedTransaction] = []
         for mov in result.movements:
             try:
                 key = movement_external_id(mov["date"], mov["amount"])
-                converted.append(self._movement_to_transaction(mov, billed_on.get(key)))
+                converted.append(
+                    self._movement_to_transaction(mov, billed_on.get(key), places.get(key))
+                )
             except Exception:
                 logger.exception("Failed to convert movement: %s", mov.get("description", "?"))
         transactions = one_per_key_billed_first(converted)

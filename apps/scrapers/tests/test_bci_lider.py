@@ -8,6 +8,7 @@ import asyncio
 import os
 import subprocess
 import time
+from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 from typing import cast
@@ -25,7 +26,13 @@ from db.writer import TransactionWriteResult, VanishedProductsResult
 from scrapers.backends import bci_lider_web as web
 from scrapers.backends.bci_lider_billing import LiderStatement
 from scrapers.backends.bci_lider_web import BciLiderCardResult
-from scrapers.base import ProductRef, ScrapedExchangeRate, ScrapedProduct, SignInRequired
+from scrapers.base import (
+    ProductRef,
+    ScrapedExchangeRate,
+    ScrapedProduct,
+    SignInRequired,
+    TransactionLocation,
+)
 from scrapers.institutions import bci_lider as bci_lider_mod
 from scrapers.institutions.bci_lider import BciLiderScraper
 
@@ -542,6 +549,55 @@ class TestStatements:
         assert newer.external_ids == {
             bci_lider_mod.movement_external_id(day, amount) for day, amount in self.NEWER.movements
         }
+
+    def test_a_listed_charge_takes_its_statements_place(self, monkeypatch):
+        """The oldest listing statement's place wins; the description and
+        the key stay what the portal's movements table gives."""
+        # Arrange
+        older = replace(
+            self.OLDER,
+            locations={(date(2026, 2, 3), -999999): TransactionLocation(city="SANTIAGO")},
+        )
+        newer = replace(
+            self.NEWER,
+            locations={
+                (date(2026, 2, 3), -999999): TransactionLocation(city="OTRA CIUDAD"),
+                (date(2026, 3, 1), -35000): TransactionLocation(city="SANTIAGO", country="CL"),
+            },
+        )
+        movements = [
+            {
+                "date": date(2026, 2, 3),
+                "description": "CUOTAS",
+                "cuotas": "02/03",
+                "amount": -999999,
+                "billed": True,
+            },
+            {
+                "date": date(2026, 3, 1),
+                "description": "STORE",
+                "cuotas": None,
+                "amount": -35000,
+                "billed": True,
+            },
+            {
+                "date": date(2026, 3, 12),
+                "description": "NEW",
+                "cuotas": None,
+                "amount": -35000,
+                "billed": False,
+            },
+        ]
+
+        # Act
+        installment, charge, new = self._scrape(monkeypatch, movements, [newer, older])
+
+        # Assert
+        assert installment.location == TransactionLocation(city="SANTIAGO")
+        assert charge.location == TransactionLocation(city="SANTIAGO", country="CL")
+        assert new.location is None
+        assert charge.description == "STORE"
+        assert charge.external_id == bci_lider_mod.movement_external_id(date(2026, 3, 1), -35000)
 
     def test_the_key_matches_the_movement_key(self):
         txn = self.scraper._movement_to_transaction(

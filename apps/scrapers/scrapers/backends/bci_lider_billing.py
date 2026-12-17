@@ -54,7 +54,7 @@ from decimal import Decimal
 from typing import Any
 
 from scrapers.backends import real_chrome
-from scrapers.base import ProductRef, ScrapedExchangeRate
+from scrapers.base import ProductRef, ScrapedExchangeRate, TransactionLocation
 from scrapers.errors import log_unexpected, safe_exception_summary
 
 logger = logging.getLogger(__name__)
@@ -265,6 +265,8 @@ class LiderStatement:
     facturación"); `period_start`/`period_end` the billed period, whose last
     day is the closing date. `movements` are (date, amount) pairs signed like
     the scraper's movements: a charge negative, a payment or credit positive.
+    `locations` maps a movement's (date, amount) to the place its row prints
+    (the city, sometimes followed by a country code), when it prints one.
     """
 
     issued_on: datetime.date | None
@@ -275,6 +277,7 @@ class LiderStatement:
     minimum_payment: float | None
     next_period_end: datetime.date | None
     movements: list[tuple[datetime.date, int]] = field(default_factory=list)
+    locations: dict[tuple[datetime.date, int], TransactionLocation] = field(default_factory=dict)
 
     @property
     def closing_date(self) -> datetime.date | None:
@@ -305,10 +308,21 @@ _DETAIL_END_RE = re.compile(r"Monto\s+Total\s+Facturado", re.I)
 # One movement line: [place] DATE  DESCRIPTION  $  AMOUNT [more columns]. The
 # layout text keeps each row on one line, so nothing here crosses a newline.
 # Only the first "$" figure is read (the operation amount); a minus sign may
-# sit on either side of the "$".
+# sit on either side of the "$". The place (group 1) is everything before the
+# date; `place_location` decides whether it is one.
 _ROW_RE = re.compile(
-    r"^[^\n]*?" + _DATE + r"[ \t]{2,}\S[^\n]*?[ \t](-?)\$[ \t]*(-?\d{1,3}(?:\.\d{3})*)\b",
+    r"^([^\n]*?)" + _DATE + r"[ \t]{2,}\S[^\n]*?[ \t](-?)\$[ \t]*(-?\d{1,3}(?:\.\d{3})*)\b",
     re.M,
+)
+# A place: a few words of letters (a city, "SANTIAGO", "VINA DEL MAR"), the
+# last one optionally a two-letter country code ("SANTIAGO CL").
+_PLACE_MAX_LENGTH = 40
+_PLACE_RE = re.compile(r"[^\W\d_]+(?:[ .'-]+[^\W\d_]+){0,5}\.?")
+# Country codes a place may end with. A list, not any two letters: the place
+# column is fixed width, so a cut-off city ("ESTACION CE") must stay a city.
+_COUNTRY_CODES = frozenset(
+    {"AR", "BO", "BR", "CA", "CL", "CN", "CO", "DE", "ES", "FR", "GB", "IE", "IT"}
+    | {"MX", "NL", "PE", "PY", "US", "UY"}
 )
 
 
@@ -320,6 +334,23 @@ def _pesos(raw: str | None) -> int | None:
         return int(raw.replace(".", ""))
     except ValueError:
         return None
+
+
+def place_location(raw: str | None) -> TransactionLocation | None:
+    """A statement row's place column as a location; None when it is blank
+    or does not look like a place (digits, symbols, a long run of text).
+
+    The words are the city as the statement spells it; a trailing two-letter
+    upper-case word is the country code when it is a known one ("SANTIAGO CL"
+    is city SANTIAGO, country CL). A lone code is a country alone. Nothing is re-cased.
+    """
+    text = " ".join((raw or "").split())
+    if not text or len(text) > _PLACE_MAX_LENGTH or not _PLACE_RE.fullmatch(text):
+        return None
+    words = text.split(" ")
+    country = words[-1] if words[-1] in _COUNTRY_CODES else None
+    city = " ".join(words[:-1] if country else words) or None
+    return TransactionLocation(city=city, country=country)
 
 
 def statement_from_text(text: str | None) -> LiderStatement | None:
@@ -353,16 +384,21 @@ def statement_from_text(text: str | None) -> LiderStatement | None:
     if end:
         region = region[: end.start()]
     movements: list[tuple[datetime.date, int]] = []
+    locations: dict[tuple[datetime.date, int], TransactionLocation] = {}
     for match in _ROW_RE.finditer(region):
-        day = parse_date(match.group(1))
-        sign, figure = match.group(2), match.group(3)
+        day = parse_date(match.group(2))
+        sign, figure = match.group(3), match.group(4)
         charged = _pesos(figure.lstrip("-"))
         if day is None or not charged:
             continue
         if sign or figure.startswith("-"):
             charged = -charged
         # The statement lists what was charged; the movement is its opposite.
-        movements.append((day, -charged))
+        movement = (day, -charged)
+        movements.append(movement)
+        location = place_location(match.group(1))
+        if location is not None:
+            locations.setdefault(movement, location)
 
     return LiderStatement(
         issued_on=issued_on,
@@ -373,6 +409,7 @@ def statement_from_text(text: str | None) -> LiderStatement | None:
         minimum_payment=pesos_of(_MINIMUM_RE),
         next_period_end=date_of(_NEXT_RE, 2),
         movements=movements,
+        locations=locations,
     )
 
 

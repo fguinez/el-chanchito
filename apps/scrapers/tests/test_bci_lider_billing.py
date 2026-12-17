@@ -24,10 +24,11 @@ from scrapers.backends.bci_lider_billing import (
     current_billing_from_data,
     exchange_rate_from_rows,
     parse_rate,
+    place_location,
     statement_from_text,
 )
 from scrapers.backends.bci_lider_web import BciLiderCardResult
-from scrapers.base import ScrapedProduct
+from scrapers.base import ScrapedProduct, TransactionLocation
 from tests.narrowing import metrics_as, present
 
 # A synthetic statement as pypdf's layout mode renders it: header, previous
@@ -184,6 +185,29 @@ class TestStatementText:
             (date(2026, 3, 5), 999999),
         ]
 
+    def test_reads_each_rows_place(self):
+        """The place before the date is the row's location; a row that prints
+        none (the payment, the fee) has none."""
+        statement = present(statement_from_text(STATEMENT_TEXT))
+
+        assert statement.locations == {
+            (date(2026, 3, 1), -35000): TransactionLocation(city="SANTIAGO"),
+            (date(2026, 3, 3), -999999): TransactionLocation(city="SANTIAGO", country="CL"),
+        }
+
+    def test_the_place_does_not_change_the_movements(self):
+        """Reading the place leaves the movement list as it was without one."""
+        placeless = "\n".join(
+            line.replace("SANTIAGO CL", "           ").replace("SANTIAGO", "        ")
+            for line in STATEMENT_TEXT.splitlines()
+        )
+
+        with_place = present(statement_from_text(STATEMENT_TEXT))
+        without = present(statement_from_text(placeless))
+
+        assert without.movements == with_place.movements
+        assert without.locations == {}
+
     def test_without_a_period_the_closing_is_the_day_before_the_issue(self):
         text = "Fecha Estado de Cuenta 01/03/2026\n2. Período Actual\n"
 
@@ -220,6 +244,30 @@ class TestStatementText:
     @pytest.mark.parametrize("text", ["", None, "Detalle sin fechas"])
     def test_not_a_statement(self, text):
         assert statement_from_text(text) is None
+
+
+class TestPlaceLocation:
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("SANTIAGO", TransactionLocation(city="SANTIAGO")),
+            ("  SANTIAGO   CL ", TransactionLocation(city="SANTIAGO", country="CL")),
+            ("VINA DEL MAR", TransactionLocation(city="VINA DEL MAR")),
+            ("PUERTO MONTT CL", TransactionLocation(city="PUERTO MONTT", country="CL")),
+            ("CL", TransactionLocation(country="CL")),
+            ("ESTACION CE", TransactionLocation(city="ESTACION CE")),
+            ("Ñuñoa", TransactionLocation(city="Ñuñoa")),
+        ],
+    )
+    def test_a_place(self, raw, expected):
+        assert place_location(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        ["", "   ", None, "LOCAL 123", "$ 1.000", "SYNTHETIC (T)", "A" * 41],
+    )
+    def test_not_a_place(self, raw):
+        assert place_location(raw) is None
 
 
 class TestBillingMetrics:
