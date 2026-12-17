@@ -5,12 +5,23 @@ resolves listed, range and unknown codes, and the migration re-applies cleanly.
 Skipped unless TEST_DATABASE_URL is set (see conftest.py).
 """
 
+import re
+
 import psycopg
 import pytest
 
 from tests.conftest import MIGRATIONS_DIR
 
 V058 = MIGRATIONS_DIR / "V058__merchant_category_groups.sql"
+WEB_CATEGORIES = MIGRATIONS_DIR.parents[2] / "apps" / "web" / "src" / "lib" / "categories.ts"
+
+
+def _web_icon_names() -> set[str]:
+    """The icons the dashboard can render: CATEGORY_ICON_NAMES in lib/categories.ts."""
+    source = WEB_CATEGORIES.read_text()
+    block = re.search(r"CATEGORY_ICON_NAMES = \[(.*?)\] as const", source, re.S)
+    assert block is not None
+    return set(re.findall(r'"([a-z0-9-]+)"', block.group(1)))
 
 
 class TestMerchantCategoryGroups:
@@ -72,6 +83,15 @@ class TestMerchantCategoryGroups:
         ).fetchone()
         assert row is not None
         assert row["slug"] == group
+
+    def test_every_group_icon_renders_in_the_dashboard(self, db_conn):
+        icons = {
+            row["icon"]
+            for row in db_conn.execute(
+                "SELECT icon FROM merchant_category_groups WHERE icon IS NOT NULL"
+            ).fetchall()
+        }
+        assert icons - _web_icon_names() == set()
 
     def test_unlisted_code_used_by_the_default_case_is_not_seeded(self, db_conn):
         assert "0001" not in self._mapping(db_conn)
