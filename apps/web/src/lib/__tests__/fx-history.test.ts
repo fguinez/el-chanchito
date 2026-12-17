@@ -106,3 +106,24 @@ describe("withMarketRates", () => {
     expect(points.map((p) => p.market)).toEqual([null, 1.05, 1.05]);
   });
 });
+
+describe("withMarketRates across a DST change", () => {
+  it("keeps a rate exactly the lookback in calendar days back over a 25-hour day", () => {
+    // vitest runs in America/Santiago, where the April 2026 change makes this
+    // window 4 days plus 1 hour.
+    const point = { t: new Date(2026, 3, 7).getTime(), date: "2026-04-07" };
+    expect(point.t - new Date(2026, 3, 3).getTime()).toBe(4 * 86_400_000 + 3_600_000);
+
+    const [day] = withMarketRates([point], [{ date: "2026-04-03", rate: 1000 }]);
+
+    expect(day.market).toBe(1000);
+  });
+
+  it("drops a rate one calendar day past the lookback", () => {
+    const point = { t: new Date(2026, 0, 6).getTime(), date: "2026-01-06" };
+
+    const [day] = withMarketRates([point], [{ date: "2026-01-01", rate: 1000 }]);
+
+    expect(day.market).toBeNull();
+  });
+});

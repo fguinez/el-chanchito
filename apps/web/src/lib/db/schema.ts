@@ -221,6 +221,48 @@ export const exchangeRates = pgTable(
   ]
 );
 
+// One exchange_rates reading per scope, currency pair and day (V057), kept by
+// the scrapers' writer for the product page's rate history chart.
+export const exchangeRateObservations = pgTable(
+  "exchange_rate_observations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    institutionId: uuid("institution_id")
+      .notNull()
+      .references(() => institutions.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => products.id, {
+      onDelete: "cascade",
+    }),
+    baseCurrency: text("base_currency").notNull(),
+    quoteCurrency: text("quote_currency").notNull().default("CLP"),
+    // The day the rate is valid for: reported_as_of, else the Santiago scrape day.
+    observedOn: date("observed_on").notNull(),
+    // Quote units per 1 base unit.
+    rate: numeric("rate", { precision: 20, scale: 8 }).notNull(),
+    source: text("source").notNull(),
+    reportedAsOf: date("reported_as_of"),
+    // Last scrape that read it that day.
+    observedAt: timestamp("observed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("exchange_rate_observations_scope_day_idx").on(
+      table.institutionId,
+      sql`COALESCE(${table.productId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      table.baseCurrency,
+      table.quoteCurrency,
+      table.observedOn
+    ),
+  ]
+);
+
 // Daily closing prices of a product's unit (a stock), read by its scraper
 // (V038). One row per product and trading day; a rescrape updates a changed
 // price in place and nothing is pruned. `priceDate` is the trading day (the

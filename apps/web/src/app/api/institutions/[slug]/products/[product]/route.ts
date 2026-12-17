@@ -4,19 +4,26 @@ import { failureBody } from "@/lib/api/validation";
 import {
   institutions,
   accounts,
+  exchangeRateObservations,
   products,
   productPrices,
   productSnapshots,
   transactions,
 } from "@/lib/db/schema";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, isNull } from "drizzle-orm";
 import {
   displayDescription,
   newestTransactionsFirst,
   notDeleted,
   PRODUCT_TRANSACTIONS_LIMIT,
 } from "@/lib/db/transactions";
-import { rateInfoFor, ratesFor, santiagoDay, toClp } from "@/lib/rates";
+import {
+  rateInfoFor,
+  ratesFor,
+  santiagoDay,
+  toClp,
+  type RateInfo,
+} from "@/lib/rates";
 import { getRateBook } from "@/lib/rate-book";
 import { isRetiredGhost } from "@/lib/retired-products";
 import {
@@ -28,6 +35,11 @@ import type { ProductKind, ProductMetrics } from "@/lib/db/schema";
 import { formatLocationText } from "@/lib/transaction-location";
 import { productTicker, type ProductPricePoint } from "@/lib/price-history";
 import { summarizeBilling, type TransactionBilling } from "@/lib/card-billing";
+import {
+  INSTITUTION_FX_MAX_DAYS,
+  toExchangeRateHistory,
+  type ExchangeRateHistory,
+} from "@/lib/institution-fx-history";
 
 // Next 16: dynamic segment params arrive as a Promise on the context arg.
 type Context = { params: Promise<{ slug: string; product: string }> };
@@ -94,7 +106,10 @@ export interface ProductParent {
  * from `product_prices`, oldest first (the latest MAX_PRICE_POINTS); empty for
  * a product without a ticker. `product.exchangeRate` is the rate its
  * CLP figures use (institution/product override or provider, with staleness;
- * see lib/rates). `billing` is a credit card's billing cycle, latest statement
+ * see lib/rates); `exchangeRateHistory` is the daily history of that rate's
+ * institution or product scope (V057, oldest first, the latest
+ * INSTITUTION_FX_MAX_DAYS), null for provider rates or no observations.
+ * `billing` is a credit card's billing cycle, latest statement
  * and billed / unbilled totals as of today in Santiago, null for any other
  * kind; each transaction carries its effective billing status (see
  * lib/card-billing). Returns 404 when the institution or the product is
@@ -269,6 +284,17 @@ export async function GET(_request: Request, { params }: Context) {
   const currentBalance =
     row.currentBalance != null ? Number(row.currentBalance) : null;
 
+  const exchangeRate = rateInfoFor(
+    book,
+    { ...target, currency: row.currency },
+    new Date()
+  );
+  const exchangeRateHistory = await loadExchangeRateHistory(
+    row.institutionId,
+    row.productId,
+    exchangeRate
+  );
+
   return NextResponse.json({
     institution: {
       id: row.institutionId,
@@ -293,11 +319,7 @@ export async function GET(_request: Request, { params }: Context) {
         currentBalance != null
           ? toClp(row.currency, currentBalance, rates)
           : null,
-      exchangeRate: rateInfoFor(
-        book,
-        { ...target, currency: row.currency },
-        new Date()
-      ),
+      exchangeRate,
       balanceAsOf: row.balanceAsOf ? row.balanceAsOf.toISOString() : null,
       externalRef: row.externalRef,
       attributes: row.attributes,
@@ -311,12 +333,49 @@ export async function GET(_request: Request, { params }: Context) {
     transactionsTruncated,
     billing: billing?.summary ?? null,
     prices,
+    exchangeRateHistory,
   });
 }
 
 /** Plain YYYY-MM-DD of a DATE column value. */
 function isoDay(value: string): string {
   return new Date(value).toISOString().slice(0, 10);
+}
+
+/** The daily observations of the scope `rate` comes from (V057); null for a
+ *  provider rate or none. A failed read degrades to null, like a failed
+ *  exchange_rates read degrades to provider rates. */
+async function loadExchangeRateHistory(
+  institutionId: string,
+  productId: string,
+  rate: RateInfo | null
+): Promise<ExchangeRateHistory | null> {
+  if (rate?.scope !== "product" && rate?.scope !== "institution") return null;
+  try {
+    const rows = await db
+      .select({
+        observedOn: exchangeRateObservations.observedOn,
+        rate: exchangeRateObservations.rate,
+        source: exchangeRateObservations.source,
+      })
+      .from(exchangeRateObservations)
+      .where(
+        and(
+          eq(exchangeRateObservations.institutionId, institutionId),
+          rate.scope === "product"
+            ? eq(exchangeRateObservations.productId, productId)
+            : isNull(exchangeRateObservations.productId),
+          eq(exchangeRateObservations.baseCurrency, rate.currency),
+          eq(exchangeRateObservations.quoteCurrency, "CLP")
+        )
+      )
+      .orderBy(desc(exchangeRateObservations.observedOn))
+      .limit(INSTITUTION_FX_MAX_DAYS);
+    return toExchangeRateHistory(rows, rate.scope, rate.currency, "CLP");
+  } catch (error) {
+    console.error("Loading exchange_rate_observations failed:", error);
+    return null;
+  }
 }
 
 /** The parent product's identity for the detail page, or null when it no

@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Fake db, as in product-route-exchange-rate.test.ts: every select gets its own
 // chain whose terminal step (`.limit()`, or awaiting the chain itself as the
 // exchange_rates read does) resolves to the next queued rows, in query order:
-// product, snapshots, transactions, prices (only for a ticker), then rates.
+// product, snapshots, transactions, prices (only for a ticker), rates, then
+// the rate's exchange_rate_observations (only for an institution/product rate).
 const queuedRows: unknown[][] = [];
 const limits: number[] = [];
 
@@ -103,7 +104,7 @@ describe("GET /api/institutions/[slug]/products/[product] prices", () => {
       { date: "2026-01-05", price: "100.00000000" },
       { date: "2026-01-02", price: "100.00000000" },
     ];
-    queuedRows.push([stockRow()], SNAPSHOTS, [], newestFirst, [RATE_ROW]);
+    queuedRows.push([stockRow()], SNAPSHOTS, [], newestFirst, [RATE_ROW], []);
 
     const body = await (await call()).json();
 
@@ -130,7 +131,7 @@ describe("GET /api/institutions/[slug]/products/[product] prices", () => {
     ["a blank ticker", { kind: "stock", ticker: "  " }],
     ["a null ticker", { kind: "stock", ticker: null }],
   ])("skips the query for a product with %s", async (_label, attributes) => {
-    queuedRows.push([stockRow({ attributes })], SNAPSHOTS, [], [RATE_ROW]);
+    queuedRows.push([stockRow({ attributes })], SNAPSHOTS, [], [RATE_ROW], []);
 
     const body = await (await call()).json();
 
