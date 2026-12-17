@@ -5,7 +5,7 @@
 // carry a group, shown as a heading (products under their institution); a
 // search box appears once the list is long.
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronsUpDown, X } from "lucide-react";
 import {
   Popover,
@@ -49,6 +49,7 @@ export function MultiSelect({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const fieldRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
@@ -88,15 +89,15 @@ export function MultiSelect({
       }}
     >
       <PopoverAnchor asChild>
-        {/* The whole field opens the list; the chevron button is the
-            keyboard trigger and each chip's X removes just that value. */}
+        {/* pointer-events-auto keeps the chips clickable while the modal list is open. */}
         <div
+          ref={fieldRef}
           onClick={(e) => {
             if (!(e.target as HTMLElement).closest("button")) setOpen(true);
           }}
           className={cn(
             SELECT_CLASS,
-            "flex h-auto min-h-9 cursor-pointer items-center gap-1 py-1 pr-2 pl-1.5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
+            "pointer-events-auto flex h-auto min-h-9 cursor-pointer items-center gap-1 py-1 pr-2 pl-1.5 has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50",
             invalid && "border-destructive",
             className
           )}
@@ -137,7 +138,13 @@ export function MultiSelect({
           </PopoverTrigger>
         </div>
       </PopoverAnchor>
-      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-64 p-1">
+      <PopoverContent
+        align="start"
+        className="w-(--radix-popover-trigger-width) min-w-64 p-1"
+        onInteractOutside={(e) => {
+          if (fieldRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+      >
         {options.length >= SEARCH_FROM && (
           <Input
             value={query}
