@@ -47,6 +47,7 @@ import {
   groupSlugOf,
   groupToken,
   merchantCategoryGroupOf,
+  rubroSplitNote,
   wholeGroupText,
 } from "@/lib/merchant-category";
 import { cn } from "@/lib/utils";
@@ -776,7 +777,7 @@ function MerchantCategoryCondition({
         // Hand codes the group reaches through a fallback (viajes, otros).
         covers: (v) => merchantCategoryGroupOf(v, groupOf) === g.slug,
       })),
-      splitNote: (g) => `${g.label} ya no es el grupo completo: no incluirá códigos nuevos.`,
+      splitNote: (g) => rubroSplitNote(groupSlugOf(g.value) ?? "", g.label),
     }),
     [merchantCategoryGroups, groupOf]
   );

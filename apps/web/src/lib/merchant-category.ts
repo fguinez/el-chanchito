@@ -50,6 +50,10 @@ export function wholeGroupText(name: string): string {
   return `${name} (todo el grupo)`;
 }
 
+/** The fallbacks of merchant_category_group() for codes without a row. */
+const BRAND_RANGE = { from: "3000", to: "3999", group: "viajes" } as const;
+const DEFAULT_GROUP = "otros";
+
 /** The rubro group slug of a 4-digit code, as merchant_category_group() (V058)
  *  resolves it: its listed group, else viajes for 3000-3999, else otros; null
  *  for anything that is not four digits. `listed` maps code -> group slug. */
@@ -60,5 +64,19 @@ export function merchantCategoryGroupOf(
   const own = listed.get(code);
   if (own !== undefined) return own;
   if (!/^\d{4}$/.test(code)) return null;
-  return code >= "3000" && code <= "3999" ? "viajes" : "otros";
+  const { from, to, group } = BRAND_RANGE;
+  return code >= from && code <= to ? group : DEFAULT_GROUP;
+}
+
+/** The note after a picked group is split into its listed codes: besides
+ *  codes added later, the codes the group only takes by fallback (the brand
+ *  range, or every unlisted code) stop matching too. */
+export function rubroSplitNote(slug: string, name: string): string {
+  const lost =
+    slug === BRAND_RANGE.group
+      ? `ni los MCC ${BRAND_RANGE.from}-${BRAND_RANGE.to} de aerolíneas, arriendo de autos y hoteles`
+      : slug === DEFAULT_GROUP
+        ? "ni los códigos que no están en la lista"
+        : null;
+  return `${name} ya no es el grupo completo: no incluirá códigos nuevos${lost ? ` ${lost}` : ""}.`;
 }
