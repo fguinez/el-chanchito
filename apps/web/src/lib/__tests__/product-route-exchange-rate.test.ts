@@ -250,9 +250,12 @@ describe("GET /api/institutions/[slug]/products/[product] exchange rate history"
     expect(historyQuery()).toBeUndefined();
   });
 
-  it("is null when the observations read fails, and the rest still loads", async () => {
+  it("is null while the observations table is missing, and the rest still loads", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    queue(productRow(), [rateRow()], new Error("synthetic read failure"));
+    const missingTable = Object.assign(new Error("synthetic wrapper"), {
+      cause: Object.assign(new Error("relation does not exist"), { code: "42P01" }),
+    });
+    queue(productRow(), [rateRow()], missingTable);
     const response = await call();
     const body = await response.json();
 
@@ -262,5 +265,11 @@ describe("GET /api/institutions/[slug]/products/[product] exchange rate history"
     expect(body.history).toHaveLength(1);
     expect(consoleError).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it("lets any other observations read failure propagate", async () => {
+    queue(productRow(), [rateRow()], new Error("synthetic read failure"));
+
+    await expect(call()).rejects.toThrow("synthetic read failure");
   });
 });

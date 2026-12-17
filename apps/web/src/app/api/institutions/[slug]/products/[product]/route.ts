@@ -30,6 +30,7 @@ import {
   isUniqueViolation,
   planProductUpdate,
   validateProductPatch,
+  isUndefinedTable,
 } from "@/lib/management";
 import type { ProductKind, ProductMetrics } from "@/lib/db/schema";
 import { formatLocationText } from "@/lib/transaction-location";
@@ -343,8 +344,8 @@ function isoDay(value: string): string {
 }
 
 /** The daily observations of the scope `rate` comes from (V057); null for a
- *  provider rate or none. A failed read degrades to null, like a failed
- *  exchange_rates read degrades to provider rates. */
+ *  provider rate or none, and null while V057 is not applied (the card is
+ *  optional); any other failure propagates. */
 async function loadExchangeRateHistory(
   institutionId: string,
   productId: string,
@@ -373,7 +374,8 @@ async function loadExchangeRateHistory(
       .limit(INSTITUTION_FX_MAX_DAYS);
     return toExchangeRateHistory(rows, rate.scope, rate.currency, "CLP");
   } catch (error) {
-    console.error("Loading exchange_rate_observations failed:", error);
+    if (!isUndefinedTable(error)) throw error;
+    console.error("exchange_rate_observations is missing: apply V057");
     return null;
   }
 }
