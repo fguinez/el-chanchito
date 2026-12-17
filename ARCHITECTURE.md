@@ -483,7 +483,8 @@ matches a row whose effective rubro (V060: `transaction_merchant_category()`,
 the source's `merchant_category_code`, else `assigned_merchant_category_code`)
 is listed, or whose rubro group is listed as a `group:<slug>` token (V059: the
 group is stored, never its expansion; a trigger on `automations` refuses an
-unknown group); a row with neither code never matches. `set_merchant_category` (V060) takes one known
+unknown group); a row with neither code never matches. Conditions see the row
+as it was before the pass, so a rubro an automation assigns never feeds one. `set_merchant_category` (V060) takes one known
 code (`merchant_category_code_is_known()`: a `merchant_category_codes` row or
 3000-3999; triggers on `automations` and `transactions` refuse any other) and
 writes only `assigned_merchant_category_code`, on a row with no source code,

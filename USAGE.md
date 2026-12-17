@@ -1041,7 +1041,8 @@ transaction and one or more actions:
   the map; or "Cerca de (mapa)": a pin and a radius from 50 m to 50 km, which
   only transactions with coordinates can match), Rubro del comercio (MCC: one of
   a list of codes or whole rubro groups; it matches the rubro the card network
-  reported or, when it reported none, the one assigned) and Categoría actual (empty, or one of a list). "Todas las
+  reported or, when it reported none, one assigned by hand; a rubro another
+  automation assigns never feeds it) and Categoría actual (empty, or one of a list). "Todas las
   condiciones" needs every one to hold; "Cualquier condición" needs one.
 - **Actions**: Asignar categoría, Cambiar descripción (what the dashboard shows
   instead of the scraped text), Agregar nota, Marcar como transferencia interna,
