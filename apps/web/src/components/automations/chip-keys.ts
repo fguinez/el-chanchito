@@ -24,7 +24,8 @@ export function chipKeyAction(
   const { key } = event;
   const { query, count, highlighted } = state;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
-  if (event.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) return null;
+  // Shift only passes with a printable character, which still clears the highlight.
+  if (event.shiftKey && key.length !== 1) return null;
 
   if (highlighted === null) {
     // A held Backspace that just emptied the query must not run into the chips.

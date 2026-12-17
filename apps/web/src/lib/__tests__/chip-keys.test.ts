@@ -64,7 +64,7 @@ describe("chipKeyAction", () => {
     });
   });
 
-  it.each(["ArrowLeft", "ArrowRight"])("ignores Shift+%s", (key) => {
+  it.each(["ArrowLeft", "ArrowRight", "Backspace", "Delete"])("ignores Shift+%s", (key) => {
     expect(chipKeyAction({ key, shiftKey: true }, idle)).toBeNull();
     expect(chipKeyAction({ key, shiftKey: true }, at(1))).toBeNull();
   });
