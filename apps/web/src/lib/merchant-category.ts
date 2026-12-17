@@ -49,3 +49,16 @@ export function groupSlugOf(value: string): string | null {
 export function wholeGroupText(name: string): string {
   return `${name} (todo el grupo)`;
 }
+
+/** The rubro group slug of a 4-digit code, as merchant_category_group() (V058)
+ *  resolves it: its listed group, else viajes for 3000-3999, else otros; null
+ *  for anything that is not four digits. `listed` maps code -> group slug. */
+export function merchantCategoryGroupOf(
+  code: string,
+  listed: ReadonlyMap<string, string>
+): string | null {
+  const own = listed.get(code);
+  if (own !== undefined) return own;
+  if (!/^\d{4}$/.test(code)) return null;
+  return code >= "3000" && code <= "3999" ? "viajes" : "otros";
+}

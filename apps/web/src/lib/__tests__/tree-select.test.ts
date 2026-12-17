@@ -37,6 +37,12 @@ describe("toggleChild", () => {
     expect(result).toEqual({ values: ["x", "1", "3", "y"], split: true });
   });
 
+  it("drops the unticked child when it is also stored beside the token", () => {
+    const result = toggleChild([GROUP, "2"], GROUP, CHILDREN, "2");
+
+    expect(result).toEqual({ values: ["1", "3"], split: true });
+  });
+
   it("toggles a child of an unpicked group on its own", () => {
     expect(toggleChild(["x"], GROUP, CHILDREN, "2")).toEqual({ values: ["x", "2"], split: false });
     expect(toggleChild(["x", "2"], GROUP, CHILDREN, "2")).toEqual({ values: ["x"], split: false });

@@ -41,7 +41,9 @@ export function toggleChild(
   const at = value.indexOf(group);
   if (at >= 0) {
     const rest = children.filter((c) => c !== child && !value.includes(c));
-    return { values: [...value.slice(0, at), ...rest, ...value.slice(at + 1)], split: true };
+    const values = [...value.slice(0, at), ...rest, ...value.slice(at + 1)];
+    // The child may also be stored beside the token; unticking drops it too.
+    return { values: values.filter((v) => v !== child), split: true };
   }
   const values = value.includes(child) ? value.filter((v) => v !== child) : [...value, child];
   return { values, split: false };

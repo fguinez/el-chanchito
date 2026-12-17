@@ -653,7 +653,6 @@ function GroupRow({
             if (el) el.indeterminate = mixed;
           }}
           checked={state === "checked"}
-          aria-checked={mixed ? "mixed" : undefined}
           onChange={onToggle}
           data-tree-group={group.value}
           className="size-4 focus-visible:outline-none"

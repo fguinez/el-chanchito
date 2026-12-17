@@ -119,10 +119,8 @@ describe("MultiSelect tree mode", () => {
     const restaurants = box("Restaurantes y delivery 4") as HTMLInputElement;
     const fuel = box("Combustibles 4") as HTMLInputElement;
 
-    expect(restaurants.getAttribute("aria-checked")).toBe("mixed");
     expect(restaurants.indeterminate).toBe(true);
     expect(restaurants.checked).toBe(false);
-    expect(fuel.getAttribute("aria-checked")).toBeNull();
     expect(fuel.indeterminate).toBe(false);
   });
 
@@ -134,7 +132,7 @@ describe("MultiSelect tree mode", () => {
 
     expect(onChange).toHaveBeenLastCalledWith(["5811", "5812", "5814"]);
     expect(screen.getAllByText("Ya no es todo el grupo Restaurantes y delivery").length).toBeGreaterThan(0);
-    expect(box("Restaurantes y delivery 4").getAttribute("aria-checked")).toBe("mixed");
+    expect((box("Restaurantes y delivery 4") as HTMLInputElement).indeterminate).toBe(true);
   });
 
   it("search matches a code, a label or a group name and shows hits under their group", () => {

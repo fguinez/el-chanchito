@@ -128,6 +128,25 @@ describe("rubro groups", () => {
     expect(helpers.createAutomation.mock.calls[0][0].conditions).toEqual(conditions);
   });
 
+  it("answers 400 for an unknown group on edit", async () => {
+    const missing = {
+      ok: false,
+      error: "El grupo de rubros no existe",
+      field: "conditions[0].values[1]",
+    };
+    helpers.updateAutomation.mockResolvedValue(missing);
+
+    const res = await item.PATCH(request("PATCH", `/api/automations/${ID}`, { conditions }), ctx(ID));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: missing.error,
+      field: missing.field,
+      issues: [{ path: missing.field, message: missing.error }],
+    });
+    expect(helpers.updateAutomation).toHaveBeenCalledWith(ID, { conditions, recompute: true });
+  });
+
   it("rejects a malformed group token before any lookup", async () => {
     const res = await collection.POST(
       request("POST", "/api/automations", {

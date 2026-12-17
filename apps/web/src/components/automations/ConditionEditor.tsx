@@ -43,7 +43,12 @@ import {
 } from "@/lib/automations/form";
 import { categoryPath, effectiveColor, type TreeCategory } from "@/lib/category-tree";
 import type { LocationPick } from "@/lib/location-search";
-import { groupSlugOf, groupToken, wholeGroupText } from "@/lib/merchant-category";
+import {
+  groupSlugOf,
+  groupToken,
+  merchantCategoryGroupOf,
+  wholeGroupText,
+} from "@/lib/merchant-category";
 import { cn } from "@/lib/utils";
 import { MultiSelect, type MultiOption, type MultiTree } from "./MultiSelect";
 import type { AutomationOptions } from "./shared";
@@ -798,8 +803,8 @@ function MerchantCategoryCondition({
   const add = () => {
     if (!valid) return;
     // A code a picked group already covers adds nothing.
-    const group = groupOf.get(trimmed);
-    const covered = group !== undefined && draft.values.includes(groupToken(group));
+    const group = merchantCategoryGroupOf(trimmed, groupOf);
+    const covered = group !== null && draft.values.includes(groupToken(group));
     if (!covered && !draft.values.includes(trimmed)) {
       onChange({ ...draft, values: [...draft.values, trimmed] });
     }
