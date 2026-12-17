@@ -52,13 +52,10 @@ TRANSACTION_CURRENCY = "CLP"
 PAGE_SIZE = 50
 # 1000 movements per direction; past that the rest are left out, with a warning.
 MAX_PAGES = 20
-# Movements that never moved money. Both spellings of "annulled" are listed
-# because Buda's own (thought to be "anulled") is not verified live;
-# "simulated" is the quote a new withdrawal answers before it is placed.
+# Never moved money ("anulled" is Buda's unverified spelling; "simulated" is an
+# unplaced withdrawal quote).
 FAILED_STATES = frozenset({"anulled", "annulled", "rejected", "cancelled", "canceled", "simulated"})
-# The one state whose money has landed. Every other one Buda documents
-# ("pending_confirmation", "retained": held for review) is still in flight and
-# is imported as pending, so a later confirmation settles the same row.
+# Only "confirmed" has landed; any other state is imported as pending.
 SETTLED_STATE = "confirmed"
 KNOWN_PENDING_STATES = frozenset({"pending_confirmation", "pending", "retained"})
 
