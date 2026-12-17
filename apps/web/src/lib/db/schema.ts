@@ -433,7 +433,7 @@ export const transactions = pgTable(
     // Labels: merchant_category_label().
     merchantCategoryCode: text("merchant_category_code"),
     // A known rubro assigned by hand or by an automation (set_merchant_category,
-    // V059) while merchantCategoryCode is NULL. A rubro reader takes the
+    // V060) while merchantCategoryCode is NULL. A rubro reader takes the
     // effective one, transaction_merchant_category(), where the source wins.
     assignedMerchantCategoryCode: text("assigned_merchant_category_code"),
     // A movement the source has not confirmed yet (V055), as the
@@ -472,7 +472,7 @@ export const transactions = pgTable(
     // V052; coordinates since V053).
     locationAutomationId: uuid("location_automation_id"),
     assignedMerchantCategoryAutomationId: uuid("assigned_merchant_category_automation_id"),
-    // Set by the same trigger when the assigned rubro is set or cleared by hand (V059).
+    // Set by the same trigger when the assigned rubro is set or cleared by hand (V060).
     assignedMerchantCategoryIsManual: boolean("assigned_merchant_category_is_manual")
       .notNull()
       .default(false),

@@ -10,7 +10,11 @@ import {
   TRANSFER_STATUSES,
 } from "@/lib/db/schema";
 import { TRANSACTION_NOTES_MAX_LENGTH } from "@/lib/transactions";
-import { SPEND_GROUP_BYS, UNCATEGORIZED_PARAM } from "@/lib/category-spend";
+import {
+  SPEND_DIMENSIONS,
+  SPEND_GROUP_BYS,
+  UNCATEGORIZED_PARAM,
+} from "@/lib/category-spend";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/transaction-search";
 import { MARKET_RATES_MAX_YEARS } from "@/lib/fx-history";
 import { merchantCategoryCodeSchema } from "@/lib/merchant-category";
@@ -240,7 +244,7 @@ export const updateTransactionSchema = z
     productId: rowId,
     notes: transactionNotes.nullable(),
     location: z.unknown(),
-    // A known rubro for a row whose source reported none (V059); null clears it.
+    // A known rubro for a row whose source reported none (V060); null clears it.
     assignedMerchantCategoryCode: merchantCategoryCodeSchema.nullable(),
   })
   .partial()
@@ -425,9 +429,12 @@ export const categorySpendQuerySchema = z
     productId: rowId.transform((id) => id.toLowerCase()).optional(),
     institution: institutionSlug.optional(),
     categoryId: categoryFilter.optional(),
+    /** What the entries are: categories, or rubro groups (codes when split). */
+    dimension: z.enum(SPEND_DIMENSIONS).default("category"),
     groupBy: z.enum(SPEND_GROUP_BYS).default("none"),
     /** "1" keeps subcategories apart instead of rolling them into their
-     *  parent (a parent's breakdown in its detail panel). */
+     *  parent (a parent's breakdown in its detail panel); with the rubro
+     *  dimension, merchant category codes apart from their rubro group. */
     split: z.enum(["0", "1"]).default("0").transform((v) => v === "1"),
   })
   .refine((query) => query.from || query.to || query.month, {

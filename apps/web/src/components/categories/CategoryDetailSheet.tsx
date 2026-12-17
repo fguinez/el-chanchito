@@ -205,7 +205,7 @@ function measureGroups(
     const spending = measure === "expenses" || (measure === "net" && value > 0);
     const flows = { expenses: group.expenses, income: group.income, net: group.net };
     const series = {
-      categoryId: spending ? categoryId : INCOME_SERIES,
+      key: spending ? categoryId : INCOME_SERIES,
       name:
         measure === "expenses"
           ? "Gastos"

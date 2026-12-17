@@ -6,7 +6,7 @@ import { z } from "zod";
 export const MCC_PATTERN = /^\d{4}$/;
 
 /** A merchant category code as a body sends it, trimmed. Whether it is known
- *  (merchant_category_code_is_known, V059) is the database's to answer. */
+ *  (merchant_category_code_is_known, V060) is the database's to answer. */
 export const merchantCategoryCodeSchema = z
   .string()
   .trim()
@@ -62,4 +62,55 @@ export function groupMerchantCategories(
         .sort((a, b) => a.label.localeCompare(b.label, "es") || a.code.localeCompare(b.code)),
     }))
     .filter((g) => g.codes.length > 0);
+}
+
+/** A rubro condition value (V059): a 4-digit code, or a whole group stored
+ *  as "group:<slug>" so it follows codes added to the group later. */
+export const MCC_GROUP_PREFIX = "group:";
+/** merchant_category_groups.slug's CHECK (V058). */
+export const MCC_GROUP_TOKEN_PATTERN = /^group:[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export function groupToken(slug: string): string {
+  return `${MCC_GROUP_PREFIX}${slug}`;
+}
+
+/** The slug of a group token, or null for a code. */
+export function groupSlugOf(value: string): string | null {
+  return value.startsWith(MCC_GROUP_PREFIX) ? value.slice(MCC_GROUP_PREFIX.length) : null;
+}
+
+/** "Restaurantes y delivery (todo el grupo)": a whole group picked. */
+export function wholeGroupText(name: string): string {
+  return `${name} (todo el grupo)`;
+}
+
+/** The fallbacks of merchant_category_group() for codes without a row. */
+const BRAND_RANGE = { from: "3000", to: "3999", group: "viajes" } as const;
+const DEFAULT_GROUP = "otros";
+
+/** The rubro group slug of a 4-digit code, as merchant_category_group() (V058)
+ *  resolves it: its listed group, else viajes for 3000-3999, else otros; null
+ *  for anything that is not four digits. `listed` maps code -> group slug. */
+export function merchantCategoryGroupOf(
+  code: string,
+  listed: ReadonlyMap<string, string>
+): string | null {
+  const own = listed.get(code);
+  if (own !== undefined) return own;
+  if (!/^\d{4}$/.test(code)) return null;
+  const { from, to, group } = BRAND_RANGE;
+  return code >= from && code <= to ? group : DEFAULT_GROUP;
+}
+
+/** The note after a picked group is split into its listed codes: besides
+ *  codes added later, the codes the group only takes by fallback (the brand
+ *  range, or every unlisted code) stop matching too. */
+export function rubroSplitNote(slug: string, name: string): string {
+  const lost =
+    slug === BRAND_RANGE.group
+      ? `ni los MCC ${BRAND_RANGE.from}-${BRAND_RANGE.to} de aerolíneas, arriendo de autos y hoteles`
+      : slug === DEFAULT_GROUP
+        ? "ni los códigos que no están en la lista"
+        : null;
+  return `${name} ya no es el grupo completo: no incluirá códigos nuevos${lost ? ` ${lost}` : ""}.`;
 }

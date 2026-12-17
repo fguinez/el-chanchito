@@ -21,7 +21,7 @@ function invalidId() {
  * conditions, actions, preset }` plus `recompute` (default true), which
  * recomputes the rows the automation owned or matched before the change and
  * those it matches after. 200 `{ automation, changed }`; 404 when unknown;
- * 400 for a category or product id that does not exist.
+ * 400 for a category, product or rubro group that does not exist.
  */
 export async function PATCH(request: NextRequest, { params }: Context) {
   const { id: rawId } = await params;

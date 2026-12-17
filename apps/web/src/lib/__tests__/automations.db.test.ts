@@ -656,8 +656,59 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       expect(result.matchCount).toBe(2);
     });
 
+    it("matches a whole rubro group mixed with a code (V059)", async () => {
+      const restaurant = await withMcc("COMPRA GRUPO", "5814");
+      const listed = await withMcc("COMPRA GRUPO", "5999");
+      const other = await withMcc("COMPRA GRUPO", "5411");
+      const none = await withMcc("COMPRA GRUPO", null);
+
+      const { changed } = await create({
+        name: "Grupo de prueba",
+        conditions: [{ field: "merchant_category_code", values: ["group:restaurantes", "5999"] }],
+        actions: { set_note: "Grupo" },
+      });
+
+      expect(changed).toBe(2);
+      for (const id of [restaurant, listed]) expect((await row(id)).notes).toBe("Grupo");
+      for (const id of [other, none]) expect((await row(id)).notes).toBeNull();
+    });
+
+    it("answers 400 for an unknown rubro group on create and edit", async () => {
+      const conditions = [{ field: "merchant_category_code", values: ["5812", "group:no-existe"] }];
+      const { automation } = await create({
+        name: "Grupo editable",
+        conditions: [{ field: "merchant_category_code", values: ["5812"] }],
+        actions: { set_note: "x" },
+      });
+
+      const created = await collection.POST(
+        send("POST", "/api/automations", { name: "Grupo", conditions, actions: { set_note: "x" } })
+      );
+      const edited = await item.PATCH(
+        send("PATCH", `/api/automations/${automation.id}`, { conditions }),
+        { params: Promise.resolve({ id: automation.id }) }
+      );
+
+      for (const res of [created, edited]) {
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({
+          error: "El grupo de rubros no existe",
+          field: "conditions[0].values[1]",
+        });
+      }
+    });
+
+    it("refuses an unknown rubro group written straight to the table", async () => {
+      await expect(
+        sql`INSERT INTO automations (name, conditions, actions)
+          VALUES ('Inválida',
+            ${sql.json([{ field: "merchant_category_code", values: ["group:no-existe"] }] as never)},
+            ${sql.json({ set_note: "x" })})`
+      ).rejects.toThrow(/unknown merchant category group/);
+    });
+
     it("refuses a malformed code list in the CHECK", async () => {
-      for (const values of [[], ["581"], ["58120"], [5812], ["58a2"]]) {
+      for (const values of [[], ["581"], ["58120"], [5812], ["58a2"], ["group:"], ["group:A"]]) {
         await expect(
           sql`INSERT INTO automations (name, conditions, actions)
             VALUES ('Inválida', ${sql.json([{ field: "merchant_category_code", values }] as never)},
@@ -803,6 +854,7 @@ describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
       },
       { field: "location", op: "near", latitude: -33.0000004, longitude: 180, radius_m: 500, label: null },
       { field: "merchant_category_code", values: ["5812", " 0742", "5812"] },
+      { field: "merchant_category_code", values: [" group:juegos-de-azar", "5999"] },
       { field: "category", op: "is_empty" },
       { field: "category", op: "in", values: [id] },
     ];

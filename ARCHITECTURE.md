@@ -349,7 +349,7 @@ transactions ──────────┐
   auto_description (V052)
   *_automation_id (V052)      -- provenance: category_, description_, notes_,
                               -- internal_transfer_, location_,
-                              -- assigned_merchant_category_ (V059) (no FK)
+                              -- assigned_merchant_category_ (V060) (no FK)
   location_name, _city,
     _country (nullable text)
   location_latitude,
@@ -362,7 +362,7 @@ transactions ──────────┐
     (V055)                    -- labels: merchant_category_codes (full list V056) + merchant_category_label()
                               -- rubro groups (V058): merchant_category_groups + merchant_category_group()
   assigned_merchant_category_ -- a known rubro set by hand or by an automation
-    code, _is_manual (V059)   -- while the source reported none; effective rubro:
+    code, _is_manual (V060)   -- while the source reported none; effective rubro:
                               -- transaction_merchant_category() (source wins)
   is_pending (V055)           -- unsettled card authorization or unconfirmed
                               -- Buda transfer; never on a billed row
@@ -478,10 +478,12 @@ location condition tests the country, city or place name as text, or (V053)
 `{op: "near", latitude, longitude, radius_m, label?}`: the haversine distance
 from the point to the row's coordinates is at most `radius_m` (50 to 50000; a
 row without coordinates never matches; `label` is display only). A
-merchant category condition (V055) `{values: ["5812", ...]}` matches a row
-whose effective rubro (V059: `transaction_merchant_category()`, the source's
-`merchant_category_code`, else `assigned_merchant_category_code`) is listed; a
-row with neither never matches. `set_merchant_category` (V059) takes one known
+merchant category condition (V055) `{values: ["5812", "group:restaurantes", ...]}`
+matches a row whose effective rubro (V060: `transaction_merchant_category()`,
+the source's `merchant_category_code`, else `assigned_merchant_category_code`)
+is listed, or whose rubro group is listed as a `group:<slug>` token (V059: the
+group is stored, never its expansion; a trigger on `automations` refuses an
+unknown group); a row with neither code never matches. `set_merchant_category` (V060) takes one known
 code (`merchant_category_code_is_known()`: a `merchant_category_codes` row or
 3000-3999; triggers on `automations` and `transactions` refuse any other) and
 writes only `assigned_merchant_category_code`, on a row with no source code,
@@ -525,6 +527,16 @@ is shown per category (`rollUpToParents` in `lib/category-spend`), and a
 (`inCategoryScope` in `lib/db/transactions`); filtering on a subcategory
 matches only its own rows. Deleting a parent promotes its subcategories to
 top-level.
+
+`GET /api/categories/spend` takes `dimension=category|rubro` (default
+`category`). With `rubro` the same summaries key the rows by their effective
+merchant category code (`effectiveMerchantCategoryCode` in
+`lib/db/transactions`) instead of the category: codes roll into their rubro
+group (V058) like subcategories into their parent (`split=1` keeps codes
+apart), rows without a code form "Sin rubro" (not the "Otros" group), and the
+response adds `coverage`, the share of the expense amount with a rubro.
+Entries carry a neutral `key` (category id, group slug or code; null for the
+entry without one) in both dimensions.
 
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
@@ -598,7 +610,8 @@ suggested category, cascading with the category.
 | `V054__transaction_original_currency.sql` | transactions gain nullable `original_amount` (NUMERIC(18,2), signed like `amount`) and `original_currency` (ISO 4217 alpha, CHECK `^[A-Z]{3}$`), NULL together or set together (CHECK); any scraper may fill them through `ScrapedTransaction`; a later scrape fills or corrects the pair and one that reports none leaves it; no backfill; idempotent |
 | `V057__exchange_rate_observations.sql` | exchange_rate_observations: one exchange rate per institution or product scope, currency pair and day (`reported_as_of`, else the Santiago scrape day), upserted by `upsert_exchange_rate` with the current value; seeded from `exchange_rates`; idempotent |
 | `V058__merchant_category_groups.sql` | merchant_category_groups: the standard rubro groups (slug, Spanish name, `#rrggbb` color, lucide icon, unique sort order; Otros last and neutral), fixed reference data never edited from the app; `merchant_category_codes.group_slug` (NOT NULL FK), every listed code mapped by consumer intent from one VALUES list (an unmapped code aborts the migration); `merchant_category_group(mcc)`: the code's group, else `viajes` for 3000-3999, else `otros` for any 4-digit code, NULL for NULL or malformed; `GET /api/merchant-categories` answers `{ groups, codes }` read-only; idempotent |
-| `V059__assigned_merchant_category.sql` | transactions gain `assigned_merchant_category_code` (4-digit CHECK, known code only), `assigned_merchant_category_automation_id` (provenance, indexed) and `assigned_merchant_category_is_manual`; `merchant_category_code_is_known()`, `transaction_merchant_category()` (the effective rubro: source code, else assigned) and triggers that refuse an unknown code or a new assigned code on a row with a source code; the rubro condition matches the effective rubro; automation action `set_merchant_category`; replaces the validity, matching, apply, manual-edit, reset, recompute, scope and preview functions (signatures kept); no data changes; idempotent |
+| `V059__automation_rubro_groups.sql` | the rubro condition's `values` also take `group:<slug>` tokens naming a `merchant_category_groups` row (stored, never expanded); `automation_json_is_list` accepts a code or a well-formed token, a trigger on `automations` refuses an unknown group; `automation_condition_matches` matches the code or `'group:' || merchant_category_group(code)`; no data changes; idempotent |
+| `V060__assigned_merchant_category.sql` | transactions gain `assigned_merchant_category_code` (4-digit CHECK, known code only), `assigned_merchant_category_automation_id` (provenance, indexed) and `assigned_merchant_category_is_manual`; `merchant_category_code_is_known()`, `transaction_merchant_category()` (the effective rubro: source code, else assigned) and triggers that refuse an unknown code or a new assigned code on a row with a source code; the rubro condition (codes and V059 groups) matches the effective rubro; automation action `set_merchant_category`; replaces the validity, matching, apply, manual-edit, reset, recompute, scope and preview functions (signatures kept); no data changes; idempotent |
 
 ## Scraper Architecture
 

@@ -66,3 +66,26 @@ export function listKeyAction(
   }
   return null;
 }
+
+export type TreeKeyAction =
+  | { type: "expand" }
+  | { type: "collapse" }
+  /** Focus the group row of this child. */
+  | { type: "parent" }
+  | null;
+
+/** Left and Right on a tree row, before listKeyAction: they open and close a
+ *  group, and Left on a child goes up to its group. */
+export function treeKeyAction(
+  event: ChipKey,
+  row: { kind: "group"; expanded: boolean } | { kind: "child" } | { kind: "item" }
+): TreeKeyAction {
+  if (modified(event) || event.shiftKey) return null;
+  if (row.kind === "group") {
+    if (event.key === "ArrowRight" && !row.expanded) return { type: "expand" };
+    if (event.key === "ArrowLeft" && row.expanded) return { type: "collapse" };
+    return null;
+  }
+  if (row.kind === "child" && event.key === "ArrowLeft") return { type: "parent" };
+  return null;
+}

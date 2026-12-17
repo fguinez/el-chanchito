@@ -5,11 +5,11 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 // The category suggestion queries against a real PostgreSQL: the history and
-// target grouping, the one-off apply and the dismissals table (V042). Runs
-// only with TEST_DATABASE_URL naming a disposable server (`make test-db-up`
-// starts one): the suite creates its own chanchito_test_* database, applies
-// every migration with migrate.mjs, and drops it at the end. Without the
-// variable it is skipped.
+// target grouping, the rubro (MCC) fallback, the one-off apply and the
+// dismissals table (V042). Runs only with TEST_DATABASE_URL naming a
+// disposable server (`make test-db-up` starts one): the suite creates its own
+// chanchito_test_* database, applies every migration with migrate.mjs, and
+// drops it at the end. Without the variable it is skipped.
 //
 // Every name, description and amount is synthetic (see the repo's personal
 // data policy): one fake product, $ 999.999 movements.
@@ -30,14 +30,20 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
 
   async function txn(
     description: string,
-    extra: { categoryId?: string; manual?: boolean; deleted?: boolean; date?: string } = {}
+    extra: {
+      categoryId?: string;
+      manual?: boolean;
+      deleted?: boolean;
+      date?: string;
+      mcc?: string;
+    } = {}
   ) {
     const [row] = await sql`
       INSERT INTO transactions (product_id, description, amount, transaction_date,
-        source, category_id, is_manually_categorized, deleted_at)
+        source, category_id, is_manually_categorized, deleted_at, merchant_category_code)
       VALUES (${productId}, ${description}, -999999, ${extra.date ?? "2026-01-15"},
         'test', ${extra.categoryId ?? null}, ${extra.manual ?? false},
-        ${extra.deleted ? new Date() : null})
+        ${extra.deleted ? new Date() : null}, ${extra.mcc ?? null})
       RETURNING id`;
     return row.id as string;
   }
@@ -139,6 +145,106 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
       suggestion: null,
     });
     expect(await lib.suggestionForTransaction(deleted)).toEqual({ ok: false, status: 404 });
+  });
+
+  async function restaurantHistory(categoryId: string) {
+    await txn("CAFE DE PRUEBA", { categoryId, mcc: "5812" });
+    await txn("RESTAURANTE FICTICIO", { categoryId, mcc: "5812" });
+    await txn("FONDA INVENTADA", { categoryId, mcc: "5812" });
+  }
+
+  it("suggests from the rubro when the description says nothing", async () => {
+    await restaurantHistory(food);
+    // Deleted history does not vote.
+    await txn("PICADA DE PRUEBA", { categoryId: other, mcc: "5812", deleted: true });
+    const target = await txn("LIBRERIA INVENTADA", { mcc: "5812" });
+
+    const groups = await lib.listCategorySuggestions();
+    const outcome = await lib.suggestionForTransaction(target);
+
+    const expected = {
+      categoryId: food,
+      categoryName: "Prueba Comida",
+      confidence: 1,
+      matchCount: 3,
+      exact: false,
+      reason: "Así categorizas tus otras compras en Restaurantes",
+      source: "rubro",
+    };
+    expect(groups).toEqual([
+      expect.objectContaining({ ...expected, description: "LIBRERIA INVENTADA", count: 1 }),
+    ]);
+    expect(outcome).toEqual({ ok: true, suggestion: expected });
+  });
+
+  it("gives an uncoded row the rubro its description group mostly carries", async () => {
+    await restaurantHistory(food);
+    await txn("LIBRERIA INVENTADA", { mcc: "5812" });
+    const uncoded = await txn("LIBRERIA INVENTADA");
+
+    const groups = await lib.listCategorySuggestions();
+    const outcome = await lib.suggestionForTransaction(uncoded);
+
+    expect(groups).toEqual([expect.objectContaining({ categoryId: food, count: 2 })]);
+    expect(outcome).toMatchObject({ ok: true, suggestion: { categoryId: food, source: "rubro" } });
+  });
+
+  it.each([
+    ["a few coded rows in a mostly uncoded group", [null, null, "5812"]],
+    ["a group with mixed codes", ["5812", "5411"]],
+  ])("ignores the rubro of %s", async (_label, codes) => {
+    await restaurantHistory(food);
+    const ids = [];
+    for (const mcc of codes) ids.push(await txn("LIBRERIA INVENTADA", { mcc: mcc ?? undefined }));
+
+    const groups = await lib.listCategorySuggestions();
+    const outcome = await lib.suggestionForTransaction(ids[ids.length - 1]);
+
+    expect(groups).toEqual([]);
+    expect(outcome).toEqual({ ok: true, suggestion: null });
+  });
+
+  it("prefers a confident description over the rubro", async () => {
+    await restaurantHistory(food);
+    await txn("COMERCIO EJEMPLO SPA 1234", { categoryId: other });
+    const target = await txn("COMERCIO EJEMPLO SPA 9999", { mcc: "5812" });
+
+    const outcome = await lib.suggestionForTransaction(target);
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      suggestion: { categoryId: other, source: "description" },
+    });
+  });
+
+  it("falls back to the rubro once the description suggestion is dismissed", async () => {
+    await restaurantHistory(food);
+    await txn("COMERCIO EJEMPLO SPA 1234", { categoryId: other });
+    const target = await txn("COMERCIO EJEMPLO SPA 9999", { mcc: "5812" });
+
+    await lib.dismissCategorySuggestion({
+      description: "COMERCIO EJEMPLO SPA 9999",
+      categoryId: other,
+    });
+
+    expect(await lib.suggestionForTransaction(target)).toMatchObject({
+      ok: true,
+      suggestion: { categoryId: food, source: "rubro" },
+    });
+  });
+
+  it("hides a dismissed rubro suggestion", async () => {
+    await restaurantHistory(food);
+    const target = await txn("LIBRERIA INVENTADA", { mcc: "5812" });
+
+    const dismissal = await lib.dismissCategorySuggestion({
+      description: "LIBRERIA INVENTADA",
+      categoryId: food,
+    });
+
+    expect(dismissal).toEqual({ ok: true });
+    expect(await lib.listCategorySuggestions()).toEqual([]);
+    expect(await lib.suggestionForTransaction(target)).toEqual({ ok: true, suggestion: null });
   });
 
   it("applies once to the uncategorized rows with the same description only", async () => {

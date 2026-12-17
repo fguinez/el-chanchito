@@ -5,22 +5,30 @@ import {
   accounts,
   categories,
   institutions,
+  merchantCategoryGroups,
   products,
   transactions,
 } from "@/lib/db/schema";
-import { inCategoryScope, notDeleted } from "@/lib/db/transactions";
+import {
+  effectiveMerchantCategoryCode,
+  inCategoryScope,
+  notDeleted,
+} from "@/lib/db/transactions";
 import { failureBody, parseSearchParams } from "@/lib/api/validation";
 import { categorySpendQuerySchema } from "@/lib/api/schemas";
 import {
   categoryInfoFor,
   groupSpend,
   rollUpToParents,
+  rubroCoverage,
+  rubroInfoFor,
+  spendLabelsFor,
   summarizeSpend,
-  UNCATEGORIZED_COLOR,
-  UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
   type CategorySpendResponse,
+  type SpendCategoryInfo,
   type SpendRow,
+  type SpendRubroCode,
 } from "@/lib/category-spend";
 import { getRateBook } from "@/lib/rate-book";
 import { DEFAULT_CATEGORY_COLOR } from "@/lib/categories";
@@ -28,6 +36,8 @@ import { ratesFor, toClp } from "@/lib/rates";
 import { displayProductName } from "@/lib/product-names";
 
 const txnMonth = sql<string>`to_char(${transactions.transactionDate}, 'YYYY-MM')`;
+const rubroGroup = sql<string | null>`merchant_category_group(${effectiveMerchantCategoryCode})`;
+const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchantCategoryCode})`;
 
 /**
  * GET /api/categories/spend?from=&to=: spending per category over an
@@ -47,6 +57,9 @@ const txnMonth = sql<string>`to_char(${transactions.transactionDate}, 'YYYY-MM')
  * Beside the spend, every category, group and the whole scope carry their
  * gross `expenses`, `income` and `net`; with a `categoryId`, product and
  * institution groups with income alone are listed too.
+ * `dimension=rubro` keys entries by rubro group (`split=1`: by code), with
+ * "Sin rubro" for rows without a code and a `coverage` figure;
+ * `groupBy=category` then groups by rubro.
  * 400 for a bad query, 404 for an unknown product or institution.
  */
 export async function GET(request: NextRequest) {
@@ -55,7 +68,10 @@ export async function GET(request: NextRequest) {
     categorySpendQuerySchema
   );
   if (!query.ok) return query.response;
-  const { productId, institution, categoryId, groupBy, split } = query.data;
+  const { productId, institution, categoryId, dimension, groupBy, split } =
+    query.data;
+  const rubro = dimension === "rubro";
+  const labels = spendLabelsFor(dimension);
   const from = query.data.from ?? null;
   const to = query.data.to ?? null;
   const month = query.data.month ?? null;
@@ -106,12 +122,14 @@ export async function GET(request: NextRequest) {
       conditions.push(inCategoryScope(categoryId));
     }
 
-    // Partial sums per category, product and month, split by sign so the
-    // uncategorized expenses stay apart from uncategorized income.
-    const [sums, cats, book] = await Promise.all([
+    // Split by sign so keyless expenses stay apart from keyless income.
+    const key = rubro ? effectiveMerchantCategoryCode : transactions.categoryId;
+    const [sums, cats, rubroGroups, book] = await Promise.all([
       db
         .select({
-          categoryId: transactions.categoryId,
+          key,
+          rubroGroup: rubro ? rubroGroup : sql<string | null>`NULL::text`,
+          rubroLabel: rubro ? rubroLabel : sql<string | null>`NULL::text`,
           productId: products.id,
           productName: products.name,
           productKind: products.kind,
@@ -129,32 +147,61 @@ export async function GET(request: NextRequest) {
         .innerJoin(institutions, eq(accounts.institutionId, institutions.id))
         .where(and(...conditions))
         .groupBy(
-          transactions.categoryId,
+          key,
+          ...(rubro ? [rubroGroup, rubroLabel] : []),
           products.id,
           institutions.id,
           txnMonth,
           sql`${transactions.amount} < 0`
         ),
-      db
-        .select({
-          id: categories.id,
-          name: categories.name,
-          color: categories.color,
-          parentId: categories.parentId,
-        })
-        .from(categories),
+      rubro
+        ? null
+        : db
+            .select({
+              id: categories.id,
+              name: categories.name,
+              color: categories.color,
+              parentId: categories.parentId,
+            })
+            .from(categories),
+      rubro
+        ? db
+            .select({
+              slug: merchantCategoryGroups.slug,
+              name: merchantCategoryGroups.name,
+              color: merchantCategoryGroups.color,
+            })
+            .from(merchantCategoryGroups)
+        : null,
       productId ? null : getRateBook(),
     ]);
 
-    const scoped = categoryId && categoryId !== UNCATEGORIZED_PARAM
-      ? cats.find((c) => c.id === categoryId)
-      : undefined;
-    // A subcategory's own scope keeps its name; rolling it up would show the
-    // parent's.
-    const rollUp = !split && !scoped?.parentId;
-    const categoryInfo = categoryInfoFor(cats, {
-      splitParentId: split && scoped && !scoped.parentId ? scoped.id : undefined,
-    });
+    let rollUp: boolean;
+    let categoryInfo: Map<string, SpendCategoryInfo>;
+    if (rubroGroups) {
+      const codes = new Map<string, SpendRubroCode>();
+      for (const sum of sums) {
+        if (sum.key != null && !codes.has(sum.key)) {
+          codes.set(sum.key, {
+            code: sum.key,
+            label: sum.rubroLabel,
+            groupSlug: sum.rubroGroup,
+          });
+        }
+      }
+      rollUp = !split;
+      categoryInfo = rubroInfoFor(rubroGroups, [...codes.values()], { split });
+    } else {
+      const scoped = categoryId && categoryId !== UNCATEGORIZED_PARAM
+        ? cats?.find((c) => c.id === categoryId)
+        : undefined;
+      // A subcategory's own scope keeps its name; rolling it up would show the
+      // parent's.
+      rollUp = !split && !scoped?.parentId;
+      categoryInfo = categoryInfoFor(cats ?? [], {
+        splitParentId: split && scoped && !scoped.parentId ? scoped.id : undefined,
+      });
+    }
 
     const converted: SpendRow[] = [];
     let unconvertedCount = 0;
@@ -178,7 +225,7 @@ export async function GET(request: NextRequest) {
         continue;
       }
       converted.push({
-        categoryId: sum.categoryId,
+        key: sum.key,
         amount,
         month: sum.month,
         productId: sum.productId,
@@ -192,16 +239,18 @@ export async function GET(request: NextRequest) {
       to,
       month,
       currency,
+      dimension,
       groupBy,
-      ...summarizeSpend(rows, categoryInfo),
+      ...summarizeSpend(rows, categoryInfo, labels),
       unconvertedCount,
       unconvertedIncomeCount,
     };
+    if (rubro) body.coverage = rubroCoverage(converted);
     if (groupBy !== "none") {
-      const labels = new Map<string, string>();
+      const groupLabels = new Map<string, string>();
       for (const sum of sums) {
         if (groupBy === "product") {
-          labels.set(
+          groupLabels.set(
             sum.productId,
             displayProductName(
               {
@@ -213,7 +262,7 @@ export async function GET(request: NextRequest) {
             )
           );
         } else if (groupBy === "institution") {
-          labels.set(sum.institutionSlug, sum.institutionName);
+          groupLabels.set(sum.institutionSlug, sum.institutionName);
         }
       }
       body.groups = groupSpend(
@@ -222,17 +271,18 @@ export async function GET(request: NextRequest) {
         groupBy,
         // Empty months are filled in only over a closed window.
         from && to ? { from, to } : undefined,
-        // One category's panel shows where its income lands too.
-        { keepIncomeGroups: categoryId != null }
+        // One category's panel shows where its income lands too; the rubro
+        // lens is expenses only, so it never lists income-only groups.
+        { keepIncomeGroups: categoryId != null && !rubro, labels }
       ).map((group) => {
         if (groupBy !== "category") {
-          return { ...group, label: labels.get(group.key) ?? group.key };
+          return { ...group, label: groupLabels.get(group.key) ?? group.key };
         }
         const info = categoryInfo.get(group.key);
         return {
           ...group,
-          label: info?.name ?? UNCATEGORIZED_NAME,
-          color: info ? (info.color ?? DEFAULT_CATEGORY_COLOR) : UNCATEGORIZED_COLOR,
+          label: info?.name ?? labels.unassigned.name,
+          color: info ? (info.color ?? DEFAULT_CATEGORY_COLOR) : labels.unassigned.color,
         };
       });
     }

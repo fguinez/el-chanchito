@@ -1,4 +1,4 @@
--- V059: An assigned rubro for transactions whose source reported no merchant
+-- V060: An assigned rubro for transactions whose source reported no merchant
 -- category code (MCC), set by hand or by an automation.
 --
 -- 1. transactions.assigned_merchant_category_code: a rubro picked from the
@@ -27,8 +27,8 @@
 --    clearing it.
 --
 -- 4. Automations: the condition {field: "merchant_category_code", values}
---    now matches the effective rubro (still on the row as it was before the
---    pass, so no chaining). A new action set_merchant_category (one known
+--    now matches the effective rubro, its codes and V059's group tokens
+--    alike (still on the row as it was before the pass, so no chaining). A new action set_merchant_category (one known
 --    code, as a 4-digit string) fills the assigned column only on a row with
 --    no source code, no assigned code and no manual choice. The definition
 --    CHECK validates its shape; a trigger on automations rejects an unknown
@@ -37,9 +37,10 @@
 --    same_value, no_match or unknown_merchant_category (the code is no
 --    longer known; the action is skipped so an insert never fails).
 --
--- Every replaced function keeps its signature (V052, V053, V055); only the
--- rubro parts of their bodies change. Stored automations stay valid, and no
--- data changes. Idempotent.
+-- Follows V059 (rubro groups in conditions): automation_condition_matches
+-- starts from V059's body. Every replaced function keeps its signature (V052,
+-- V053, V055, V059); only the rubro parts of their bodies change. Stored
+-- automations stay valid, and no data changes. Idempotent.
 
 -- ---------------------------------------------------------------------------
 -- Columns
@@ -231,6 +232,7 @@ AS $$
 DECLARE
   amt numeric;
   dom integer;
+  mcc text;
 BEGIN
   CASE cond->>'field'
   WHEN 'description' THEN
@@ -294,8 +296,13 @@ BEGIN
       cond->>'value'
     );
   WHEN 'merchant_category_code' THEN
-    -- The effective rubro: a row with neither a source nor an assigned code never matches.
-    RETURN automation_list_has(cond->'values', transaction_merchant_category(t));
+    -- As V059 (the code itself or its rubro group), on the effective rubro: a
+    -- row with neither a source nor an assigned code never matches.
+    mcc := transaction_merchant_category(t);
+    RETURN mcc IS NOT NULL
+      AND (automation_list_has(cond->'values', mcc)
+           OR automation_list_has(cond->'values',
+                'group:' || merchant_category_group(mcc)));
   WHEN 'category' THEN
     RETURN CASE cond->>'op'
       WHEN 'is_empty' THEN t.category_id IS NULL
@@ -318,10 +325,11 @@ COMMENT ON FUNCTION automation_condition_matches(jsonb, transactions, text, text
     'country|city|name, op exact|contains, value} or location {op near, '
     'latitude, longitude, radius_m 50..50000, label?} (haversine distance to '
     'the row''s coordinates <= radius_m; no coordinates, no match; label is '
-    'display only); merchant_category_code {values text[] of 4-digit MCCs} '
-    '(on the effective rubro, transaction_merchant_category; no code, no '
-    'match); category {op is_empty | in with values uuid[]}. Text compares '
-    'ignore case; unknown fields never match.';
+    'display only); merchant_category_code {values text[] of 4-digit MCCs '
+    'and "group:<slug>" rubro group tokens} (the effective rubro, '
+    'transaction_merchant_category, or its merchant_category_group() is '
+    'listed; no code, no match); category {op is_empty | in with values '
+    'uuid[]}. Text compares ignore case; unknown fields never match.';
 
 -- ---------------------------------------------------------------------------
 -- Applying
@@ -788,7 +796,7 @@ COMMENT ON COLUMN automations.actions IS
     '({name?, city?, country?, latitude?, longitude?}; coordinates both or '
     'neither; at least one text or the pin), set_merchant_category (a known '
     '4-digit MCC; fills assigned_merchant_category_code on a row without a '
-    'source code, V059).';
+    'source code, V060).';
 COMMENT ON TABLE automations IS
     'Rules that fill empty transaction fields (category, auto_description, '
     'notes, is_internal_transfer, location, assigned rubro) on insert and on '

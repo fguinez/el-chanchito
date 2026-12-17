@@ -38,7 +38,7 @@ import {
 } from "@/lib/card-billing";
 import { santiagoDay } from "@/lib/rates";
 
-/** Named by the V059 trigger that guards the assigned rubro. */
+/** Named by the V060 trigger that guards the assigned rubro. */
 const ASSIGNED_MERCHANT_CATEGORY_CONSTRAINT = "chk_transactions_assigned_merchant_category";
 
 // Next 16: dynamic segment params arrive as a Promise on the context arg.
@@ -109,7 +109,7 @@ export interface TransactionDetail {
   /** Its Spanish label (merchant_category_label: the code's row or its
    *  network range), or null when unknown or there is no code. */
   merchantCategoryLabel: string | null;
-  /** The rubro assigned while the source reported none (V059), by hand or by
+  /** The rubro assigned while the source reported none (V060), by hand or by
    *  an automation, and its label; inactive once `merchantCategoryCode` is set. */
   assignedMerchantCategoryCode: string | null;
   assignedMerchantCategoryLabel: string | null;
@@ -397,7 +397,7 @@ type TransactionUpdate = Partial<{
  *
  * `assignedMerchantCategoryCode` assigns a rubro (a 4-digit code that
  * merchant_category_code_is_known accepts) to a row whose source reported
- * none, or clears it with null (V059). It is refused with 400 on the field
+ * none, or clears it with null (V060). It is refused with 400 on the field
  * when the row has a source code or the code is not known. Set or cleared,
  * the choice is the user's: automations never fill it again.
  *
@@ -506,7 +506,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
         );
       }
       // Set explicitly: re-saving the code an automation assigned changes no
-      // value, so the V059 manual-edit trigger would not claim it.
+      // value, so the V060 manual-edit trigger would not claim it.
       update.assignedMerchantCategoryCode = code;
       update.assignedMerchantCategoryIsManual = true;
       update.assignedMerchantCategoryAutomationId = null;

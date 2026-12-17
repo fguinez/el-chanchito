@@ -552,7 +552,8 @@ const MESSAGES: Record<string, string> = {
   "Expected a YYYY-MM-DD date": "Fecha inválida",
   "Must be on or after 1000-01-01": "La fecha debe ser desde el año 1000",
   "Expected a uuid": "Elige un valor válido",
-  "Expected a 4-digit merchant category code": "El código MCC debe tener 4 dígitos",
+  "Expected a 4-digit merchant category code or a rubro group":
+    "Elige un rubro de la lista o un código MCC de 4 dígitos",
 };
 
 /** Spanish refusals the API writes itself (lib/automations/db), passed on. */
@@ -560,6 +561,7 @@ const SPANISH_MESSAGES = new Set([
   "El producto no existe",
   "La categoría no existe",
   "El rubro no existe",
+  "El grupo de rubros no existe",
 ]);
 
 /** zod's generic range messages in Spanish: "Too small: expected number to

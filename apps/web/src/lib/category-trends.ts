@@ -80,11 +80,11 @@ export function categoryTrends(
   const trends = new Map<string, CategoryTrend>();
   window.forEach((month, index) => {
     for (const c of byMonth.get(month)?.categories ?? []) {
-      const key = trendKey(c.categoryId);
+      const key = trendKey(c.key);
       let trend = trends.get(key);
       if (!trend) {
         trend = {
-          categoryId: c.categoryId,
+          categoryId: c.key,
           name: c.name,
           color: c.color,
           thisMonth: 0,
@@ -163,11 +163,11 @@ export function compareSpend(
 ): MonthComparison[] {
   const rows = new Map<string, MonthComparison>();
   const row = (c: CategorySpend) => {
-    const key = trendKey(c.categoryId);
+    const key = trendKey(c.key);
     let found = rows.get(key);
     if (!found) {
       found = {
-        categoryId: c.categoryId,
+        categoryId: c.key,
         name: c.name,
         color: c.color,
         thisMonth: 0,
@@ -234,7 +234,7 @@ export function categoryMonthMatrix(
     if (!group) return 0;
     if (key === undefined) return group.total;
     return group.categories
-      .filter((c) => trendKey(c.categoryId) === key)
+      .filter((c) => trendKey(c.key) === key)
       .reduce((sum, c) => sum + c.amount, 0);
   };
   const fullMonths = months.filter((m) => m !== inProgress).length;
@@ -269,9 +269,9 @@ export function categoryMonthMatrix(
   for (const group of groups) {
     if (!shown.has(group.key)) continue;
     for (const c of group.categories) {
-      if (!categories.has(trendKey(c.categoryId))) {
-        categories.set(trendKey(c.categoryId), {
-          categoryId: c.categoryId,
+      if (!categories.has(trendKey(c.key))) {
+        categories.set(trendKey(c.key), {
+          categoryId: c.key,
           name: c.name,
           color: c.color,
         });

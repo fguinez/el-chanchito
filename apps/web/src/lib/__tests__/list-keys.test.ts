@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { listKeyAction, searchKeyAction } from "@/components/automations/list-keys";
+import {
+  listKeyAction,
+  searchKeyAction,
+  treeKeyAction,
+} from "@/components/automations/list-keys";
 
 const mods = [{ ctrlKey: true }, { metaKey: true }, { altKey: true }];
 
@@ -96,5 +100,33 @@ describe("listKeyAction", () => {
     for (const key of ["Enter", "ArrowDown", "ArrowUp", "End"]) {
       expect(listKeyAction({ key, shiftKey: true }, at(1))).toBeNull();
     }
+  });
+});
+
+describe("treeKeyAction", () => {
+  it("Right opens a closed group and Left closes an open one", () => {
+    expect(treeKeyAction({ key: "ArrowRight" }, { kind: "group", expanded: false })).toEqual({
+      type: "expand",
+    });
+    expect(treeKeyAction({ key: "ArrowLeft" }, { kind: "group", expanded: true })).toEqual({
+      type: "collapse",
+    });
+  });
+
+  it("leaves a group already in that state to the list keys", () => {
+    expect(treeKeyAction({ key: "ArrowRight" }, { kind: "group", expanded: true })).toBeNull();
+    expect(treeKeyAction({ key: "ArrowLeft" }, { kind: "group", expanded: false })).toBeNull();
+  });
+
+  it("Left on a child goes up to its group; plain items ignore both", () => {
+    expect(treeKeyAction({ key: "ArrowLeft" }, { kind: "child" })).toEqual({ type: "parent" });
+    expect(treeKeyAction({ key: "ArrowRight" }, { kind: "child" })).toBeNull();
+    expect(treeKeyAction({ key: "ArrowLeft" }, { kind: "item" })).toBeNull();
+  });
+
+  it.each([...mods, { shiftKey: true }])("ignores modified arrows (%j)", (mod) => {
+    expect(
+      treeKeyAction({ key: "ArrowRight", ...mod }, { kind: "group", expanded: false })
+    ).toBeNull();
   });
 });

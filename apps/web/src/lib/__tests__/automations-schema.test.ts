@@ -46,6 +46,10 @@ describe("conditionSchema", () => {
     ["category empty", { field: "category", op: "is_empty" }],
     ["category in", { field: "category", op: "in", values: [CATEGORY_ID] }],
     ["merchant_category_code", { field: "merchant_category_code", values: ["5812", "0742"] }],
+    [
+      "rubro group mixed with a code",
+      { field: "merchant_category_code", values: ["group:juegos-de-azar", "5999"] },
+    ],
   ])("accepts a %s condition", (_name, value) => {
     expect(conditionSchema.safeParse(value).success).toBe(true);
   });
@@ -104,6 +108,10 @@ describe("conditionSchema", () => {
     ["a 5-digit code", { field: "merchant_category_code", values: ["58120"] }, "values.0"],
     ["a non-digit code", { field: "merchant_category_code", values: ["58a2"] }, "values.0"],
     ["a numeric code", { field: "merchant_category_code", values: [5812] }, "values.0"],
+    ["an empty group", { field: "merchant_category_code", values: ["group:"] }, "values.0"],
+    ["an uppercase group", { field: "merchant_category_code", values: ["group:Viajes"] }, "values.0"],
+    ["a misspelt prefix", { field: "merchant_category_code", values: ["grupo:viajes"] }, "values.0"],
+    ["a group with a space", { field: "merchant_category_code", values: ["group:a b"] }, "values.0"],
   ])("rejects %s on %s", (_name, value, path) => {
     expect(issuePath(conditionSchema, value)).toBe(path);
   });
@@ -320,6 +328,30 @@ describe("summarizeAutomation", () => {
         }
       )
     ).toBe("Rubro Restaurantes o 5999 → Categoría Comida");
+  });
+
+  it("names a whole rubro group, or its slug when unknown", () => {
+    const definition = {
+      matchMode: "all" as const,
+      conditions: [
+        {
+          field: "merchant_category_code" as const,
+          values: ["group:restaurantes", "5999", "group:sin-nombre"],
+        },
+      ],
+      actions: { set_category: CATEGORY_ID },
+    };
+    const groups = {
+      ...lookups,
+      merchantCategoryGroupName: (slug: string) =>
+        slug === "restaurantes" ? "Restaurantes y delivery" : undefined,
+    };
+
+    const summary = summarizeAutomation(definition, groups);
+
+    expect(summary).toBe(
+      "Rubro Restaurantes y delivery (todo el grupo), 5999 o sin-nombre (todo el grupo) → Categoría Comida"
+    );
   });
 
   it("names unknown ids instead of failing", () => {
