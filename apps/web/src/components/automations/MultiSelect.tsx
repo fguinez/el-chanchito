@@ -1,13 +1,18 @@
 "use client";
 
 // A checkbox list in a popover for the builder's list conditions (products,
-// institutions, currencies, product kinds). Options may carry a group, shown
-// as a heading (products under their institution); a search box appears once
-// the list is long.
+// institutions, currencies, product kinds, merchant categories). Options may
+// carry a group, shown as a heading (products under their institution); a
+// search box appears once the list is long.
 
-import { useMemo, useState } from "react";
-import { ChevronsUpDown } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronsUpDown, X } from "lucide-react";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -43,12 +48,34 @@ export function MultiSelect({
   invalid?: boolean;
   className?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Index of a chip removed from the keyboard, so focus lands on its neighbour
+  // instead of falling back to <body> when the chip unmounts.
+  const refocusAt = useRef<number | null>(null);
+  const summaryId = useId();
   const [query, setQuery] = useState("");
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
   // Values no longer offered (a deleted product) still show, so they can be
   // unticked instead of riding along unseen.
   const missing = value.filter((v) => !labels.has(v));
+  // Numbered when there are several, so their chips and remove buttons differ.
+  const labelOf = (v: string) => {
+    const known = labels.get(v);
+    if (known !== undefined) return known;
+    return missing.length > 1 ? `Desconocido ${missing.indexOf(v) + 1}` : "Desconocido";
+  };
+
+  useEffect(() => {
+    const at = refocusAt.current;
+    if (at === null) return;
+    refocusAt.current = null;
+    const removes = fieldRef.current?.querySelectorAll<HTMLButtonElement>("[data-chip-remove]");
+    const next = removes?.[Math.min(at, removes.length - 1)] ?? triggerRef.current;
+    next?.focus();
+  }, [value]);
 
   const shown = useMemo(() => {
     const q = normalize(query.trim());
@@ -72,36 +99,83 @@ export function MultiSelect({
     onChange(selected.has(v) ? value.filter((x) => x !== v) : [...value, v]);
   }
 
-  const summary =
-    value.length === 0
-      ? placeholder
-      : value.map((v) => labels.get(v) ?? "Desconocido").join(", ");
-
   return (
-    <Popover modal onOpenChange={(open) => !open && setQuery("")}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={ariaLabel}
+    <Popover
+      modal
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
+    >
+      <PopoverAnchor asChild>
+        {/* pointer-events-auto keeps the chips clickable while the modal list is open. */}
+        <div
+          ref={fieldRef}
+          onClick={(e) => {
+            if (!(e.target as HTMLElement).closest("button")) setOpen(true);
+          }}
           className={cn(
             SELECT_CLASS,
-            "flex items-center gap-2 text-left",
+            "pointer-events-auto flex h-auto min-h-9 cursor-pointer items-center gap-1 py-1 pr-2 pl-1.5 has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50",
             invalid && "border-destructive",
             className
           )}
         >
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              value.length === 0 && "text-muted-foreground"
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {value.length === 0 && (
+              <span className="truncate px-1.5 text-muted-foreground">{placeholder}</span>
             )}
-          >
-            {summary}
+            {value.map((v, i) => {
+              const label = labelOf(v);
+              return (
+                <span
+                  key={v}
+                  title={label}
+                  className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-secondary py-0.5 pr-0.5 pl-2 text-xs font-medium text-secondary-foreground"
+                >
+                  <span className="truncate">{label}</span>
+                  <button
+                    type="button"
+                    data-chip-remove
+                    aria-label={`Quitar ${label}`}
+                    onClick={(e) => {
+                      if (document.activeElement === e.currentTarget) refocusAt.current = i;
+                      toggle(v);
+                    }}
+                    className="rounded-full p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+          <PopoverTrigger asChild>
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-label={ariaLabel}
+              aria-describedby={summaryId}
+              className="flex h-7 shrink-0 items-center rounded-sm outline-none"
+            >
+              <ChevronsUpDown className="size-4 opacity-50" />
+            </button>
+          </PopoverTrigger>
+          <span id={summaryId} className="sr-only">
+            {value.length === 0
+              ? "Ninguno seleccionado"
+              : `Seleccionados: ${value.map(labelOf).join(", ")}`}
           </span>
-          <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-64 p-1">
+        </div>
+      </PopoverAnchor>
+      <PopoverContent
+        align="start"
+        className="w-(--radix-popover-trigger-width) min-w-64 p-1"
+        onInteractOutside={(e) => {
+          if (fieldRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+      >
         {options.length >= SEARCH_FROM && (
           <Input
             value={query}
@@ -114,7 +188,7 @@ export function MultiSelect({
         )}
         <div className="max-h-64 overflow-y-auto">
           {missing.map((v) => (
-            <Item key={v} label="Desconocido" checked onToggle={() => toggle(v)} />
+            <Item key={v} label={labelOf(v)} checked onToggle={() => toggle(v)} />
           ))}
           {groups.map(({ group, items }, i) => (
             <div key={`${group ?? ""}-${i}`}>
