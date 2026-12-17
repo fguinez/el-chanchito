@@ -20,7 +20,7 @@ export interface AutomationOptions {
   institutions: { slug: string; name: string }[];
   currencies: string[];
   locations: { countries: string[]; cities: string[] };
-  /** Labelled merchant category codes, ordered by code (GET
+  /** Labelled merchant category codes, ordered by code (the `codes` of GET
    *  /api/merchant-categories). */
   merchantCategories: MerchantCategory[];
 }

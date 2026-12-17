@@ -27,6 +27,7 @@ import {
 } from "@/lib/automations";
 import { DEEP_LINK_KEYS, formFromDeepLink } from "@/lib/automations/deep-link";
 import { formFromAutomation, presetForm } from "@/lib/automations/form";
+import type { MerchantCategoryCatalog } from "@/lib/merchant-category";
 
 /** A new automation's default priority: one above every existing one, so it
  *  wins the fields it sets unless the user lowers it. */
@@ -92,7 +93,7 @@ function AutomationsView() {
       const cats: ApiCategory[] = categoriesRes.ok ? await categoriesRes.json() : [];
       const opts: AutomationOptions = {
         ...(optionsRes.ok ? await optionsRes.json() : EMPTY_OPTIONS),
-        merchantCategories: mccRes.ok ? await mccRes.json() : [],
+        merchantCategories: mccRes.ok ? ((await mccRes.json()) as MerchantCategoryCatalog).codes : [],
       };
       if (seq !== loadSeq.current) return;
       setAutomations(list);

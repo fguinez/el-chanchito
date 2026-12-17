@@ -30,7 +30,8 @@ export const CATEGORY_PARENT_MISSING = {
 };
 
 /** Icons a category may use: kebab-case lucide names, the first eight being
- *  the V007 seeds. The UI maps each name to its lucide component. */
+ *  the V007 seeds; the rubro groups (V058) use names from this list too. The
+ *  UI maps each name to its lucide component. */
 export const CATEGORY_ICON_NAMES = [
   "shopping-cart",
   "car",
@@ -55,6 +56,9 @@ export const CATEGORY_ICON_NAMES = [
   "piggy-bank",
   "receipt",
   "briefcase",
+  "monitor-play",
+  "landmark",
+  "dices",
 ] as const;
 
 export type CategoryIconName = (typeof CATEGORY_ICON_NAMES)[number];
