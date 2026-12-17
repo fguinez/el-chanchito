@@ -53,9 +53,10 @@ import {
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import { categoryPath } from "@/lib/category-tree";
 import { LOCATION_TEXT_MAX_LENGTH } from "@/lib/transaction-location";
-import { CategoryDonut, categoryKey } from "@/components/charts/category-donut";
+import { CategoryDonut } from "@/components/charts/category-donut";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
+  spendKey,
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
 } from "@/lib/category-spend";
@@ -349,8 +350,7 @@ function ExpensesView() {
   // the one already selected.
   const toggleCategory = (categoryId: string | null) =>
     setFilters({
-      category:
-        selectedCategoryId === categoryId ? null : categoryKey(categoryId),
+      category: selectedCategoryId === categoryId ? null : spendKey(categoryId),
     });
 
   const productName = (id: string) =>

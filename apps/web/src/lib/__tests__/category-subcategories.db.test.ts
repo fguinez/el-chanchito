@@ -185,7 +185,7 @@ describe.skipIf(!ADMIN_URL)("subcategories (real PostgreSQL)", () => {
         )
       ).json();
     const all = await spend("");
-    expect(all.categories.map((c: { categoryId: string; amount: number }) => [c.categoryId, c.amount]))
+    expect(all.categories.map((c: { key: string; amount: number }) => [c.key, c.amount]))
       .toEqual([
         [travel, 3_500_000],
         [food, 999_999],

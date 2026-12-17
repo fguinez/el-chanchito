@@ -13,7 +13,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn, formatAmount, formatPercent } from "@/lib/utils";
-import { UNCATEGORIZED_PARAM, type CategorySpend } from "@/lib/category-spend";
+import { spendKey, type CategorySpend } from "@/lib/category-spend";
 import {
   TRANSITION_EASING,
   TRANSITION_MS,
@@ -22,11 +22,6 @@ import {
   useTween,
 } from "@/components/charts/use-tween";
 import { SIZE, arcPath, sliceAngles } from "@/components/charts/donut-geometry";
-
-/** Stable key of a category, UNCATEGORIZED_PARAM for "Sin categoría". */
-export function categoryKey(categoryId: string | null): string {
-  return categoryId ?? UNCATEGORIZED_PARAM;
-}
 
 /** A category's slice; angles in degrees, counterclockwise from 3 o'clock. */
 interface Slice {
@@ -46,7 +41,7 @@ interface Donut {
 function layout(categories: CategorySpend[], total: number): Donut {
   const angles = sliceAngles(categories.map((c) => c.amount));
   const slices = categories.map((c, i) => ({
-    key: categoryKey(c.categoryId),
+    key: spendKey(c.key),
     category: c,
     amount: c.amount,
     percent: c.percent,
@@ -127,9 +122,9 @@ export function CategoryDonut({
   categories: CategorySpend[];
   total: number;
   currency: string;
-  hrefFor?: (categoryId: string | null) => string;
-  onSelect?: (categoryId: string | null) => void;
-  /** Highlights one category (null = "Sin categoría"); undefined = none. */
+  hrefFor?: (key: string | null) => string;
+  onSelect?: (key: string | null) => void;
+  /** Highlights one entry's key (null = "Sin categoría"); undefined = none. */
   selectedId?: string | null;
   emptyMessage?: string;
   className?: string;
@@ -137,27 +132,26 @@ export function CategoryDonut({
   const router = useRouter();
   const [hover, setHover] = useState<{ key: string; x: number; y: number } | null>(null);
   const signature = `${total}|${categories
-    .map((c) => `${categoryKey(c.categoryId)}=${c.amount}`)
+    .map((c) => `${spendKey(c.key)}=${c.amount}`)
     .join(",")}`;
   const donut = useTween(layout(categories, total), signature, interpolateDonut);
-  const rowRef = useRowReorder(categories.map((c) => categoryKey(c.categoryId)).join(","));
+  const rowRef = useRowReorder(categories.map((c) => spendKey(c.key)).join(","));
 
   if (categories.length === 0) {
     return <p className="text-sm text-muted-foreground">{emptyMessage}</p>;
   }
 
   const interactive = hrefFor != null || onSelect != null;
-  const select = (categoryId: string | null) => {
-    if (onSelect) onSelect(categoryId);
-    else if (hrefFor) router.push(hrefFor(categoryId));
+  const select = (key: string | null) => {
+    if (onSelect) onSelect(key);
+    else if (hrefFor) router.push(hrefFor(key));
   };
   // A selection with no slice (e.g. a category whose refunds outweigh its
   // spend) dims nothing rather than the whole donut.
   const hasSelection =
     selectedId !== undefined &&
-    categories.some((c) => c.categoryId === selectedId);
-  const dimmed = (categoryId: string | null) =>
-    hasSelection && selectedId !== categoryId;
+    categories.some((c) => c.key === selectedId);
+  const dimmed = (key: string | null) => hasSelection && selectedId !== key;
   const shown = new Map(donut.slices.map((s) => [s.key, s]));
   const hovered = hover ? shown.get(hover.key) : undefined;
 
@@ -182,12 +176,12 @@ export function CategoryDonut({
                   key={s.key}
                   d={arcPath(s.start, s.end)}
                   fill={s.category.color}
-                  fillOpacity={dimmed(s.category.categoryId) ? 0.3 : 1}
+                  fillOpacity={dimmed(s.category.key) ? 0.3 : 1}
                   className={cn(
                     "transition-[fill-opacity] duration-200",
                     interactive && "cursor-pointer"
                   )}
-                  onClick={interactive ? () => select(s.category.categoryId) : undefined}
+                  onClick={interactive ? () => select(s.category.key) : undefined}
                   onMouseLeave={() => setHover(null)}
                   onMouseMove={(event) => {
                     const box = event.currentTarget.ownerSVGElement!.getBoundingClientRect();
@@ -227,7 +221,7 @@ export function CategoryDonut({
 
       <ol className="relative w-full min-w-0 flex-1 space-y-0.5 text-sm">
         {categories.map((c) => {
-          const key = categoryKey(c.categoryId);
+          const key = spendKey(c.key);
           const figures = shown.get(key) ?? { amount: c.amount, percent: c.percent };
           const content = (
             <>
@@ -248,19 +242,19 @@ export function CategoryDonut({
           const rowClass = cn(
             "flex items-center gap-2 rounded-md px-2 py-1 transition-[opacity,background-color] duration-200",
             interactive && "hover:bg-muted",
-            dimmed(c.categoryId) && "opacity-50",
-            selectedId === c.categoryId && "bg-muted"
+            dimmed(c.key) && "opacity-50",
+            selectedId === c.key && "bg-muted"
           );
           return (
             <li key={key} ref={rowRef(key)}>
               {hrefFor && !onSelect ? (
-                <Link href={hrefFor(c.categoryId)} className={rowClass}>
+                <Link href={hrefFor(c.key)} className={rowClass}>
                   {content}
                 </Link>
               ) : onSelect ? (
                 <button
                   type="button"
-                  onClick={() => onSelect(c.categoryId)}
+                  onClick={() => onSelect(c.key)}
                   className={cn(rowClass, "w-full text-left")}
                 >
                   {content}
