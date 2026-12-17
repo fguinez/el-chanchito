@@ -6,7 +6,8 @@
 -- ["group:restaurantes", "5999"].
 --
 -- 1. The group is stored, never its expansion: a code a later migration adds
---    to a group is covered by every automation that selected the group.
+--    to a group is covered by every automation that selected the group, on
+--    rows inserted or recomputed after it (stored rows are not re-evaluated).
 --
 -- 2. Matching: a row matches when its code is listed or
 --    "group:" || merchant_category_group(code) is. A row without a code never
