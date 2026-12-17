@@ -5,7 +5,7 @@ import { merchantCategoryCodes } from "@/lib/db/schema";
 import type { MerchantCategory } from "@/lib/merchant-category";
 
 /** GET /api/merchant-categories: the labelled ISO 18245 merchant category
- *  codes (V055), `[{ code, label }]` ordered by code. Reference data for the
+ *  codes (V055, V056), `[{ code, label }]` ordered by code. Reference data for the
  *  automation builder's "Rubro del comercio" condition; a transaction may
  *  carry a code not listed here. */
 export async function GET() {
