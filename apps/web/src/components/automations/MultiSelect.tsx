@@ -3,9 +3,11 @@
 // A checkbox list in a popover for the builder's list conditions (products,
 // institutions, currencies, product kinds, merchant categories). Options may
 // carry a group, shown as a heading (products under their institution); a
-// search box appears once the list is long.
+// search box appears once the list is long, and from it the arrow keys,
+// Shift, Cmd/Ctrl+A and Backspace walk, select and remove the chips. Enter
+// there picks the first result; ArrowDown walks into the checkboxes.
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronsUpDown, X } from "lucide-react";
 import {
   Popover,
@@ -16,6 +18,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
+import { type ChipSelection, chipKeyAction, selectionRange } from "./chip-keys";
+import { listKeyAction, searchKeyAction } from "./list-keys";
 
 export interface MultiOption {
   value: string;
@@ -54,8 +58,21 @@ export function MultiSelect({
   // Index of a chip removed from the keyboard, so focus lands on its neighbour
   // instead of falling back to <body> when the chip unmounts.
   const refocusAt = useRef<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  // Checkbox toggled with Enter, refocused if its row unmounts (a missing value).
+  const listRefocus = useRef<number | null>(null);
   const summaryId = useId();
+  const pickHintId = useId();
   const [query, setQuery] = useState("");
+  // Chips under the keyboard cursor while focus stays in the search box.
+  const [selection, setSelection] = useState<ChipSelection | null>(null);
+  // Spoken in the list while it is open (the modal may hide the field), else in
+  // the field. Each one gets a fresh node so a repeated text is said again.
+  const [announcement, setAnnouncement] = useState<{ text: string; id: number } | null>(null);
+  const announceId = useRef(0);
+  if (selection !== null && selectionRange(selection)[1] >= value.length) setSelection(null);
+  const [selLo, selHi] = selection ? selectionRange(selection) : [-1, -2];
   const selected = useMemo(() => new Set(value), [value]);
   const labels = new Map(options.map((o) => [o.value, o.label]));
   // Values no longer offered (a deleted product) still show, so they can be
@@ -74,6 +91,16 @@ export function MultiSelect({
     refocusAt.current = null;
     const removes = fieldRef.current?.querySelectorAll<HTMLButtonElement>("[data-chip-remove]");
     const next = removes?.[Math.min(at, removes.length - 1)] ?? triggerRef.current;
+    next?.focus();
+  }, [value]);
+
+  useEffect(() => {
+    const at = listRefocus.current;
+    if (at === null) return;
+    listRefocus.current = null;
+    if (listRef.current?.contains(document.activeElement)) return;
+    const boxes = checkboxes();
+    const next = boxes[Math.min(at, boxes.length - 1)] ?? searchRef.current;
     next?.focus();
   }, [value]);
 
@@ -96,8 +123,112 @@ export function MultiSelect({
   }, [shown]);
 
   function toggle(v: string) {
+    setSelection(null);
     onChange(selected.has(v) ? value.filter((x) => x !== v) : [...value, v]);
   }
+
+  function announce(text: string) {
+    announceId.current += 1;
+    setAnnouncement({ text, id: announceId.current });
+  }
+
+  function removeChip(v: string) {
+    announce(`Quitado: ${labelOf(v)}`);
+    onChange(value.filter((x) => x !== v));
+  }
+
+  const chipHint = (v: string) => `${labelOf(v)}. Retroceso para quitar`;
+  const selectionHint = (from: number, to: number) =>
+    from === to ? chipHint(value[from]) : `${to - from + 1} seleccionados. Retroceso para quitar`;
+
+  function checkboxes(): HTMLInputElement[] {
+    return Array.from(
+      listRef.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
+    );
+  }
+
+  function focusBox(box: HTMLInputElement | undefined) {
+    if (!box) return;
+    box.focus({ preventScroll: true });
+    box.scrollIntoView({ block: "nearest" });
+  }
+
+  function onSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const action = chipKeyAction(e, { query, count: value.length, selection });
+    if (!action) {
+      const list = searchKeyAction(e, {
+        query: selection === null ? query : "",
+        results: shown.length,
+        items: checkboxes().length,
+      });
+      if (!list) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (list.type === "pick") {
+        const first = shown[0];
+        announce(`${selected.has(first.value) ? "Quitado" : "Agregado"}: ${first.label}`);
+        toggle(first.value);
+        setQuery("");
+      } else if (list.type === "list") {
+        setSelection(null);
+        focusBox(checkboxes()[0]);
+      }
+      return;
+    }
+    // A printable key that only clears still types; everything else is ours.
+    if (!(action.type === "clear" && e.key.length === 1)) e.preventDefault();
+    if (action.type === "select") {
+      setSelection({ anchor: action.anchor, focus: action.focus });
+      announce(selectionHint(...selectionRange(action)));
+    } else if (action.type === "clear") {
+      setSelection(null);
+    } else {
+      const { from, to } = action;
+      const after = value.filter((_, i) => i < from || i > to);
+      onChange(after);
+      setSelection(action.next === null ? null : { anchor: action.next, focus: action.next });
+      const removed = from === to ? `Quitado: ${labelOf(value[from])}` : `Quitados: ${to - from + 1}`;
+      const next = action.next === null ? "" : `. ${chipHint(after[action.next])}`;
+      announce(`${removed}${next}`);
+    }
+  }
+
+  function onListKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const box = e.target as HTMLElement;
+    if (!(box instanceof HTMLInputElement) || box.type !== "checkbox") return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const boxes = checkboxes();
+    const index = boxes.indexOf(box);
+    const action = listKeyAction(e, {
+      index,
+      count: boxes.length,
+      hasSearch: searchRef.current !== null,
+    });
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (action.type === "toggle") {
+      listRefocus.current = index;
+      box.click();
+    } else if (action.type === "focus") {
+      focusBox(boxes[action.index]);
+    } else if (action.type === "search") {
+      searchRef.current?.focus();
+      const append = action.append;
+      if (append !== undefined) {
+        setQuery((q) => q + append);
+        setSelection(null);
+      }
+    }
+  }
+
+  const picking = query.trim() !== "" && shown.length > 0;
+
+  const liveText = (where: "list" | "field") =>
+    announcement && open === (where === "list") ? (
+      <span key={announcement.id}>{announcement.text}</span>
+    ) : null;
 
   return (
     <Popover
@@ -105,7 +236,11 @@ export function MultiSelect({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setQuery("");
+        setAnnouncement(null);
+        if (!next) {
+          setQuery("");
+          setSelection(null);
+        }
       }}
     >
       <PopoverAnchor asChild>
@@ -132,7 +267,8 @@ export function MultiSelect({
                 <span
                   key={v}
                   title={label}
-                  className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-secondary py-0.5 pr-0.5 pl-2 text-xs font-medium text-secondary-foreground"
+                  data-highlighted={i >= selLo && i <= selHi ? "" : undefined}
+                  className="inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-full bg-secondary py-0.5 pr-0.5 pl-2 text-xs font-medium text-secondary-foreground data-highlighted:ring-2 data-highlighted:ring-ring"
                 >
                   <span className="truncate">{label}</span>
                   <button
@@ -141,7 +277,8 @@ export function MultiSelect({
                     aria-label={`Quitar ${label}`}
                     onClick={(e) => {
                       if (document.activeElement === e.currentTarget) refocusAt.current = i;
-                      toggle(v);
+                      setSelection(null);
+                      removeChip(v);
                     }}
                     className="rounded-full p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
                   >
@@ -167,26 +304,50 @@ export function MultiSelect({
               ? "Ninguno seleccionado"
               : `Seleccionados: ${value.map(labelOf).join(", ")}`}
           </span>
+          <span aria-live="polite" className="sr-only">
+            {liveText("field")}
+          </span>
         </div>
       </PopoverAnchor>
       <PopoverContent
         align="start"
         className="w-(--radix-popover-trigger-width) min-w-64 p-1"
+        onEscapeKeyDown={(e) => {
+          // Escape first drops the chip selection; the next one closes the list.
+          if (selection === null) return;
+          e.preventDefault();
+          setSelection(null);
+        }}
         onInteractOutside={(e) => {
           if (fieldRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
       >
+        <span aria-live="polite" className="sr-only">
+          {liveText("list")}
+        </span>
         {options.length >= SEARCH_FROM && (
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar"
-            aria-label="Buscar opciones"
-            className="mb-1 h-8"
-            autoFocus
-          />
+          <>
+            <Input
+              ref={searchRef}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (e.target.value) setSelection(null);
+              }}
+              onKeyDown={onSearchKeyDown}
+              onBlur={() => setSelection(null)}
+              placeholder="Buscar"
+              aria-label="Buscar opciones"
+              aria-describedby={pickHintId}
+              className="mb-1 h-8"
+              autoFocus
+            />
+            <span id={pickHintId} className="sr-only">
+              Enter elige el primer resultado
+            </span>
+          </>
         )}
-        <div className="max-h-64 overflow-y-auto">
+        <div ref={listRef} onKeyDown={onListKeyDown} className="max-h-64 overflow-y-auto">
           {missing.map((v) => (
             <Item key={v} label={labelOf(v)} checked onToggle={() => toggle(v)} />
           ))}
@@ -200,6 +361,7 @@ export function MultiSelect({
               {items.map((o) => (
                 <Item
                   key={o.value}
+                  active={picking && o === shown[0]}
                   label={o.label}
                   hint={o.hint}
                   checked={selected.has(o.value)}
@@ -221,16 +383,29 @@ function Item({
   label,
   hint,
   checked,
+  active,
   onToggle,
 }: {
   label: string;
   hint?: string;
   checked: boolean;
+  /** What Enter in the search box would pick. */
+  active?: boolean;
   onToggle: () => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground">
-      <input type="checkbox" checked={checked} onChange={onToggle} className="size-4" />
+    <label
+      className={cn(
+        "flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50",
+        active && "bg-accent text-accent-foreground"
+      )}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={onToggle}
+        className="size-4 focus-visible:outline-none"
+      />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
     </label>
