@@ -104,6 +104,64 @@ describe("missing references", () => {
   });
 });
 
+describe("rubro groups", () => {
+  const conditions = [{ field: "merchant_category_code", values: ["5999", "group:no-existe"] }];
+
+  it("passes group tokens through and answers 400 for an unknown group", async () => {
+    const missing = {
+      ok: false,
+      error: "El grupo de rubros no existe",
+      field: "conditions[0].values[1]",
+    };
+    helpers.createAutomation.mockResolvedValue(missing);
+
+    const res = await collection.POST(
+      request("POST", "/api/automations", { name: "Prueba", ...DEFINITION, conditions })
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: missing.error,
+      field: missing.field,
+      issues: [{ path: missing.field, message: missing.error }],
+    });
+    expect(helpers.createAutomation.mock.calls[0][0].conditions).toEqual(conditions);
+  });
+
+  it("answers 400 for an unknown group on edit", async () => {
+    const missing = {
+      ok: false,
+      error: "El grupo de rubros no existe",
+      field: "conditions[0].values[1]",
+    };
+    helpers.updateAutomation.mockResolvedValue(missing);
+
+    const res = await item.PATCH(request("PATCH", `/api/automations/${ID}`, { conditions }), ctx(ID));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: missing.error,
+      field: missing.field,
+      issues: [{ path: missing.field, message: missing.error }],
+    });
+    expect(helpers.updateAutomation).toHaveBeenCalledWith(ID, { conditions, recompute: true });
+  });
+
+  it("rejects a malformed group token before any lookup", async () => {
+    const res = await collection.POST(
+      request("POST", "/api/automations", {
+        name: "Prueba",
+        ...DEFINITION,
+        conditions: [{ field: "merchant_category_code", values: ["group:No Existe"] }],
+      })
+    );
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).field).toBe("conditions[0].values[0]");
+    expect(helpers.createAutomation).not.toHaveBeenCalled();
+  });
+});
+
 describe("PATCH /api/automations/[id]", () => {
   it("passes the patch with recompute on by default", async () => {
     helpers.updateAutomation.mockResolvedValue({ ok: true, automation: { id: ID }, changed: 0 });

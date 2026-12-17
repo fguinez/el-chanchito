@@ -152,6 +152,18 @@ class TestDefinitionValidation:
             ("all", [{"field": "merchant_category_code", "values": ["581"]}], _label("X")),
             ("all", [{"field": "merchant_category_code", "values": [5812]}], _label("X")),
             ("all", [{"field": "merchant_category_code", "values": ["58a2"]}], _label("X")),
+            ("all", [{"field": "merchant_category_code", "values": ["group:"]}], _label("X")),
+            (
+                "all",
+                [{"field": "merchant_category_code", "values": ["group:Restaurantes"]}],
+                _label("X"),
+            ),
+            ("all", [{"field": "merchant_category_code", "values": ["grupo:otros"]}], _label("X")),
+            (
+                "all",
+                [{"field": "merchant_category_code", "values": ["group:no-existe"]}],
+                _label("X"),
+            ),
             ("all", [{"field": "product", "values": []}], _label("X")),
             (
                 "all",
@@ -189,6 +201,7 @@ class TestDefinitionValidation:
                 {"field": "weekday", "values": [1, 7]},
                 {"field": "location", "subfield": "city", "op": "contains", "value": "Ciudad"},
                 {"field": "merchant_category_code", "values": ["5812", "0742"]},
+                {"field": "merchant_category_code", "values": ["group:juegos-de-azar", "5999"]},
                 {"field": "category", "op": "is_empty"},
                 {"field": "category", "op": "in", "values": [str(category)]},
             ],
@@ -381,7 +394,7 @@ class TestLocationAndCategoryConditions:
 
 
 class TestMerchantCategoryCondition:
-    """V055: the row's MCC is one of the listed codes; no code, no match."""
+    """V055, V059: the row's MCC or its rubro group is listed; no code, no match."""
 
     def test_matches_a_listed_code_only(self, db_conn, product):
         condition = {"field": "merchant_category_code", "values": ["5812", "5814"]}
@@ -406,6 +419,41 @@ class TestMerchantCategoryCondition:
         db_conn.execute("SELECT recompute_automations(ARRAY[%s]::uuid[])", (row["id"],))
 
         assert _row(db_conn, row["id"])["auto_description"] == "Comida"
+
+    def test_a_group_matches_its_codes_and_range_defaults(self, db_conn, product):
+        _automation(
+            db_conn,
+            [{"field": "merchant_category_code", "values": ["group:viajes", "5999"]}],
+            _label("Viaje"),
+        )
+
+        for code in ("7011", "3005", "5999"):
+            assert _txn(db_conn, product, merchant_category_code=code)["auto_description"] == (
+                "Viaje"
+            )
+        assert _txn(db_conn, product, merchant_category_code="5411")["auto_description"] is None
+        assert _txn(db_conn, product)["auto_description"] is None
+
+    def test_otros_covers_unlisted_codes(self, db_conn, product):
+        _automation(
+            db_conn, [{"field": "merchant_category_code", "values": ["group:otros"]}], _label("O")
+        )
+
+        assert _txn(db_conn, product, merchant_category_code="0001")["auto_description"] == "O"
+
+    def test_an_edit_to_an_unknown_group_is_rejected(self, db_conn):
+        automation_id = _automation(
+            db_conn, [{"field": "merchant_category_code", "values": ["5812"]}], _label("X")
+        )
+
+        with pytest.raises(psycopg.errors.CheckViolation, match="group:no-existe"):
+            db_conn.execute(
+                "UPDATE automations SET conditions = %s WHERE id = %s",
+                (
+                    Jsonb([{"field": "merchant_category_code", "values": ["group:no-existe"]}]),
+                    automation_id,
+                ),
+            )
 
 
 class TestMatchMode:

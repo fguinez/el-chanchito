@@ -8,6 +8,7 @@ import { z } from "zod";
 import { PRODUCT_KINDS } from "@chanchito/product-model";
 import { AUTOMATION_MATCH_MODES, AUTOMATION_PRESETS } from "@/lib/db/schema";
 import { searchQuerySchema } from "@/lib/api/schemas";
+import { MCC_GROUP_TOKEN_PATTERN } from "@/lib/merchant-category";
 
 export { AUTOMATION_MATCH_MODES, AUTOMATION_PRESETS } from "@/lib/db/schema";
 export type { AutomationMatchMode, AutomationPreset } from "@/lib/db/schema";
@@ -145,10 +146,14 @@ const dayOfMonth = z.int().min(1).max(31);
 
 /** An ISO 18245 merchant category code: exactly four digits (V055). */
 export const MCC_PATTERN = /^\d{4}$/;
-const merchantCategoryCode = z
+/** A rubro condition value: a code or a "group:<slug>" token (V059). Whether
+ *  the group exists is checked against the database (checkReferences). */
+const merchantCategoryValue = z
   .string()
   .trim()
-  .regex(MCC_PATTERN, { error: "Expected a 4-digit merchant category code" });
+  .refine((v) => MCC_PATTERN.test(v) || MCC_GROUP_TOKEN_PATTERN.test(v), {
+    error: "Expected a 4-digit merchant category code or a rubro group",
+  });
 
 /** A WGS84 coordinate within ±`bound` degrees, rounded as the columns store it. */
 function coordinate(bound: number) {
@@ -324,11 +329,12 @@ export const locationConditionSchema = z.discriminatedUnion("op", [
   locationNearConditionSchema,
 ]);
 
-/** The row's merchant category code is one of `values` (V055); a row whose
- *  source reported no code never matches. */
+/** The row's merchant category code, or its rubro group as "group:<slug>",
+ *  is one of `values` (V055, V059); a row whose source reported no code
+ *  never matches. */
 export const merchantCategoryCodeConditionSchema = z.object({
   field: z.literal("merchant_category_code"),
-  values: list(merchantCategoryCode),
+  values: list(merchantCategoryValue),
 });
 
 export const categoryConditionSchema = z.discriminatedUnion("op", [
