@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS merchant_category_groups (
     name text NOT NULL CHECK (btrim(name) <> ''),
     color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'),
     icon text CHECK (icon ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
-    sort_order integer NOT NULL UNIQUE
+    -- Deferred so one upsert can swap two groups' order.
+    sort_order integer NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED
 );
 
 COMMENT ON TABLE merchant_category_groups IS
