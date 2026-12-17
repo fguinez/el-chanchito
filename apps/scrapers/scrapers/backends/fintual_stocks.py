@@ -363,13 +363,9 @@ WARRANT_FEE = MovementType("wfee", "Comisión ejercicio de warrant", -1, False)
 @dataclass(frozen=True)
 class LedgerEntry:
     """One movement of the USD wallet. `amount` is the raw USD figure, in
-    cents; the signed amounts each product sees follow from `type`.
-
-    `original` is the other currency's side of a deposit or withdrawal (the
-    pesos sent or received, unsigned), None when the row doesn't report it.
-    `posted` is the day Fintual recorded a dated movement, set only when it
-    is after `day`. Neither is identity.
-    """
+    cents; the signed amounts each product sees follow from `type`. `original`
+    is a deposit's or withdrawal's unsigned peso side, `posted` a later
+    booking day; neither is identity."""
 
     type: MovementType
     source_id: str
@@ -683,10 +679,8 @@ def ledger_to_transactions(entries: list[LedgerEntry]) -> list[ScrapedTransactio
     """Each entry's wallet row, plus its mirror row on the stock position.
 
     The two legs carry their own external ids (`fintual_wallet_<tag>_<id>`,
-    `fintual_stock_<tag>_<id>`): ids are unique across a whole batch. A
-    deposit's or withdrawal's pesos are its `original_amount`, signed like the
-    wallet's amount (only the wallet has a row for them); `posted` is both
-    legs' `accounting_date`.
+    `fintual_stock_<tag>_<id>`): ids are unique across a whole batch. Pesos
+    go on the wallet row only, signed like its amount.
     """
     transactions: list[ScrapedTransaction] = []
     for entry in entries:
