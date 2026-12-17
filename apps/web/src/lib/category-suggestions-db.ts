@@ -46,9 +46,16 @@ const isTarget = and(
   not(transactions.isManuallyCategorized)
 );
 
-const rubroGroup = sql<
-  string | null
->`merchant_category_group(${transactions.merchantCategoryCode})`;
+/** The rubro of a group of target rows with one description: its MCC when
+ *  that is the only code among them and at least half of them carry it, so a
+ *  few coded rows never speak for a mostly uncoded or mixed group. */
+const groupRubroCode = sql`CASE WHEN count(DISTINCT ${transactions.merchantCategoryCode}) = 1
+  AND 2 * count(${transactions.merchantCategoryCode}) >= count(*)
+  THEN min(${transactions.merchantCategoryCode}) END`;
+const groupRubroColumns = {
+  merchantCategoryCode: sql<string | null>`${groupRubroCode}`,
+  merchantCategoryGroup: sql<string | null>`merchant_category_group(${groupRubroCode})`,
+};
 
 export interface SuggestionContext {
   index: HistoryIndex;
@@ -79,7 +86,9 @@ export async function loadSuggestionContext(): Promise<SuggestionContext> {
         codeLabel: sql<
           string | null
         >`merchant_category_label(${transactions.merchantCategoryCode})`,
-        groupSlug: rubroGroup,
+        groupSlug: sql<
+          string | null
+        >`merchant_category_group(${transactions.merchantCategoryCode})`,
         categoryId: transactions.categoryId,
         count: sql<number>`count(*)::int`,
       })
@@ -180,13 +189,7 @@ export async function listCategorySuggestions(): Promise<CategorySuggestionGroup
         count: sql<number>`count(*)::int`,
         latestDate: sql<string>`max(${transactions.transactionDate})::text`,
         sampleTransactionId: sql<string>`(array_agg(${transactions.id} ORDER BY ${transactions.transactionDate} DESC, ${transactions.id}))[1]::text`,
-        // The group's most common MCC (mode() skips NULLs) and its group.
-        merchantCategoryCode: sql<
-          string | null
-        >`mode() WITHIN GROUP (ORDER BY ${transactions.merchantCategoryCode})`,
-        merchantCategoryGroup: sql<
-          string | null
-        >`merchant_category_group(mode() WITHIN GROUP (ORDER BY ${transactions.merchantCategoryCode}))`,
+        ...groupRubroColumns,
       })
       .from(transactions)
       .where(and(isTarget, sql`${descriptionKey} <> ''`))
@@ -228,8 +231,6 @@ export async function suggestionForTransaction(
       description: transactions.description,
       categoryId: transactions.categoryId,
       isManuallyCategorized: transactions.isManuallyCategorized,
-      merchantCategoryCode: transactions.merchantCategoryCode,
-      merchantCategoryGroup: rubroGroup,
     })
     .from(transactions)
     .where(and(eq(transactions.id, transactionId), notDeleted))
@@ -238,12 +239,19 @@ export async function suggestionForTransaction(
   if (txn.categoryId !== null || txn.isManuallyCategorized) {
     return { ok: true, suggestion: null };
   }
-  const context = await loadSuggestionContext();
+  // The rubro of the row's description group, as the Categorías list sees it.
+  const [context, [rubro]] = await Promise.all([
+    loadSuggestionContext(),
+    db
+      .select(groupRubroColumns)
+      .from(transactions)
+      .where(and(isTarget, sql`${descriptionKey} = lower(btrim(${txn.description}))`)),
+  ]);
   return {
     ok: true,
     suggestion: suggestionFor(
       txn.description,
-      { code: txn.merchantCategoryCode, groupSlug: txn.merchantCategoryGroup },
+      { code: rubro?.merchantCategoryCode ?? null, groupSlug: rubro?.merchantCategoryGroup ?? null },
       context
     ),
   };

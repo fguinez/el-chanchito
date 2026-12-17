@@ -177,6 +177,33 @@ describe.skipIf(!ADMIN_URL)("category suggestions (real PostgreSQL)", () => {
     expect(outcome).toEqual({ ok: true, suggestion: expected });
   });
 
+  it("gives an uncoded row the rubro its description group mostly carries", async () => {
+    await restaurantHistory(food);
+    await txn("LIBRERIA INVENTADA", { mcc: "5812" });
+    const uncoded = await txn("LIBRERIA INVENTADA");
+
+    const groups = await lib.listCategorySuggestions();
+    const outcome = await lib.suggestionForTransaction(uncoded);
+
+    expect(groups).toEqual([expect.objectContaining({ categoryId: food, count: 2 })]);
+    expect(outcome).toMatchObject({ ok: true, suggestion: { categoryId: food, source: "rubro" } });
+  });
+
+  it.each([
+    ["a few coded rows in a mostly uncoded group", [null, null, "5812"]],
+    ["a group with mixed codes", ["5812", "5411"]],
+  ])("ignores the rubro of %s", async (_label, codes) => {
+    await restaurantHistory(food);
+    const ids = [];
+    for (const mcc of codes) ids.push(await txn("LIBRERIA INVENTADA", { mcc: mcc ?? undefined }));
+
+    const groups = await lib.listCategorySuggestions();
+    const outcome = await lib.suggestionForTransaction(ids[ids.length - 1]);
+
+    expect(groups).toEqual([]);
+    expect(outcome).toEqual({ ok: true, suggestion: null });
+  });
+
   it("prefers a confident description over the rubro", async () => {
     await restaurantHistory(food);
     await txn("COMERCIO EJEMPLO SPA 1234", { categoryId: other });
