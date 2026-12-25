@@ -1,10 +1,10 @@
 "use client";
 
-// "Gastos por categoría" on the product and institution pages: the scope's
+// "Gastos por categoría" (or by rubro) on the product and institution pages: the scope's
 // spending per category over the card's time window, as a donut or as monthly
 // stacked bars (GET /api/categories/spend). A product keeps its own currency;
 // an institution's products are summed in CLP. A slice, legend row or bar
-// segment opens Gastos filtered to that category within the same scope.
+// segment opens Gastos filtered to that category or rubro within the same scope.
 
 import { useState } from "react";
 import {
@@ -21,7 +21,11 @@ import { rangeDayWindow, type XAxisRange } from "@/components/charts/x-axis-rang
 import { CategoryDonut } from "@/components/charts/category-donut";
 import { CategoryStackedBars } from "@/components/charts/category-stacked-bars";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
-import { categoryExpensesHref, monthWindow } from "@/lib/category-spend";
+import {
+  RubroCoverageNote,
+  SpendDimensionToggle,
+} from "@/components/charts/spend-dimension";
+import { monthWindow, spendExpensesHref, type SpendDimension } from "@/lib/category-spend";
 import { cn } from "@/lib/utils";
 
 type View = "total" | "month";
@@ -34,6 +38,7 @@ const INITIAL_RANGE: XAxisRange = { kind: "days", days: 90 };
 export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
   const [range, setRange] = useState<XAxisRange>(INITIAL_RANGE);
   const [view, setView] = useState<View>("total");
+  const [dimension, setDimension] = useState<SpendDimension>("category");
 
   // The control offers no "Todo", so every range it sets has a day window.
   const { from, to } = rangeDayWindow(range) ?? rangeDayWindow(INITIAL_RANGE)!;
@@ -44,30 +49,34 @@ export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
   const params = new URLSearchParams({ from, to, groupBy: "month" });
   if (scopeParams.productId) params.set("productId", scopeParams.productId);
   if (scopeParams.institution) params.set("institution", scopeParams.institution);
+  if (dimension === "rubro") params.set("dimension", dimension);
   const query = params.toString();
   const { data, error, stale } = useCategorySpend(query, 0, { keepPrevious: true });
 
-  const hrefFor = (categoryId: string | null) =>
-    categoryExpensesHref({ categoryId, from, to, ...scopeParams });
+  // While another dimension loads, the chart still shows the last one.
+  const shownDimension = data?.dimension ?? dimension;
+  const hrefFor = (key: string | null) =>
+    spendExpensesHref(shownDimension, key, { from, to, ...scopeParams });
   // A bar segment narrows to its month, kept inside the card's window.
-  const monthHrefFor = (categoryId: string | null, month: string) => {
+  const monthHrefFor = (key: string | null, month: string) => {
     const bounds = monthWindow(month);
-    return categoryExpensesHref({
-      categoryId,
+    return spendExpensesHref(shownDimension, key, {
       from: bounds.from < from ? from : bounds.from,
       to: bounds.to > to ? to : bounds.to,
       ...scopeParams,
     });
   };
 
+  const noun = dimension === "rubro" ? "rubro" : "categoría";
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Gastos por categoría</CardTitle>
+        <CardTitle>Gastos por {noun}</CardTitle>
         <CardDescription>
           {"productId" in scope
-            ? "Lo gastado con este producto en cada categoría, sin transferencias internas"
-            : "Lo gastado con los productos de esta institución en cada categoría, en CLP y sin transferencias internas"}
+            ? `Lo gastado con este producto en cada ${noun}, sin transferencias internas`
+            : `Lo gastado con los productos de esta institución en cada ${noun}, en CLP y sin transferencias internas`}
         </CardDescription>
         <CardAction className="flex flex-wrap items-center justify-end gap-2">
           <div className="flex items-center gap-2 text-xs" role="group" aria-label="Vista">
@@ -100,9 +109,14 @@ export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
         aria-busy={stale}
         className={cn("transition-opacity duration-200", stale && "opacity-60")}
       >
+        <SpendDimensionToggle
+          value={dimension}
+          onChange={setDimension}
+          available={data?.hasRubro ?? false}
+        />
         {error ? (
           <p className="text-sm text-muted-foreground">
-            No se pudieron cargar los gastos por categoría.
+            No se pudieron cargar los gastos.
           </p>
         ) : !data ? (
           <p className="text-sm text-muted-foreground">Cargando...</p>
@@ -120,6 +134,7 @@ export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
             hrefFor={monthHrefFor}
           />
         )}
+        {data && <RubroCoverageNote data={data} />}
         {data && data.unconvertedCount > 0 && (
           <p className="mt-3 text-xs text-muted-foreground">
             {data.unconvertedCount === 1
