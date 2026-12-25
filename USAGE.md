@@ -1514,8 +1514,9 @@ above to reach it from elsewhere.
 Both app containers run in Chile's timezone, so monitors and the net-worth
 history split days at midnight in Chile. Set `TZ` (an IANA name such as
 `America/Punta_Arenas`) in `.env` to change it; a `TZ` exported in your shell
-wins. After updating from a version without this setting, `make up` recreates
-the containers with it.
+wins, and a value that is not an IANA name stops the scrapers from starting.
+After updating from a version without this setting, `make up` recreates the
+containers with it.
 
 `docker compose ps` shows the `scrapers` service as `unhealthy` when its
 scheduler has stopped running jobs (its `/health` endpoint answers `503`).

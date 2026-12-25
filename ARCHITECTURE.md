@@ -2260,23 +2260,27 @@ test launches one.
 
 ## Calendar days
 
-A day is Chile's calendar day, never the UTC one: at 22:30 in Santiago UTC is
+A day means Chile's calendar day, not the UTC one: at 22:30 in Santiago UTC is
 already on the next day, and at a month end in the next budget month.
 
-- **Scrapers** convert explicitly to `America/Santiago`, so the process
-  timezone does not matter. Fintual's daily price bars are the one exception
-  (their trading day is the bar's UTC date).
+- **Scrapers** convert real timestamps explicitly to `America/Santiago`, so the
+  process timezone does not matter; a date the source prints is taken as is.
+  Fintual's daily price bars are the one exception (their trading day is the
+  bar's UTC date).
 - **Dashboard, in the browser**: form defaults use `formatLocalDate`
-  (`lib/monitors/dates.ts`), the device's own calendar day.
-- **Dashboard, on the server**: monitor evaluation, history replay and the
-  wealth series read local date parts, so they follow the process timezone
+  (`lib/monitors/dates.ts`), the device's own calendar day (Chile's, unless the
+  device is set to another timezone).
+- **Dashboard, on the server**: monitor evaluation, history replay, the
+  wealth series, transfer suggestions and the default month of the adjustment
+  candidates read local date parts, so they follow the process timezone
   (exchange-rate staleness and card billing do not: they use `santiagoDay`).
   Compose sets `TZ` to `America/Santiago` on `web` and `scrapers`, since both
-  images default to UTC; a host run (`make dev`) uses the machine's timezone.
+  images default to UTC; a host run (`make dev`) uses the machine's timezone
+  unless `TZ` is set.
 
 | Var | Service | Meaning |
 |---|---|---|
-| `TZ` | web, scrapers | Process timezone in Compose (default `America/Santiago`), an IANA name |
+| `TZ` | web, scrapers | Process timezone in Compose (default `America/Santiago`). Must be an IANA name: with another value the scraper scheduler does not start and Node falls back to UTC |
 
 ## Monorepo Structure
 
