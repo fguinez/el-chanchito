@@ -1782,6 +1782,32 @@ millisecond, the precision its JSON carries. On Gastos, "Cargar más" appends on
 page of 50, and an edit reloads as many rows as are on screen, in several
 requests when they are 500 or more.
 
+### Recurring charges
+
+`GET /api/recurring-charges` detects subscriptions and bills on every read;
+nothing is stored. `lib/recurring-charges-db.ts` loads about 15 months of
+transactions of cash and card products, and the pure `lib/recurring-charges.ts`
+groups them by `normalizeDescription`, product and currency.
+
+- **Series**: the whole group must be one monthly charge; else it splits into
+  clearly different amounts that explain at least 80% of it (two plans of one
+  merchant); else only an identical amount repeated four times counts (a plan
+  behind a gateway). Prices compare in `original_currency` when known.
+- **Left out**: texts that name or count instalments, cash withdrawals, card
+  payments, and charges a refund of the same amount gave back.
+- **Missing**: claimed only when the product's data covers the expected day plus
+  `MISSING_MARGIN_DAYS`. Scraped rows are covered up to the institution's last
+  `success` run (`partial` does not count) or the product's `balance_as_of`,
+  whichever is earlier; typed or imported rows, up to the last such transaction.
+  Pending, internal-transfer and hand-deleted rows are no evidence of a series
+  but do prove an arrival.
+- **Presupuesto**: items match by name, and by amount when the name matches
+  only in part. There is no stored link, so renaming an item to something
+  unrelated loses the match.
+
+`recurring-charges-accuracy.test.ts` measures precision and recall on a seeded
+set of invented histories (`RECURRING_REPORT=1` prints them per kind).
+
 ### Card billing status (V044)
 
 A credit card movement is either still "por facturar" or already billed on a
@@ -2298,7 +2324,7 @@ el-chanchito/
 │   │   │   │   │   ├── monitors/     # Monitores (list, new, [id], [id]/edit + variaciones)
 │   │   │   │   │   ├── history/      # Historial
 │   │   │   │   │   ├── institutions/ # Instituciones, [institution], [product]
-│   │   │   │   │   ├── expenses/     # Gastos + CSV import
+│   │   │   │   │   ├── expenses/     # Gastos + CSV import, by category, by rubro, recurring
 │   │   │   │   │   ├── categories/   # Categorías (categories, spend, suggestions)
 │   │   │   │   │   ├── automations/  # Automatizaciones (aliases/ redirects here)
 │   │   │   │   │   ├── budget/       # Presupuesto (fixed/ redirects here)
