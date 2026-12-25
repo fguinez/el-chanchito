@@ -980,12 +980,14 @@ The result line counts the rows added (**Importados**), the ones already stored
 (**Duplicados**) and the invalid ones (**Omitidos**). A row is a duplicate when an
 earlier import into the same institution had the same date, description and
 amount, even if you edited or deleted it since, so importing a file twice adds
-nothing. Identical rows within one file are all kept.
+nothing (unless you moved a row to another product: its original comes back).
+Identical rows within one file are all kept.
 
 Imports made before migration V061 could store only one of several same-day rows
 whose descriptions start alike. Import those files again to add the missing
-rows. If you had changed the amount of an imported row, its original comes back
-as a new row; delete it.
+rows. Two kinds of row come back as a second copy, which you can delete: rows
+whose amount you had changed, and rows whose quoted description contained the
+separator (`"COMERCIO, SINTETICO"`), which used to be stored cut at it.
 
 ## Categories
 

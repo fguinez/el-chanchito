@@ -13,9 +13,11 @@
 -- The key must come from the values in the file, not from later edits:
 --   * date: read back from the old key, which always holds it whole, so a row
 --     whose date was edited still gets its original key;
---   * description: an imported row's `description` is never edited (V034). The
+--   * description: the stored one, which edits have left alone since V034. The
 --     old parser kept the doubled quotes of an escaped quote and the new one
---     does not, hence the replace();
+--     does not, hence the replace(). A description the old parser cut at a
+--     separator inside quotes was never stored whole, so it keeps the cut
+--     text's key and importing its file again adds the whole one;
 --   * amount: only the current one is known. When the old key shows that it
 --     changed (a short description leaves room for part of the amount), the row
 --     keeps its old key. Otherwise the row gets the key of its current amount,

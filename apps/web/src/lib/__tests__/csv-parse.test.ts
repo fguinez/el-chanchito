@@ -62,6 +62,13 @@ describe("splitCsvRows", () => {
     ]);
   });
 
+  it("splits lines that are quoted as a whole", () => {
+    expect(splitCsvRows('"Glosa;Monto"\n"COMERCIO;1"')).toEqual([
+      ["Glosa", "Monto"],
+      ["COMERCIO", "1"],
+    ]);
+  });
+
   it.each([["Fecha;Monto"], ['"Fecha";"Monto"']])("drops a BOM before %s", (header) => {
     expect(splitCsvRows(`\uFEFF${header}\n05/03/2026;1`)[0]).toEqual(["Fecha", "Monto"]);
   });
@@ -84,6 +91,11 @@ describe("detectColumns", () => {
   it.each<[string, string[], ColumnMapping]>([
     ["Spanish headers", ["Fecha", "Glosa", "Monto"], dateDescAmount],
     ["accented headers", ["Día", "Descripción", "Monto"], dateDescAmount],
+    [
+      "an unaccented match before an accented one",
+      ["Fecha", "Detalle", "Monto", "Descripción", "Día"],
+      dateDescAmount,
+    ],
     ["any case", ["DATE", "Description", "AMOUNT"], dateDescAmount],
     [
       "the leftmost matching header",

@@ -41,9 +41,12 @@ const QUOTED_CELL: Record<string, RegExp> = {
   ",": /"((?:[^"]|"")*)"(?=,|$)/y,
 };
 
+/** A cell read as plain text: trimmed, minus a quote at either end. */
+const plainCell = (cell: string) => cell.replace(/^"|"$/g, "").trim();
+
 /** Splits one line into trimmed cells. A cell whose quotes do not close is read
- *  as plain text up to the next separator, minus a quote at either end, so a
- *  stray quote never swallows the cells after it. */
+ *  as plain text up to the next separator, so a stray quote never swallows the
+ *  cells after it; a line quoted as a whole is split at every separator. */
 function splitLine(line: string, sep: string): string[] {
   const cells: string[] = [];
   let pos = 0;
@@ -58,10 +61,10 @@ function splitLine(line: string, sep: string): string[] {
     }
     const next = line.indexOf(sep, pos);
     const end = next === -1 ? line.length : next;
-    cells.push(line.slice(pos, end).replace(/^"|"$/g, "").trim());
+    cells.push(plainCell(line.slice(pos, end)));
     pos = end + 1;
   }
-  return cells;
+  return cells.length === 1 ? line.split(sep).map(plainCell) : cells;
 }
 
 /**
@@ -81,13 +84,18 @@ export function splitCsvRows(text: string): string[][] {
   return lines.map((line) => splitLine(line, sep));
 }
 
-/** Maps each field to the first header matching its keywords (ignoring case
- *  and accents), falling back to DEFAULT_MAPPING. */
+/** Maps each field to the first header matching its keywords (ignoring
+ *  case), else to the first that does without its accents, else falls back to
+ *  DEFAULT_MAPPING. Exact spellings go first so that a file with both "Detalle"
+ *  and "Descripción" keeps the column, and so the keys, it always had. */
 export function detectColumns(headers: string[]): ColumnMapping {
-  const h = headers.map(normalizeSearchText);
+  const spellings = [headers.map((c) => c.toLowerCase()), headers.map(normalizeSearchText)];
   const find = (field: keyof ColumnMapping) => {
-    const idx = h.findIndex((c) => HEADER_KEYWORDS[field].includes(c));
-    return idx >= 0 ? idx : DEFAULT_MAPPING[field];
+    for (const h of spellings) {
+      const idx = h.findIndex((c) => HEADER_KEYWORDS[field].includes(c));
+      if (idx >= 0) return idx;
+    }
+    return DEFAULT_MAPPING[field];
   };
   return {
     description: find("description"),
