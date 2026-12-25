@@ -58,8 +58,10 @@ import {
   RubroFilter,
   useMerchantCategoryCatalog,
 } from "@/components/transactions/rubro-filter";
+import { SpendBreakdownNote } from "@/components/charts/spend-breakdown";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
+  isNetOfRefunds,
   spendKey,
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
@@ -74,6 +76,7 @@ import {
 /** The currency the CLP-only manual form and totals work in. */
 const CLP = "CLP";
 const NO_RUBROS: readonly string[] = [];
+const REASONS = new Intl.ListFormat("es", { type: "conjunction" });
 
 interface Transaction {
   id: string;
@@ -514,6 +517,21 @@ function ExpensesView() {
     [categoryName]
   );
 
+  // The chart is net, whole-period and converted; the cards are none of those.
+  const chart = spend.stale ? null : spend.data;
+  const chartDiffers = [
+    chart && isNetOfRefunds(chart) && "descuenta las devoluciones",
+    filters[shownDimension] &&
+      (shownDimension === "rubro"
+        ? "muestra todos los rubros"
+        : "muestra todas las categorías"),
+    hasMore && "suma también las transacciones que faltan por cargar",
+    chart?.convertedExpenses && chart.currency === CLP
+      ? "convierte a pesos los gastos en otras monedas"
+      : otherCurrencyCount > 0 && chart?.currency !== CLP && `está en ${chart?.currency}`,
+    shownSearch && "no aplica la búsqueda",
+  ].filter((reason): reason is string => Boolean(reason));
+
   const listEmpty = transactions.length === 0;
   const { sorted, sort, toggleSort } = useSortableData(transactions, getValue);
   // Bridge the generic header's string key to our typed key union.
@@ -560,6 +578,13 @@ function ExpensesView() {
           {internalTransferCount === 1
             ? "1 transferencia interna no se suma a estos totales."
             : `${internalTransferCount} transferencias internas no se suman a estos totales.`}
+        </p>
+      )}
+      {rowsShown && chart && chartDiffers.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Gastos e Ingresos son montos brutos de la lista. El gráfico por{" "}
+          {shownDimension === "rubro" ? "rubro" : "categoría"}, en cambio,{" "}
+          {REASONS.format(chartDiffers)}.
         </p>
       )}
 
@@ -716,7 +741,8 @@ function ExpensesView() {
             {dimension === "rubro"
               ? `rubro${filters.category ? " dentro de la categoría elegida" : ""}`
               : `categoría${filters.rubro ? " dentro de los rubros elegidos" : ""}`}
-            , en {spend.data?.currency ?? CLP} y sin transferencias internas.
+            , en {spend.data?.currency ?? CLP} y sin transferencias internas
+            {!hasWindow && ", según el mes asignado a cada transacción"}.
             Elige {dimension === "rubro" ? "un rubro" : "una categoría"} para
             filtrar la lista.
           </CardDescription>
@@ -748,6 +774,12 @@ function ExpensesView() {
                 selectedId={
                   selectedKey === UNCATEGORIZED_PARAM ? null : selectedKey
                 }
+                net={isNetOfRefunds(spend.data)}
+              />
+              <SpendBreakdownNote
+                parts={[spend.data]}
+                dimension={shownDimension}
+                currency={spend.data.currency}
               />
               <RubroCoverageNote data={spend.data} />
               {spend.data.unconvertedCount > 0 && (

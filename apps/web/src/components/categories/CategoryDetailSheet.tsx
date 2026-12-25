@@ -45,6 +45,7 @@ import {
   CategoryStackedBars,
   formatSpendMonth,
 } from "@/components/charts/category-stacked-bars";
+import { ConvertedNote } from "@/components/charts/spend-breakdown";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import { useSelectedTransaction } from "@/components/transactions/use-selected-transaction";
 import { hrefWithSearchParam } from "@/lib/transaction-selection";
@@ -629,6 +630,9 @@ export function SpendDetail({
             data={totals.data ?? null}
             hasIncome={Boolean(hasIncome)}
             net={periodNet}
+            unassigned={
+              subjectKey === null ? { category: "categoría", rubro: "rubro" }[dimension] : null
+            }
           />
         </section>
 
@@ -980,13 +984,16 @@ function PeriodTotals({
   data,
   hasIncome,
   net,
+  unassigned,
 }: {
   label: string;
   currency: string;
   error: boolean;
-  data: SpendFlows | null;
+  data: CategorySpendResponse | null;
   hasIncome: boolean;
   net: number;
+  /** What the rows of "Sin categoría" or "Sin rubro" lack; null for a real one. */
+  unassigned: string | null;
 }) {
   const tile = (title: string, value: string, className?: string) => (
     <div className="flex items-center justify-between gap-2 rounded-md border p-2 sm:block">
@@ -1013,6 +1020,17 @@ function PeriodTotals({
               net < 0 ? "text-green-600" : undefined
             )}
         </div>
+      )}
+      {data?.convertedExpenses && (
+        <p className="text-xs text-muted-foreground">
+          <ConvertedNote amount={data.convertedExpenses} />
+        </p>
+      )}
+      {data && unassigned && data.income > 0 && (
+        <p className="text-xs text-muted-foreground">
+          En «Sin {unassigned}», los totales de las tablas y los gráficos son brutos: no
+          descuentan estos ingresos.
+        </p>
       )}
     </div>
   );

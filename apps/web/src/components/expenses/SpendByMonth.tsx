@@ -31,6 +31,7 @@ import {
   CategoryStackedBars,
   formatSpendMonth,
 } from "@/components/charts/category-stacked-bars";
+import { SpendBreakdownNote } from "@/components/charts/spend-breakdown";
 import { RubroCoverageNote } from "@/components/charts/spend-dimension";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
@@ -124,8 +125,9 @@ export function SpendByMonth({
     <div className="space-y-6">
       <div className="max-w-2xl">
         <p className="text-sm text-muted-foreground">
-          Gasto mensual por {texts.noun} en CLP, sin transferencias internas. Elige
-          una barra o un monto para ver sus transacciones.
+          Gasto mensual por {texts.noun} en CLP, según la fecha de cada transacción y
+          sin transferencias internas. Elige una barra o un monto para ver sus
+          transacciones.
           {rubro && " Los rubros son una clasificación estándar de la red de tarjetas."}
         </p>
         {rubro && groups && (
@@ -268,6 +270,14 @@ export function SpendByMonth({
                 </TableRow>
               </TableFooter>
             </Table>
+          )}
+          {matrix && spend.data && (
+            <SpendBreakdownNote
+              parts={shownGroups}
+              dimension={dimension}
+              currency={spend.data.currency}
+              byMonth
+            />
           )}
         </CardContent>
       </Card>

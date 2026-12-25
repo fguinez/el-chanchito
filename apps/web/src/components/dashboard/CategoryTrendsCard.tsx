@@ -18,12 +18,15 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
+import { SpendBreakdownNote } from "@/components/charts/spend-breakdown";
 import {
   RubroCoverageNote,
   SpendDimensionToggle,
 } from "@/components/charts/spend-dimension";
 import {
+  REFUNDED_MESSAGE,
   categoryDetailHref,
+  isNetOfRefunds,
   rubroDetailHref,
   type SpendDimension,
 } from "@/lib/category-spend";
@@ -70,7 +73,8 @@ export function CategoryTrendsCard() {
         </CardTitle>
         <CardDescription>
           {rubro ? `Los ${TOP_COUNT} rubros` : `Las ${TOP_COUNT} categorías`} con más gasto este mes, contra los
-          mismos días del mes anterior (CLP, sin transferencias internas).
+          mismos días del mes anterior (CLP, sin
+          transferencias internas y con las devoluciones descontadas).
         </CardDescription>
         <CardAction>
           <Button asChild variant="outline" size="sm">
@@ -99,7 +103,9 @@ export function CategoryTrendsCard() {
           <p className="text-sm text-muted-foreground">Cargando...</p>
         ) : top.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Todavía no hay gastos este mes.
+            {current.data && isNetOfRefunds(current.data)
+              ? REFUNDED_MESSAGE
+              : "Todavía no hay gastos este mes."}
           </p>
         ) : (
           <ol className="space-y-0.5 text-sm">
@@ -138,7 +144,16 @@ export function CategoryTrendsCard() {
             ))}
           </ol>
         )}
-        {top && current.data && <RubroCoverageNote data={current.data} />}
+        {top && current.data && (
+          <>
+            <SpendBreakdownNote
+              parts={[current.data]}
+              dimension={current.data.dimension}
+              currency={current.data.currency}
+            />
+            <RubroCoverageNote data={current.data} />
+          </>
+        )}
       </CardContent>
     </Card>
   );

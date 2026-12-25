@@ -21,11 +21,17 @@ import { rangeDayWindow, type XAxisRange } from "@/components/charts/x-axis-rang
 import { CategoryDonut } from "@/components/charts/category-donut";
 import { CategoryStackedBars } from "@/components/charts/category-stacked-bars";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
+import { SpendBreakdownNote } from "@/components/charts/spend-breakdown";
 import {
   RubroCoverageNote,
   SpendDimensionToggle,
 } from "@/components/charts/spend-dimension";
-import { monthWindow, spendExpensesHref, type SpendDimension } from "@/lib/category-spend";
+import {
+  isNetOfRefunds,
+  monthWindow,
+  spendExpensesHref,
+  type SpendDimension,
+} from "@/lib/category-spend";
 import { cn } from "@/lib/utils";
 
 type View = "total" | "month";
@@ -126,12 +132,21 @@ export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
             total={data.total}
             currency={data.currency}
             hrefFor={hrefFor}
+            net={isNetOfRefunds(data)}
           />
         ) : (
           <CategoryStackedBars
             groups={data.groups ?? []}
             currency={data.currency}
             hrefFor={monthHrefFor}
+          />
+        )}
+        {data && (
+          <SpendBreakdownNote
+            parts={view === "total" ? [data] : (data.groups ?? [])}
+            dimension={shownDimension}
+            currency={data.currency}
+            byMonth={view === "month"}
           />
         )}
         {data && <RubroCoverageNote data={data} />}
