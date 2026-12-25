@@ -18,8 +18,9 @@ import logging
 import os
 import time
 from collections.abc import AsyncIterator
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -58,6 +59,8 @@ FAILED_STATES = frozenset({"anulled", "annulled", "rejected", "cancelled", "canc
 # Only "confirmed" has landed; any other state is imported as pending.
 SETTLED_STATE = "confirmed"
 KNOWN_PENDING_STATES = frozenset({"pending_confirmation", "pending", "retained"})
+# Buda stamps movements in UTC; the user's calendar day is Chile's.
+LOCAL_TZ = ZoneInfo("America/Santiago")
 
 
 def _check(resp: httpx.Response, path: str) -> None:
@@ -70,6 +73,22 @@ def _check(resp: httpx.Response, path: str) -> None:
     if status in (401, 403):
         raise LoginError(f"Buda rejected the API key (HTTP {status})", location=location)
     raise UpstreamError(f"Buda answered HTTP {status}", location=location)
+
+
+def _movement_date(created: str) -> date:
+    """The Santiago calendar date of a movement's ISO timestamp.
+
+    Converted before taking the date, or an evening movement in UTC lands on
+    the next day. A timestamp without an offset is read as UTC; a missing or
+    unreadable one falls back to today in Santiago.
+    """
+    try:
+        moment = datetime.fromisoformat(created.replace("Z", "+00:00"))
+    except ValueError:
+        moment = datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(LOCAL_TZ).date()
 
 
 def _parse_movement(item: dict, tx_type: str) -> ScrapedTransaction | None:
@@ -119,13 +138,7 @@ def _parse_movement(item: dict, tx_type: str) -> ScrapedTransaction | None:
     if tx_type == "withdrawals":
         pesos = -pesos
 
-    created = item.get("created_at", "")
-    tx_date = date.today()
-    if created:
-        try:
-            tx_date = datetime.fromisoformat(created.replace("Z", "+00:00")).date()
-        except ValueError:
-            pass
+    tx_date = _movement_date(item.get("created_at") or "")
 
     return ScrapedTransaction(
         institution="buda",
