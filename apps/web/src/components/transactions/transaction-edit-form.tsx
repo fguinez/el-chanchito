@@ -34,9 +34,13 @@ function toMonthInput(day: string | null): string {
 /** The PATCH route's bound on an amount (moneyAmount in lib/api/schemas). */
 const MAX_AMOUNT = 1e13;
 
+/** Digits with at most two decimals. It checks the text, not the number, so
+ *  the zeros of "45.000" count. */
+const DECIMAL_FORMAT = /^-?\d+(\.\d{1,2})?$/;
+
 /** The amount box's text as a magnitude in the row's currency: whole pesos, or
  *  up to two decimals after a "." elsewhere (USD cents, V023). More decimals
- *  are refused: "1.234" there may well mean 1234. */
+ *  are refused: "45.000" there may well mean 45000. */
 function parseMagnitude(
   text: string,
   isClp: boolean
@@ -47,8 +51,8 @@ function parseMagnitude(
       ? { ok: true, value: Math.abs(parsed.value) }
       : { ok: false, error: CLP_INPUT_ERRORS[parsed.reason] };
   }
-  const value = parseNumberInput(text);
-  if (value === null || Math.round(value * 100) / 100 !== value) {
+  const value = DECIMAL_FORMAT.test(text.trim()) ? parseNumberInput(text) : null;
+  if (value === null) {
     return {
       ok: false,
       error: "Escribe el monto con punto y hasta dos decimales (ej: 1234.56)",

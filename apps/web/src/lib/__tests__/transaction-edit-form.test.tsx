@@ -90,9 +90,9 @@ describe("TransactionEditForm amount", () => {
     expect(patches).toEqual([{ amount: -1234.57 }]);
   });
 
-  it("refuses a USD amount with three decimals", () => {
+  it.each(["1.234", "45.000", "1.000", "1.500"])("refuses %j on a USD row", (text) => {
     const { box, save } = open("USD", -1234.56);
-    fireEvent.change(box, { target: { value: "1.234" } });
+    fireEvent.change(box, { target: { value: text } });
     save();
 
     expect(screen.getByText(/hasta dos decimales/)).toBeTruthy();
