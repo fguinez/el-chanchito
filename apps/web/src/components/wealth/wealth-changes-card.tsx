@@ -182,7 +182,7 @@ function Breakdown({ changes }: { changes: WealthChangesResponse }) {
       />
       <ChangeGroup
         title="Cambios de registro"
-        note="No son ganancias ni pérdidas: el total cambia porque un saldo empezó o dejó de registrarse."
+        note="El primer saldo registrado de un producto no es una ganancia ni una pérdida: el total cambia porque empezó a contarse, o dejó de hacerlo."
         rows={groups.recorded}
       />
       <ChangeGroup
@@ -212,7 +212,7 @@ function Breakdown({ changes }: { changes: WealthChangesResponse }) {
         <p>
           Que un producto suba no significa que haya rendido: puede ser un
           depósito o un traspaso desde otro producto. Solo se habla de
-          rentabilidad cuando la institución informa lo aportado.
+          rentabilidad cuando los datos permiten separarla.
         </p>
       </div>
     </div>
@@ -244,7 +244,10 @@ export function WealthChangesCard({
   /** A preset's label, or the dates applied from the form. */
   const [choice, setChoice] = useState<string | Period | null>(null);
   const [draft, setDraft] = useState<Period | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{
+    message: string;
+    field: "from" | "to";
+  } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   /** Bumped on every choice, so asking for the same dates again retries. */
   const [attempt, setAttempt] = useState(0);
@@ -256,6 +259,13 @@ export function WealthChangesCard({
   const from = preset ? preset.from : (choice as Period | null)?.from;
   const to = preset ? last : (choice as Period | null)?.to;
 
+  // The chart's totals for these dates: when a reload moves them, so must the
+  // breakdown.
+  const shown = [from, to]
+    .map((day) => day && points.findLast((p) => p.snapshotDate <= day))
+    .map((point) => point && `${point.patrimonio}/${point.deuda}`)
+    .join();
+
   useEffect(() => {
     if (!from || !to) return;
     const period = { from, to };
@@ -266,7 +276,7 @@ export function WealthChangesCard({
         if (!controller.signal.aborted) setResult(loaded);
       });
     return () => controller.abort();
-  }, [from, to, attempt]);
+  }, [from, to, attempt, shown]);
 
   const changes = result && "changes" in result ? result.changes : null;
   useEffect(() => {
@@ -286,11 +296,11 @@ export function WealthChangesCard({
     !!from && (result?.period.from !== from || result.period.to !== to);
   const dates = draft ?? { from: from ?? "", to: to ?? "" };
   const error =
-    formError ??
+    formError?.message ??
     (!loading && result && "error" in result ? result.error : null);
   const badField =
     formError !== null
-      ? "to"
+      ? formError.field
       : !loading && result && "field" in result
         ? result.field
         : null;
@@ -305,9 +315,15 @@ export function WealthChangesCard({
   const applyDates = (event: FormEvent) => {
     event.preventDefault();
     if (!dates.from || !dates.to) {
-      setFormError("Completa las dos fechas.");
+      setFormError({
+        message: "Completa las dos fechas.",
+        field: dates.from ? "to" : "from",
+      });
     } else if (dates.from >= dates.to) {
-      setFormError("“Hasta” debe ser posterior a “Desde”.");
+      setFormError({
+        message: "“Hasta” debe ser posterior a “Desde”.",
+        field: "to",
+      });
     } else {
       setFormError(null);
       setChoice(dates);
@@ -318,7 +334,7 @@ export function WealthChangesCard({
 
   const errorId = `${id}-error`;
   const dateField = (name: "from" | "to", label: string) => (
-    <div className="min-w-0 flex-1 sm:flex-none">
+    <div className="min-w-40 grow sm:grow-0">
       <label
         htmlFor={`${id}-${name}`}
         className="mb-1 block text-xs text-muted-foreground"
@@ -328,14 +344,16 @@ export function WealthChangesCard({
       <Input
         id={`${id}-${name}`}
         type="date"
+        className="dark:scheme-dark"
         min={first}
         max={last}
         value={dates[name]}
         aria-invalid={badField === name || undefined}
         aria-describedby={badField === name ? errorId : undefined}
-        onChange={(event) =>
-          setDraft({ ...dates, [name]: event.target.value })
-        }
+        onChange={(event) => {
+          setDraft({ ...dates, [name]: event.target.value });
+          setFormError(null);
+        }}
       />
     </div>
   );

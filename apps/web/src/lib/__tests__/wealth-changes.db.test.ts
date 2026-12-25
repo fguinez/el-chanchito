@@ -96,7 +96,7 @@ describe.skipIf(!ADMIN_URL)("wealth changes (real PostgreSQL)", () => {
     ]);
     await addProduct("tarjeta", "credit_card", [
       [2, 1000, { available: 1000, owed: 999999 }],
-      [9, 1000999, { available: 1000999, owed: 0 }],
+      [9, 1000000, { available: 1000000, owed: 0 }],
     ]);
     await addProduct(
       "accion",

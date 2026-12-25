@@ -1279,10 +1279,12 @@ difference. Pick a quick period, or type two dates and press **Comparar**.
 
 - Paying a debt raises ahorro; the money leaving the account lowers it.
 - **Cambios de registro** groups products that "empezó a registrarse" inside the
-  period, and cards whose debt started or stopped being reported. They change
-  the total without being a gain or a loss.
-- For investments and stocks, "Aportes netos" and "rentabilidad" appear only when
-  the institution's figures can tell them apart.
+  period, and cards whose debt started or stopped being reported. The first
+  balance changes the total without being a gain or a loss; what the product
+  moved after that is shown beside it.
+- For Fintual goals and stocks, "Aportes netos" and "rentabilidad" appear only
+  when the reported figures can tell them apart. Other investments say that they
+  cannot be split.
 - A closed product, or one whose balance stopped being read, says so with its
   last date.
 - Both dates use today's exchange rates and crypto prices, so the effect of

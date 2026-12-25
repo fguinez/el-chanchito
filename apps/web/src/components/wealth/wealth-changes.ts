@@ -46,10 +46,10 @@ export type WealthChangeGroups = {
 };
 
 /** A product with no effect that still needs a word: its balance stopped
- *  being read, or nothing converts it. One closed at 0 before the period has
- *  nothing left to say. */
+ *  being read, nothing converts it, its debt is unknown, or a deposit and a
+ *  loss cancelled out. One closed at 0 before the period has nothing to say. */
 function needsExplaining(row: WealthChangeRow, from: string): boolean {
-  if (!row.convertible) return true;
+  if (!row.convertible || !row.reported || row.split) return true;
   if (row.lastCheckedOn === null) return false;
   return row.to !== 0 || (row.inactive && row.lastCheckedOn > from);
 }
@@ -87,26 +87,42 @@ export function describeChange(row: WealthChangeRow): string[] {
   const from = formatCLP(row.from ?? 0);
   const to = formatCLP(row.to ?? 0);
   const debt = row.role === "liability";
-  const atToday = row.currency === "CLP" ? "" : ", a valor de hoy";
+  const atToday =
+    row.currency === "CLP"
+      ? ""
+      : row.kind === "crypto"
+        ? ", al precio de hoy"
+        : ", al tipo de cambio de hoy";
+  // From the first balance recorded to the last one of the period.
+  const sinceStart =
+    row.startedWith === null || row.startedWith === row.to
+      ? `${debt ? "Deuda" : "Valor"}: ${to}${atToday}.`
+      : `Desde entonces ${debt ? "la deuda " : ""}pasó de ` +
+        `${formatCLP(row.startedWith)} a ${to}${atToday}.`;
+  const startDay = row.startedOn
+    ? ` el ${formatPlainDateEs(row.startedOn)}`
+    : "";
 
+  if (row.status === "started") {
+    lines.push(`Empezó a registrarse${startDay}.`);
+  }
   if (!row.convertible) {
     lines.push(`Sin tipo de cambio para ${row.currency}: cuenta como $0.`);
+  } else if (row.status === "debt_unreported") {
+    lines.push(
+      `La deuda dejó de informarse y cuenta como $0. Antes: ${from}${atToday}.`
+    );
+  } else if (!row.reported) {
+    lines.push("La institución no informa la deuda: cuenta como $0.");
   } else {
     switch (row.status) {
       case "started":
-        lines.push(
-          `Empezó a registrarse${row.startedOn ? ` el ${formatPlainDateEs(row.startedOn)}` : ""}. ` +
-            `${debt ? "Deuda" : "Valor"} al final: ${to}${atToday}.`
-        );
+        lines.push(sinceStart);
         break;
       case "debt_reported":
         lines.push(
-          `La deuda empezó a informarse: ${to}${atToday}. Antes contaba como $0.`
-        );
-        break;
-      case "debt_unreported":
-        lines.push(
-          `La deuda dejó de informarse y cuenta como $0. Antes: ${from}${atToday}.`
+          `La deuda empezó a informarse${startDay}; antes contaba como $0.`,
+          sinceStart
         );
         break;
       case "changed":
@@ -133,6 +149,8 @@ export function describeChange(row: WealthChangeRow): string[] {
     const day = formatPlainDateEs(row.lastCheckedOn);
     if (!row.inactive) {
       lines.push(`Sin datos nuevos desde el ${day}: se repite el último saldo.`);
+    } else if (!row.convertible || !row.reported) {
+      lines.push(`Inactivo. Último dato: ${day}.`);
     } else if (row.to === 0) {
       lines.push(`Cerrado. Último dato: ${day}.`);
     } else {

@@ -63,7 +63,9 @@ const card = (asOf: Date, owed: number | null) =>
   );
 
 const fund = (asOf: Date, nav: number, deposited?: number, profit?: number) =>
-  observation("fund", asOf, { kind: "investment", nav, deposited, profit }, nav);
+  observation("fund", asOf, { kind: "investment", nav, deposited, profit }, nav, {
+    slug: "fintual",
+  });
 
 /** A fund whose reported profit is value minus contributions. */
 const soundFund = (asOf: Date, nav: number, deposited: number) =>
@@ -186,6 +188,52 @@ describe("what each product did to net worth", () => {
     expect(groups.lowered).toEqual([]);
   });
 
+  it("tells the first balance from what moved after it", () => {
+    const base = checking(at(1), 1000, "base");
+    const changes = changesOf([
+      base,
+      soundFund(at(5), 1000000, 1000000),
+      soundFund(at(20), 1900000, 1000000),
+      card(at(5), 900000),
+      card(at(20), 100000),
+    ]);
+
+    expect(rowOf(changes, "fund")).toMatchObject({ change: 1900000, startedWith: 1000000 });
+    expect(textOf(rowOf(changes, "fund"))).toContain(
+      "Desde entonces pasó de $1.000.000 a $1.900.000."
+    );
+    expect(textOf(rowOf(changes, "card"))).toContain(
+      "Desde entonces la deuda pasó de $900.000 a $100.000."
+    );
+  });
+
+  it("never states an unreported debt as zero", () => {
+    const base = checking(at(1), 1000);
+    const always = changesOf([base, card(at(1), null), checking(at(9), 2000)]);
+    const fresh = changesOf([base, checking(at(9), 2000), card(at(9), null)]);
+
+    for (const { rows, from } of [always, fresh]) {
+      const row = rows.find((r) => r.productId === "card")!;
+      expect(textOf(row)).toContain("La institución no informa la deuda: cuenta como $0.");
+      expect(textOf(row)).not.toMatch(/Deuda: \$0/);
+      expect(groupChanges(rows, from.date).flagged).toEqual([row]);
+    }
+  });
+
+  it("says where each product started and ended", () => {
+    const usd = (asOf: Date, balance: number) =>
+      observation("usd", asOf, { kind: "wallet", balance }, balance, { currency: "USD" });
+    const changes = changesOf([
+      checking(at(1), 1000), checking(at(9), 3000),
+      card(at(1), 5000), card(at(9), 2000),
+      usd(at(1), 1), usd(at(9), 2),
+    ]);
+
+    expect(textOf(rowOf(changes, "checking"))).toBe("De $1.000 a $3.000.");
+    expect(textOf(rowOf(changes, "card"))).toBe("Deuda: de $5.000 a $2.000.");
+    expect(textOf(rowOf(changes, "usd"))).toBe("De $1.000 a $2.000, al tipo de cambio de hoy.");
+  });
+
   it("does not read a debt that starts or stops being reported as borrowed or paid", () => {
     const base = checking(at(1), 1000);
     const reported = changesOf([base, card(at(1), null), card(at(9), 999999)]);
@@ -194,6 +242,10 @@ describe("what each product did to net worth", () => {
     expect(rowOf(reported, "card").status).toBe("debt_reported");
     expect(rowOf(silenced, "card").status).toBe("debt_unreported");
     expect(silenced.change).toBe(999999);
+    expect(textOf(rowOf(silenced, "card"))).toBe(
+      "La deuda dejó de informarse y cuenta como $0. Antes: $999.999."
+    );
+    expect(textOf(rowOf(reported, "card"))).toContain("empezó a informarse el 09-01-2026");
     for (const { rows, from } of [reported, silenced]) {
       expect(groupChanges(rows, from.date).recorded).toHaveLength(1);
     }
@@ -240,15 +292,16 @@ describe("closed and stale products", () => {
       [...base, checking(at(1), 5000, "stale"), checking(at(1), 5000, "steady")],
       {
         products: [
-          product("stale", { balanceAsOf: at(4) }),
-          product("steady", { balanceAsOf: at(30) }),
+          product("stale", { balanceAsOf: at(28) }),
+          // Two days late is still on schedule.
+          product("steady", { balanceAsOf: at(29) }),
         ],
       }
     );
 
     const groups = groupChanges(changes.rows, changes.from.date);
-    expect(rowOf(changes, "stale").lastCheckedOn).toBe("2026-01-04");
-    expect(textOf(rowOf(changes, "stale"))).toContain("Sin datos nuevos desde el 04-01-2026");
+    expect(rowOf(changes, "stale").lastCheckedOn).toBe("2026-01-28");
+    expect(textOf(rowOf(changes, "stale"))).toContain("Sin datos nuevos desde el 28-01-2026");
     expect(rowOf(changes, "steady").lastCheckedOn).toBeNull();
     expect(groups.flagged.map((row) => row.productId)).toEqual(["stale"]);
     expect(groups.unchanged.map((row) => row.productId)).toEqual(["steady"]);
@@ -274,6 +327,40 @@ describe("closed and stale products", () => {
 
     expect(rowOf(changes, "coin")).toMatchObject({ change: 0, convertible: false });
     expect(textOf(rowOf(changes, "coin"))).toContain("Sin tipo de cambio para XYZ");
+  });
+
+  it("does not miss a rate for a product that never held anything", () => {
+    const empty = observation("coin", at(1), { kind: "crypto", units: 0 }, 0, {
+      currency: "XYZ",
+    });
+
+    expect(rowOf(changesOf([empty, checking(at(9), 1000)]), "coin").convertible).toBe(true);
+  });
+
+  it("says that a coin is valued at today's price", () => {
+    const coin = (asOf: Date, units: number) =>
+      observation("coin", asOf, { kind: "crypto", units }, units, { currency: "BTC" });
+    const rates = { ...book, provider: { ...book.provider, BTC: 100000 } };
+    const changes = changesOf([coin(at(1), 1), coin(at(9), 2)], { rates });
+
+    expect(textOf(rowOf(changes, "coin"))).toBe(
+      "De $100.000 a $200.000, al precio de hoy."
+    );
+  });
+
+  it("does not call a product closed when its 0 only means unknown", () => {
+    const off = { isActive: false, balanceAsOf: at(9) };
+    const coin = (asOf: Date) =>
+      observation("coin", asOf, { kind: "crypto", units: 5 }, 5, { currency: "XYZ" });
+    const changes = changesOf(
+      [...base, coin(at(1)), card(at(1), 900000), card(at(9), null)],
+      { products: [product("coin", off), product("card", off)] }
+    );
+
+    for (const id of ["coin", "card"]) {
+      expect(textOf(rowOf(changes, id))).toContain("Inactivo. Último dato: 09-01-2026.");
+      expect(textOf(rowOf(changes, id))).not.toContain("Cerrado");
+    }
   });
 });
 
@@ -302,7 +389,7 @@ describe("contributions and returns", () => {
   });
 
   it("values a USD split at today's rate", () => {
-    const changes = changesOf([stock(at(1), 100, 80, 1), stock(at(20), 260, 200, 2)]);
+    const changes = changesOf([stock(at(1), 100, 80, 1), stock(at(20), 260, 200, 2.1)]);
 
     expect(rowOf(changes, "stock")).toMatchObject({
       change: 160000,
@@ -311,11 +398,11 @@ describe("contributions and returns", () => {
   });
 
   it("reads a sold stock's proceeds as a withdrawal", () => {
-    const changes = changesOf([stock(at(1), 100, 80, 1), stock(at(20), 0, -30, 0)]);
+    const changes = changesOf([stock(at(1), 100, 80, 1), stock(at(20), 0, -25, 0)]);
 
     expect(rowOf(changes, "stock").split).toEqual({
-      contributions: -110000,
-      returns: 10000,
+      contributions: -105000,
+      returns: 5000,
     });
   });
 
@@ -344,6 +431,25 @@ describe("contributions and returns", () => {
       [stock(at(1), 100, 100, 1), stock(at(20), 200, 100, 2)],
     ],
     [
+      "shares arrived along with a purchase",
+      [stock(at(1), 1000, 1000, 10), stock(at(20), 2100, 1100, 21)],
+    ],
+    [
+      "a stock does not say its units",
+      [1, 20].map((day) => {
+        const row = stock(at(day), 100 + day, 100, 1);
+        return { ...row, metrics: { ...row.metrics, units: undefined } as ProductMetrics };
+      }),
+    ],
+    [
+      "the figures miss by more than their rounding",
+      [soundFund(at(1), 1000, 1000), fund(at(20), 1100, 1000, 97)],
+    ],
+    [
+      "a goal had its deposit before its value",
+      [soundFund(at(1), 0, 1000), soundFund(at(20), 1000, 1000)],
+    ],
+    [
       "a purchase was recorded before its shares",
       [stock(at(1), 100, 100, 1), stock(at(20), 101, 200, 1)],
     ],
@@ -354,6 +460,44 @@ describe("contributions and returns", () => {
     expect(row.change).not.toBe(0);
     expect(row.split).toBeNull();
     expect(textOf(row)).not.toMatch(/Aportes netos/);
+  });
+
+  it("does not split a source that may report the remaining cost", () => {
+    // 250 withdrawn at a loss and 600 deposited between two scrapes: the
+    // figures would read as 100 contributed and 250 earned.
+    const changes = changesOf(
+      [soundFund(at(1), 500, 1000), soundFund(at(20), 850, 1100)].map((row) => ({
+        ...row,
+        slug: "banchile",
+      }))
+    );
+
+    expect(changes.rows[0].split).toBeNull();
+    expect(textOf(changes.rows[0])).toContain("no permiten separar");
+  });
+
+  it("only looks at the observations inside the period", () => {
+    const withdrawn = [soundFund(at(1), 2000, 2000), soundFund(at(5), 1000, 1000)];
+    const inside = [soundFund(at(10), 1500, 1500)];
+    const later = [soundFund(at(25), 100, 100)];
+
+    const changes = changesOf([...withdrawn, ...inside, ...later], {
+      from: "2026-01-05",
+      to: "2026-01-10",
+    });
+
+    expect(rowOf(changes, "fund").split).toEqual({ contributions: 500, returns: 0 });
+  });
+
+  it("tells a deposit that a loss of the same size hid", () => {
+    const changes = changesOf([soundFund(at(1), 1000, 1000), soundFund(at(9), 1000, 1500)]);
+
+    const row = rowOf(changes, "fund");
+    expect(row).toMatchObject({
+      change: 0,
+      split: { contributions: 500, returns: -500 },
+    });
+    expect(groupChanges(changes.rows, changes.from.date).flagged).toEqual([row]);
   });
 
   it("says when an investment cannot be split, and nothing for an account", () => {
@@ -624,7 +768,7 @@ describe("the rows and the chart agree", () => {
         expect(Math.abs(effect - shown)).toBeLessThanOrEqual(2);
         if (row.from === null) expect(row.status).toBe("started");
         if (row.split) {
-          expect(row.status).toBe("changed");
+          expect(["changed", "unchanged"]).toContain(row.status);
           expect(row.split.contributions + row.split.returns).toBe(row.change);
         }
       }
@@ -636,37 +780,66 @@ describe("the rows and the chart agree", () => {
 });
 
 describe("contributions are never read as returns", () => {
-  // Plays deposits, withdrawals and market moves on one investment, one event
-  // per observation, and reports `deposited` either net of withdrawals or as
-  // the remaining cost. Whatever the split says must be what happened.
-  it.each(SEEDS)("investment %i", (seed) => {
+  // Plays deposits, withdrawals and market moves, up to three between two
+  // observations. Whatever the split says must be what happened.
+  it.each(SEEDS)("goal %i", (seed) => {
     const next = random(seed);
-    const costBasis = next() < 0.5;
+    const onlyDeposits = next() < 0.5;
     let nav = 100000 + Math.round(next() * 900000);
     let deposited = nav;
     let contributed = 0;
     const rows = [soundFund(at(1), nav, deposited)];
-    const onlyDeposits = next() < 0.5;
     for (let day = 2; day < 12; day++) {
-      const event = next();
-      if (event < 0.4) {
-        const amount = Math.round(next() * 500000);
-        nav += amount;
-        deposited += amount;
-        contributed += amount;
-      } else if (event < 0.6 && !onlyDeposits) {
-        const amount = Math.round(next() * nav);
-        deposited -= costBasis ? Math.round((deposited * amount) / nav) : amount;
-        nav -= amount;
-        contributed -= amount;
-      } else {
-        nav = Math.round(nav * (0.8 + next() * 0.4));
+      for (let events = 1 + Math.floor(next() * 3); events > 0; events--) {
+        const event = next();
+        if (event < 0.4) {
+          const amount = Math.round(next() * 500000);
+          nav += amount;
+          deposited += amount;
+          contributed += amount;
+        } else if (event < 0.6 && !onlyDeposits) {
+          const amount = Math.round(next() * nav);
+          nav -= amount;
+          deposited -= amount;
+          contributed -= amount;
+        } else {
+          nav = Math.round(nav * (0.8 + next() * 0.4));
+        }
       }
       rows.push(soundFund(at(day), nav, deposited));
 
       const claimed = netContributions(rows);
       if (claimed !== null) expect(claimed).toBe(contributed);
       if (onlyDeposits) expect(claimed).toBe(contributed);
+    }
+  });
+
+  // Purchases, sales and shares transferred in or out, never all at once in a
+  // way that nets out: a transfer of over a quarter of the position is never
+  // absorbed into the split.
+  it.each(SEEDS)("stock %i", (seed) => {
+    const next = random(seed);
+    let units = 10;
+    let price = 100;
+    let deposited = 1000;
+    let traded = 0;
+    let transferred = false;
+    const rows = [stock(at(1), units * price, deposited, units)];
+    for (let day = 2; day < 12; day++) {
+      const bought = next() < 0.5 ? next() * 5 : next() < 0.4 ? -next() * units * 0.5 : 0;
+      units += bought;
+      deposited += bought * price;
+      traded += bought * price;
+      if (next() < 0.1) {
+        units += units * (0.25 + next()) + 3 * Math.abs(bought);
+        transferred = true;
+      }
+      price *= 0.97 + next() * 0.06;
+      rows.push(stock(at(day), units * price, deposited, units));
+
+      const claimed = netContributions(rows);
+      if (transferred) expect(claimed).toBeNull();
+      else expect(claimed).toBeCloseTo(traded, 4);
     }
   });
 });

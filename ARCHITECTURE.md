@@ -1379,17 +1379,21 @@ without a point reads the latest one before it.
   products behind them, so an earlier `from` answers `400` with a `reason`
   (`legacy_totals`, `before_first_record`, `no_history`) and `supportedFrom`.
 - **`started`:** a product first observed inside the period. Its whole value
-  enters the total, but it is neither a gain nor a loss. `debt_reported` and
+  enters the total, but the first balance (`startedWith`) is neither a gain nor a
+  loss; the card shows what it moved after that apart. `debt_reported` and
   `debt_unreported` are the same idea for a card whose debt the institution
   reported on only one of the dates (the series counts an unreported debt as 0).
 - **`split`:** contributions and returns of an `investment` or `stock`. It is
   null unless every observation in the period reports `deposited` and a `profit`
-  equal to value minus `deposited`. An investment whose `deposited` ever goes
-  down is not split either: some sources lower it by the amount withdrawn and
-  others by its share of the cost. A stock is not split when units and money do
-  not move together (shares transferred, a merger). It trusts the source: a
-  deposit that an institution adds to the value before adding it to `deposited`,
-  with a `profit` to match, reads as a return until it catches up.
+  equal to value minus `deposited`. An `investment` is split only for
+  `NET_DEPOSIT_INSTITUTIONS` (Fintual), and never once `deposited` goes down:
+  other sources may lower it by a withdrawal's share of the cost instead of the
+  amount, which a later deposit would hide. A stock is not split when units and
+  money do not move together, or when the price paid is over 10% outside the
+  share prices observed around it (shares transferred, a merger). Two limits: a
+  transfer small enough to stay within that 10% counts as a return, and so does
+  a deposit the institution adds to the value before adding it to `deposited`,
+  with a `profit` to match, until it catches up.
 - **Closed and stale:** snapshots are only stored on change, so
   `products.balance_as_of` tells a balance that stopped being read
   (`lastCheckedOn`) from one that did not move. It only holds the last check, so

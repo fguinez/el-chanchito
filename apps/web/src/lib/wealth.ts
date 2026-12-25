@@ -126,6 +126,18 @@ export type ProductObservation = {
   slug: string;
 };
 
+/** A history row as an observation: numeric balance, typed metrics or null. */
+export function asObservation(row: WealthSnapshotRow): ProductObservation {
+  return {
+    balance: Number(row.balance),
+    metrics: snapshotMetrics(row.metrics),
+    asOf: row.asOf,
+    kind: row.kind,
+    currency: row.currency,
+    slug: row.slug,
+  };
+}
+
 /** The latest observation per product id. */
 export type ObservedProducts = Map<string, ProductObservation>;
 
@@ -170,14 +182,7 @@ export function* computedDays(
     a.localeCompare(b)
   )) {
     for (const row of rows) {
-      products.set(row.productId, {
-        balance: Number(row.balance),
-        metrics: snapshotMetrics(row.metrics),
-        asOf: row.asOf,
-        kind: row.kind,
-        currency: row.currency,
-        slug: row.slug,
-      });
+      products.set(row.productId, asObservation(row));
     }
 
     if (date <= lastLegacyDate) continue;

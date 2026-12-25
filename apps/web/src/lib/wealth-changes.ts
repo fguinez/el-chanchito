@@ -9,6 +9,7 @@ import { STALE_AFTER_HOURS } from "./monitors/overview";
 import { owedInCurrency, reportedDebt } from "./networth";
 import { ratesFor, toClp, type RateBook } from "./rates";
 import {
+  asObservation,
   computedDays,
   lastLegacyDateOf,
   productClp,
@@ -64,13 +65,20 @@ export type WealthChangeRow = {
    *  first observation. */
   from: number | null;
   to: number | null;
-  /** Day of the first observation, for `started`. */
+  /** Whether the end date's observation says how much is owed (assets always
+   *  do); when it does not, the debt counts as 0. */
+  reported: boolean;
+  /** Day and CLP value of the first balance recorded inside the period, for
+   *  `started` and `debt_reported`: that much is neither a gain nor a loss,
+   *  what came after it is a real movement. */
   startedOn: string | null;
+  startedWith: number | null;
   /** How much of `change` the institution's own figures attribute to
    *  contributions and to returns; they add up to `change`. Null when the
    *  data cannot tell them apart (see `netContributions`). */
   split: { contributions: number; returns: number } | null;
-  /** Inactive by the end of the period. */
+  /** Inactive now, and never checked after the period's end. When it was
+   *  deactivated is not stored. */
   inactive: boolean;
   /** Last day the balance was checked, when the product is inactive or that
    *  day is well before the period's end: later days repeat that balance. */
@@ -149,16 +157,44 @@ export function apportion(amounts: number[], total: number): number[] {
   return result;
 }
 
+/**
+ * Institutions whose `deposited` on an `investment` is known to be net of the
+ * amounts withdrawn. BanChile's "Lo que he invertido" may instead be the cost
+ * of what is left, and then a withdrawal and a larger deposit between two
+ * scrapes would read as a return, so a source stays out until it is known.
+ */
+const NET_DEPOSIT_INSTITUTIONS: ReadonlySet<string> = new Set(["fintual"]);
+
+/** How far the price paid per share may fall outside the prices observed
+ *  around it before the shares must have come from somewhere else. */
+const PRICE_TOLERANCE = 0.1;
+
+/** Whether `money` can be what buying or selling `units` cost, given the
+ *  share prices of the observations before and after. */
+function isPlausibleTrade(money: number, units: number, prices: number[]) {
+  const paid = money / units;
+  return (
+    prices.length > 0 &&
+    paid >= Math.min(...prices) * (1 - PRICE_TOLERANCE) &&
+    paid <= Math.max(...prices) * (1 + PRICE_TOLERANCE)
+  );
+}
+
 /** What an investment observation says about contributions, or null when it
  *  lacks a figure or its own figures do not add up. */
 function contributionFigures(
   row: WealthSnapshotRow
-): { deposited: number; units: number | null } | null {
+): { deposited: number; units: number | null; price: number | null } | null {
   const metrics = row.metrics;
   if (!("kind" in metrics)) return null;
   if (metrics.kind !== "investment" && metrics.kind !== "stock") return null;
   const { deposited, profit } = metrics;
   if (typeof deposited !== "number" || typeof profit !== "number") return null;
+  if (metrics.kind === "investment") {
+    if (!NET_DEPOSIT_INSTITUTIONS.has(row.slug)) return null;
+    // A new goal can report its deposit before it has a value.
+    if (Number(row.balance) === 0 && deposited > 0) return null;
+  }
   // Each figure may be rounded on its own to the currency's minor unit.
   const tolerance = row.currency === "CLP" ? 2 : 0.02;
   if (Math.abs(Number(row.balance) - deposited - profit) > tolerance) return null;
@@ -166,7 +202,8 @@ function contributionFigures(
     metrics.kind === "stock" && typeof metrics.units === "number"
       ? metrics.units
       : null;
-  return { deposited, units };
+  const price = units ? Number(row.balance) / units : null;
+  return { deposited, units, price };
 }
 
 /**
@@ -175,12 +212,12 @@ function contributionFigures(
  * deposit as a return would be worse than saying nothing, so every
  * observation must report `deposited` and a matching `profit`, and:
  *
- * - `investment`: `deposited` must never go down. Whether a withdrawal takes
- *   out the amount withdrawn or only its share of the cost depends on the
- *   institution, and in the second case the rest would read as a loss.
+ * - `investment`: only from NET_DEPOSIT_INSTITUTIONS, and `deposited` must
+ *   never go down, so a withdrawal is never split either.
  * - `stock`: `deposited` is purchases minus sales, so it may go down, but
- *   units and money must move together. Shares that arrive or leave without a
- *   purchase or sale (a transfer, a merger) would read as a return.
+ *   units and money must move together and at a believable price. Shares that
+ *   arrive or leave without a purchase or sale (a transfer, a merger) would
+ *   read as a return.
  */
 export function netContributions(rows: WealthSnapshotRow[]): number | null {
   const figures = rows.map(contributionFigures);
@@ -196,6 +233,8 @@ export function netContributions(rows: WealthSnapshotRow[]): number | null {
       const moved = Math.abs(units) < 1e-9 ? 0 : Math.sign(units);
       const paid = Math.abs(money) < 0.005 ? 0 : Math.sign(money);
       if (moved !== paid) return null;
+      const prices = [previous.price, current.price].filter((p) => p !== null);
+      if (moved !== 0 && !isPlausibleTrade(money, units, prices)) return null;
     } else if (money < 0) {
       return null;
     }
@@ -222,6 +261,21 @@ function statusOf(
   if (!isReported(before) && isReported(after)) return "debt_reported";
   if (isReported(before) && !isReported(after)) return "debt_unreported";
   return change === 0 ? "unchanged" : "changed";
+}
+
+const RECORDED_ON_BOTH: ReadonlySet<WealthChangeStatus> = new Set([
+  "changed",
+  "unchanged",
+]);
+
+/** A product's value, or what it owes, in CLP as the series counts it. */
+function clpValue(
+  productId: string,
+  p: ProductObservation,
+  book: RateBook
+): number {
+  const { asset, debt } = productClp(productId, p, book);
+  return (KIND_INFO[p.kind].role === "asset" ? asset : debt) ?? 0;
 }
 
 /** The products' value on a point, keyed like the series counts them. */
@@ -311,17 +365,13 @@ function compareDays(
     .map(([productId, after]) => {
       const role = KIND_INFO[after.kind].role as "asset" | "liability";
       const before = start.products.get(productId);
-      const clp = (p: ProductObservation) => {
-        const { asset, debt } = productClp(productId, p, book);
-        return (role === "asset" ? asset : debt) ?? 0;
-      };
       return {
         productId,
         role,
         before,
         after,
-        fromClp: before ? clp(before) : null,
-        toClp: clp(after),
+        fromClp: before ? clpValue(productId, before, book) : null,
+        toClp: clpValue(productId, after, book),
       };
     });
 
@@ -360,7 +410,7 @@ function compareDays(
       !(holds(after) || (before !== undefined && holds(before)));
 
     let split: WealthChangeRow["split"] = null;
-    if (before && status === "changed") {
+    if (before && RECORDED_ON_BOTH.has(status)) {
       const contributed = netContributions(
         observations.filter(
           (row) => row.asOf >= before.asOf && row.asOf <= after.asOf
@@ -370,9 +420,23 @@ function compareDays(
         contributed === null ? null : toClp(after.currency, contributed, rates);
       if (contributedClp !== null) {
         const contributions = Math.round(contributedClp);
-        split = { contributions, returns: change - contributions };
+        const returns = change - contributions;
+        // A deposit and a loss that cancel out are still worth telling.
+        if (contributions !== 0 || returns !== 0) {
+          split = { contributions, returns };
+        }
       }
     }
+
+    const firstReported =
+      status === "started" || status === "debt_reported"
+        ? observations.find(
+            (row) =>
+              row.asOf <= after.asOf &&
+              (!before || row.asOf > before.asOf) &&
+              isReported(asObservation(row))
+          )
+        : undefined;
 
     // A balance is only re-stored when it changes: `balanceAsOf` is what says
     // it was still being read.
@@ -397,10 +461,16 @@ function compareDays(
       change,
       from: fromClp === null ? null : Math.round(fromClp),
       to: Math.round(toValue),
+      reported: isReported(after),
       startedOn:
-        status === "started" && observations.length > 0
+        status === "started"
           ? formatLocalDate(observations[0].asOf)
-          : null,
+          : firstReported
+            ? formatLocalDate(firstReported.asOf)
+            : null,
+      startedWith: firstReported
+        ? Math.round(clpValue(productId, asObservation(firstReported), book))
+        : null,
       split,
       inactive,
       lastCheckedOn: inactive || stale ? checkedOn : null,
