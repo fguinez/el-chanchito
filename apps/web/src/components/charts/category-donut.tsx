@@ -227,7 +227,10 @@ export function CategoryDonut({
             <>
               <span
                 aria-hidden
-                className="size-2.5 shrink-0 rounded-sm"
+                className={cn(
+                  "size-2.5 shrink-0 rounded-sm transition-opacity duration-200",
+                  dimmed(c.key) && "opacity-50"
+                )}
                 style={{ backgroundColor: c.color }}
               />
               <span className="min-w-0 flex-1 truncate">{c.name}</span>
@@ -240,9 +243,9 @@ export function CategoryDonut({
             </>
           );
           const rowClass = cn(
-            "flex items-center gap-2 rounded-md px-2 py-1 transition-[opacity,background-color] duration-200",
+            "flex items-center gap-2 rounded-md px-2 py-1 transition-[color,background-color] duration-200",
             interactive && "hover:bg-muted",
-            dimmed(c.key) && "opacity-50",
+            dimmed(c.key) && "text-muted-foreground",
             selectedId === c.key && "bg-muted"
           );
           return (
