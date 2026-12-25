@@ -6,6 +6,7 @@ import { ChevronDown } from "lucide-react";
 import { FixedExpenseEditDialog } from "@/components/fixed-expenses/fixed-expense-edit-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { addDays, MISSING_MARGIN_DAYS } from "@/lib/recurring-charges";
 import type { RecurringChargeItem } from "@/lib/recurring-charges-db";
 import { cn, formatAmount, formatCLP, formatPlainDateEs } from "@/lib/utils";
 
@@ -25,7 +26,10 @@ function StandingLine({ charge }: { charge: RecurringChargeItem }) {
   return (
     <>
       Se esperaba cerca del {due}.{" "}
-      {charge.coveredThrough
+      {charge.coveredThrough &&
+      charge.coveredThrough > addDays(charge.expectedDate, MISSING_MARGIN_DAYS)
+        ? "Faltan lecturas de esos días: no se sabe si llegó."
+        : charge.coveredThrough
         ? `Los datos de este producto llegan hasta el ${formatPlainDateEs(charge.coveredThrough)}: todavía no se sabe si llegó.`
         : "No se sabe si los datos de este producto están al día."}
     </>
@@ -37,12 +41,15 @@ function StandingLine({ charge }: { charge: RecurringChargeItem }) {
 export function RecurringChargeRow({
   charge,
   today,
+  added,
   focusBudget,
   onOpenTransaction,
   onAdded,
 }: {
   charge: RecurringChargeItem;
   today: string;
+  /** Just saved from here, whether or not the list was read again since. */
+  added: boolean;
   /** Move the focus to the Presupuesto link once there is one. */
   focusBudget: boolean;
   onOpenTransaction: (id: string) => void;
@@ -52,7 +59,7 @@ export function RecurringChargeRow({
   const listId = useId();
   const budgetLink = useRef<HTMLAnchorElement>(null);
   const { budget, priceChange, monthlyClp } = charge;
-  const inBudget = budget?.named === true;
+  const inBudget = added || budget?.named === true;
   const count = charge.occurrences.length;
 
   useEffect(() => {
@@ -120,7 +127,7 @@ export function RecurringChargeRow({
             href="/budget"
             className="text-sm underline underline-offset-4 hover:text-muted-foreground"
           >
-            En Presupuesto: {budget.name}
+            {budget?.named ? `En Presupuesto: ${budget.name}` : "En Presupuesto"}
           </Link>
         ) : (
           <>

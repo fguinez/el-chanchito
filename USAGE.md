@@ -1040,7 +1040,9 @@ until you add one to Presupuesto.
 
 - **What counts**: at least three charges with the same name on the same
   product, once a month near the same day, for a steady amount. A bill whose
-  amount moves (up to about a third around its usual value) needs six. It
+  amount moves needs four (up to 10% around its usual value) or six (up to
+  about a third), and a steadier day. Regular shopping does not count when its
+  rubro or name shows a supermarket, restaurant, pharmacy or fuel station. It
   prefers missing one over inventing one, so a bill that doubles in winter or
   whose text changes every month may not appear. An instalment purchase that
   the bank does not mark as such can.
@@ -1049,8 +1051,10 @@ until you add one to Presupuesto.
 - **Subió 12%** compares the last two prices. A service priced in another
   currency is compared in that currency when the bank reports it.
 - **No llegó este mes** waits seven days after the usual day, and shows only if
-  a complete scrape (or, for an imported account, a later transaction) covers
-  those days. Otherwise the row says how far the data reaches. A pending charge,
+  complete scrapes at most a week apart (or, for an imported account, a later
+  imported transaction) cover those days. Otherwise the row says what is not
+  known, and once the data is two months behind, the page only counts the
+  charge. A pending charge,
   or the same name on another card, counts as arrived. After a second month
   without it, the charge leaves the list.
 - **Agregar a Presupuesto** opens a budget item with the name, the monthly
@@ -1361,7 +1365,7 @@ All API routes are under `/api/`:
 | POST | `/api/categories/suggestions/apply` | `{ description, categoryId }`: categorizes (manual) the uncategorized rows with that description once; returns `{ updatedCount }` |
 | POST | `/api/categories/suggestions/dismiss` | `{ description, categoryId }`: stops suggesting that category for that normalised description |
 | GET/POST/PUT/DELETE | `/api/fixed-expenses` | Budget items CRUD (Presupuesto); `kind` is `fixed` (default), `estimated` or `savings` |
-| GET | `/api/recurring-charges` | `{ today, charges }`: detected subscriptions and bills, dearest first, each with `day`, `monthly`, `yearly`, `monthlyClp`, `priceChange`, `status` (`ok`, `missing`, `unknown`), `expectedDate`, `coveredThrough`, the `occurrences` it is based on and its `budget` item |
+| GET | `/api/recurring-charges` | `{ today, charges, stale }`: detected subscriptions and bills, dearest first, each with `day`, `monthly`, `yearly`, `monthlyClp`, `priceChange`, `status` (`ok`, `missing`, `unknown`), `expectedDate`, `coveredThrough`, the `occurrences` it is based on and its `budget` item; `stale` counts the ones left out because their data is months behind |
 | GET/PUT | `/api/budget-settings` | `{ monthlyIncome }`: the monthly income the budget splits (0 until saved); PUT takes a whole, non-negative CLP amount |
 | GET/POST/PUT/DELETE | `/api/transfers` | Internal transfers (POST needs distinct CLP `fromProductId` + `toProductId`); GET includes the linked `fromTransaction` / `toTransaction` (original `description` and shown `displayDescription`) |
 | PUT | `/api/transfers/[id]/links` | Set or clear the linked transactions: `{ fromTransactionId?, toTransactionId? }` (null clears, omitted keeps) |

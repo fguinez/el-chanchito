@@ -34,8 +34,9 @@ function RecurringView() {
   const [data, setData] = useState<RecurringChargesResponse | null>(null);
   const [error, setError] = useState(false);
   const [message, setMessage] = useState("");
-  // The charge just added: its button becomes a link, which takes the focus.
-  const [addedId, setAddedId] = useState<string | null>(null);
+  // The charges added from here, the last one at the end: their button becomes
+  // a link at once, so a failed reload cannot invite a duplicate.
+  const [addedIds, setAddedIds] = useState<string[]>([]);
   // Bumped to read the charges again, keeping the ones shown meanwhile.
   const [version, setVersion] = useState(0);
   const reload = () => setVersion((v) => v + 1);
@@ -86,7 +87,9 @@ function RecurringView() {
             !error && <p className="text-muted-foreground">Cargando...</p>
           ) : data.charges.length === 0 ? (
             <p className="text-muted-foreground">
-              Todavía no hay cobros que se repitan todos los meses.
+              {data.stale > 0
+                ? staleNote(data.stale)
+                : "Todavía no hay cobros que se repitan todos los meses."}
             </p>
           ) : (
             <>
@@ -97,10 +100,11 @@ function RecurringView() {
                     key={charge.id}
                     charge={charge}
                     today={data.today}
-                    focusBudget={charge.id === addedId}
+                    added={addedIds.includes(charge.id)}
+                    focusBudget={charge.id === addedIds.at(-1)}
                     onOpenTransaction={selectTransaction}
                     onAdded={() => {
-                      setAddedId(charge.id);
+                      setAddedIds([...addedIds, charge.id]);
                       setMessage(`${charge.label}: agregado a Presupuesto.`);
                       reload();
                     }}
@@ -120,6 +124,10 @@ function RecurringView() {
   );
 }
 
+function staleNote(count: number): string {
+  return `No se ${count === 1 ? "muestra" : "muestran"} ${plural(count, "cobro", "cobros")}: los datos de su producto tienen meses de atraso.`;
+}
+
 /** The monthly and yearly cost in pesos, without the charges that did not
  *  arrive or cannot be converted. */
 function Totals({ data }: { data: RecurringChargesResponse }) {
@@ -132,6 +140,7 @@ function Totals({ data }: { data: RecurringChargesResponse }) {
     missing > 0 && `Sin contar ${plural(missing, "cobro que no llegó", "cobros que no llegaron")}.`,
     unconverted > 0 &&
       `Sin contar ${plural(unconverted, "cobro", "cobros")} en una moneda sin tipo de cambio.`,
+    data.stale > 0 && staleNote(data.stale),
     counted.some((c) => c.currency !== "CLP") && "Otras monedas, al tipo de cambio de hoy.",
   ].filter(Boolean);
   return (

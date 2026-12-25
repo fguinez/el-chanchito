@@ -3,7 +3,7 @@ import {
   detectRecurringCharges,
   matchBudgetItems,
   type ChargeRow,
-  type Coverage,
+  type Stretch,
 } from "@/lib/recurring-charges";
 
 // Every name, day and amount is synthetic.
@@ -51,17 +51,28 @@ function monthly(
   );
 }
 
+/** The last day read, or the stretches read when there is a hole. */
+interface Reach {
+  scraped?: string | null;
+  entered?: string | null;
+  stretches?: Stretch[];
+}
+const readUntil = (to: string | null): Stretch[] => (to ? [{ from: "2025-01-01", to }] : []);
+
 function detect(
   rows: ChargeRow[],
   {
     today = TODAY,
     scraped = today,
     entered = null,
-  }: { today?: string } & Partial<Coverage> = {}
+    stretches,
+  }: Reach & { today?: string } = {}
 ) {
   return detectRecurringCharges(rows, {
     today,
-    coverage: new Map([["card", { scraped, entered }]]),
+    coverage: new Map([
+      ["card", { scraped: stretches ?? readUntil(scraped), entered: readUntil(entered) }],
+    ]),
   });
 }
 
@@ -170,6 +181,8 @@ describe("detectRecurringCharges", () => {
     (i: number) => `TIENDA FICTICIA CUOTA ${i}/6`,
     (i: number) => `TIENDA FICTICIA 0${i}/06`,
     (i: number) => `TIENDA FICTICIA ${i} DE 6`,
+    (i: number) => `TIENDA FICTICIA CUOTA NRO ${i}`,
+    (i: number) => `TIENDA FICTICIA ${i}/012`,
     () => "TIENDA FICTICIA EN 6 CUOTAS",
   ])("ignores a purchase in instalments (%#)", (textOf) => {
     const rows = monthly("", [2, 3, 4, 5, 6], 10, 20_000).map((row, i) => ({
@@ -190,12 +203,21 @@ describe("detectRecurringCharges", () => {
     expect(detect([...dated, ...club])).toHaveLength(2);
   });
 
-  it("does not count refunded charges", () => {
-    const rows = monthly("STREAMING FICTICIO", [4, 5, 6], 10, 9990);
+  it.each(["REVERSA", "DEVOLUCION DE", "NOTA DE CREDITO", "ANULACION COMPRA"])(
+    "does not count a charge given back as %s",
+    (prefix) => {
+      const rows = monthly("STREAMING FICTICIO", [4, 5, 6], 10, 9990);
+      const refund = charge(`${prefix} STREAMING FICTICIO`, "2026-06-12", -9990);
 
-    expect(detect([...rows, charge("REVERSA STREAMING FICTICIO", "2026-06-12", -9990)])).toEqual(
-      []
-    );
+      expect(detect([...rows, refund])).toEqual([]);
+    }
+  );
+
+  it("recognises a dollar refund billed in pesos at another rate", () => {
+    const usd = (originalAmount: number) => ({ originalAmount, originalCurrency: "USD" });
+    const rows = monthly("NUBE FICTICIA", [4, 5, 6], 10, [9000, 9900, 9500], usd(-10));
+
+    expect(detect([...rows, charge("NUBE FICTICIA", "2026-06-12", -9480, usd(10))])).toEqual([]);
   });
 
   it("keeps dollars in dollars, and reads a dollar price billed in pesos as one price", () => {
@@ -222,21 +244,47 @@ describe("detectRecurringCharges", () => {
     expect(detect(monthly("LUZ FICTICIA", [2, 3, 4, 5, 6], 12, amounts.slice(1)))).toEqual([]);
   });
 
-  it("ignores cash withdrawals and card payments", () => {
-    expect(
-      detect([
-        ...monthly("GIRO CAJERO AUTOMATICO", [3, 4, 5, 6], 1, 50_000),
-        ...monthly("PAGO TARJETA DE CREDITO", [3, 4, 5, 6], 2, 200_000),
-      ])
-    ).toEqual([]);
+  it.each([
+    "GIRO CAJERO AUTOMATICO", "RETIRO EN EFECTIVO", "AVANCE EN EFECTIVO",
+    "PAGO TARJETA DE CREDITO", "PAGO DE LA TARJETA", "PAGO LINEA DE CREDITO",
+  ])("ignores cash and card payments (%s)", (text) => {
+    expect(detect(monthly(text, [3, 4, 5, 6], 2, 200_000))).toEqual([]);
   });
+
+  it("keeps a bill paid online", () => {
+    expect(detect(monthly("PAGO EN LINEA LUZ FICTICIA", [4, 5, 6], 2, 20_000))).toHaveLength(1);
+  });
+
+  // A big shop near payday, months apart and for similar amounts.
+  it("does not call a monthly supermarket trip a bill", () => {
+    const trips = [
+      ["2026-01-04", 58_000], ["2026-02-06", 71_000], ["2026-03-05", 64_000],
+      ["2026-04-03", 52_000], ["2026-05-08", 75_000], ["2026-06-02", 61_000],
+    ] as const;
+    const rows = trips.map(([date, amount]) => charge("SUPERMERCADO FICTICIO", date, amount));
+    expect(detect(rows)).toEqual([]);
+
+    const bill = monthly("COMERCIO FICTICIO", [3, 4, 5, 6], 5, [60_000, 64_000, 57_000, 62_000]);
+    expect(detect(bill)).toHaveLength(1);
+    expect(detect(bill.map((row) => ({ ...row, mcc: "5411" })))).toEqual([]);
+    expect(detect(bill.map((row) => ({ ...row, mcc: "4900" })))).toHaveLength(1);
+  });
+
+  it.each(["WEBPAY SANTIAGO CL", "TRANSBANK WEBPAY PLUS", "MERCADO PAGO PROVIDENCIA CHL"])(
+    "reads %s as a gateway even on a regular day",
+    (text) => {
+      const amounts = [12_000, 13_000, 15_000, 11_000, 14_000, 12_500];
+
+      expect(detect(monthly(text, [1, 2, 3, 4, 5, 6], 5, amounts))).toEqual([]);
+    }
+  );
 });
 
 describe("a charge that did not arrive", () => {
   const rows = () => monthly("STREAMING FICTICIO", [1, 2, 3, 4, 5], 5, 9990);
   const statusOn = (
     today: string,
-    options: Partial<Coverage> = {},
+    options: Reach = {},
     extra: ChargeRow[] = []
   ) => detect([...rows(), ...extra], { today, ...options }).map((c) => c.status);
 
@@ -248,6 +296,32 @@ describe("a charge that did not arrive", () => {
   it("is not claimed when the data does not reach that far", () => {
     expect(statusOn("2026-06-18", { scraped: "2026-06-12" })).toEqual(["unknown"]);
     expect(statusOn("2026-06-18", { scraped: null })).toEqual(["unknown"]);
+  });
+
+  it("is not claimed when nobody read the days it could have come on", () => {
+    const hole = [
+      { from: "2026-01-01", to: "2026-05-20" },
+      { from: "2026-06-14", to: "2026-06-18" },
+    ];
+    expect(statusOn("2026-06-18", { stretches: hole })).toEqual(["unknown"]);
+
+    // July was read, so July is the month it can answer for.
+    hole[1].to = "2026-07-14";
+    expect(detect(rows(), { today: "2026-07-14", stretches: hole })).toMatchObject([
+      { status: "missing", expectedDate: "2026-07-05" },
+    ]);
+  });
+
+  it("turns stale when the data stays behind for months", () => {
+    expect(statusOn("2026-08-12", { scraped: "2026-06-01" })).toEqual(["unknown"]);
+    expect(statusOn("2026-08-13", { scraped: "2026-06-01" })).toEqual(["stale"]);
+  });
+
+  it("does not take a purchase ahead of the due day for next month's charge", () => {
+    const shop = [charge("STREAMING FICTICIO", "2026-05-27", 30_000)];
+
+    expect(detect([...rows(), ...shop], { today: "2026-05-28" })[0].expectedDate).toBe("2026-06-05");
+    expect(statusOn("2026-06-13", {}, shop)).toEqual(["missing"]);
   });
 
   it("reads a file's own reach, not the scraper's, for imported movements", () => {
@@ -305,6 +379,10 @@ describe("matchBudgetItems", () => {
     expect(
       match([found("a", "GIMNASIO FICTICIO 123", 25_000)], [item("i", "Gimnasio ficticio", 9000)])
     ).toEqual({ a: { id: "i", name: "Gimnasio ficticio", named: true } });
+  });
+
+  it("recognises a name too short to compare by words", () => {
+    expect(match([found("a", "3M", 9990)], [item("i", "3m", 9500)]).a.named).toBe(true);
   });
 
   it("asks a partly matching name for a similar amount", () => {

@@ -1792,14 +1792,20 @@ groups them by `normalizeDescription`, product and currency.
 - **Series**: the whole group must be one monthly charge; else it splits into
   clearly different amounts that explain at least 80% of it (two plans of one
   merchant); else only an identical amount repeated four times counts (a plan
-  behind a gateway). Prices compare in `original_currency` when known.
+  behind a gateway). Prices compare in `original_currency` when known. A
+  series whose amount varies also needs a steadier day, and must not be a shop,
+  restaurant, pharmacy or fuel station (by rubro, else by name).
 - **Left out**: texts that name or count instalments, cash withdrawals, card
   payments, and charges a refund of the same amount gave back.
-- **Missing**: claimed only when the product's data covers the expected day plus
-  `MISSING_MARGIN_DAYS`. Scraped rows are covered up to the institution's last
-  `success` run (`partial` does not count) or the product's `balance_as_of`,
-  whichever is earlier; typed or imported rows, up to the last such transaction.
-  Pending, internal-transfer and hand-deleted rows are no evidence of a series
+- **Missing**: claimed only when the product's data covers every day the charge
+  could have come on, up to `MISSING_MARGIN_DAYS` after the expected one.
+  Scraped rows are covered by stretches of the institution's `success` runs
+  (`partial` does not count) at most 7 days apart, because the email scrapers
+  only search the last `EMAIL_LOOKBACK_DAYS` (7 by default; a lower value would
+  leave holes this does not see). A stretch ends at the product's
+  `balance_as_of` when that is earlier. Rows typed or imported are covered from
+  the first `csv_import` row to the last; a `manual` row covers nothing. Data
+  two months behind makes a charge `stale`: only counted, not listed. Pending, internal-transfer and hand-deleted rows are no evidence of a series
   but do prove an arrival.
 - **Presupuesto**: items match by name, and by amount when the name matches
   only in part. There is no stored link, so renaming an item to something

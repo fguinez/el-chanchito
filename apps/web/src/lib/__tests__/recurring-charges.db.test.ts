@@ -89,6 +89,12 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
   const run = (startedAt: string, status = "success") => sql`
     INSERT INTO scraper_runs (method, institution, status, started_at)
     VALUES ('test', 'manual', ${status}, ${startedAt})`;
+  /** Complete runs, a week apart, up to and including `to`. */
+  const runsUntil = async (to: string) => {
+    for (let i = 8; i >= 0; i--) {
+      await run(new Date(Date.parse(`${to}T12:00:00Z`) - i * 7 * 86_400_000).toISOString());
+    }
+  };
   const UNTIL_MAY = ["2026-02-05", "2026-03-05", "2026-04-05", "2026-05-05"];
   const statuses = async () => (await list(NOW)).charges.map((c) => c.status);
 
@@ -115,7 +121,7 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
     await charge(UNTIL_MAY);
     expect(await statuses()).toEqual(["unknown"]);
 
-    await run("2026-06-11T12:00:00Z");
+    await runsUntil("2026-06-11");
     await run("2026-06-18T12:00:00Z", "partial");
     expect(await statuses()).toEqual(["unknown"]);
 
@@ -123,9 +129,17 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
     expect(await statuses()).toEqual(["missing"]);
   });
 
+  it("does not trust runs with unread days between them", async () => {
+    await charge(UNTIL_MAY);
+    await runsUntil("2026-05-20");
+    await run("2026-06-18T12:00:00Z");
+
+    expect(await statuses()).toEqual(["unknown"]);
+  });
+
   it("does not trust a run that left this product behind", async () => {
     await charge(UNTIL_MAY);
-    await run("2026-06-18T12:00:00Z");
+    await runsUntil("2026-06-18");
 
     await sql`UPDATE products SET balance_as_of = ${new Date("2026-06-02T12:00:00Z")}`;
     expect(await statuses()).toEqual(["unknown"]);
@@ -134,9 +148,18 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
     expect(await statuses()).toEqual(["unknown"]);
   });
 
+  it("counts charges whose data is months behind, unless the product is closed", async () => {
+    await charge(["2025-11-05", "2025-12-05", "2026-01-05"]);
+    expect(await list(NOW)).toMatchObject({ charges: [], stale: 1 });
+
+    await sql`UPDATE products SET is_active = false`;
+    expect(await list(NOW)).toMatchObject({ charges: [], stale: 0 });
+  });
+
   it("reads how far an imported file reaches", async () => {
     await charge(UNTIL_MAY, { source: "csv_import" });
-    await run("2026-06-18T12:00:00Z");
+    await runsUntil("2026-06-18");
+    await charge(["2026-06-15"], { source: "manual", amount: 1000 });
     expect(await statuses()).toEqual(["unknown"]);
 
     await charge(["2026-06-15"], { source: "csv_import", amount: 1000 });
@@ -145,7 +168,7 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
 
   it("takes a pending or hand-deleted row as an arrival, not one a scraper withdrew", async () => {
     await charge(UNTIL_MAY);
-    await run("2026-06-18T12:00:00Z");
+    await runsUntil("2026-06-18");
     await charge(["2026-06-05"], { deleted_at: NOW, deleted_by: "scraper" });
     expect(await statuses()).toEqual(["missing"]);
 

@@ -50,9 +50,13 @@ function item(id: string, label: string, extra: Partial<RecurringChargeItem> = {
 
 let charges: RecurringChargeItem[] = [];
 let posts: unknown[] = [];
+let stale = 0;
+let failReload = false;
 
 beforeEach(() => {
   posts = [];
+  stale = 0;
+  failReload = false;
   nav.replace.mockClear();
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
@@ -61,7 +65,8 @@ beforeEach(() => {
       charges = charges.map((c) => ({ ...c, budget: { id: "i", name: body.name, named: true } }));
       return Response.json({ id: "i", ...body }, { status: 201 });
     }
-    return Response.json({ today: "2026-06-18", charges });
+    if (posts.length > 0 && failReload) return new Response(null, { status: 500 });
+    return Response.json({ today: "2026-06-18", charges, stale });
   });
 });
 
@@ -102,6 +107,15 @@ describe("Gastos > Recurrentes", () => {
     expect(nube.queryByText(/No llegó/)).toBeNull();
   });
 
+  it("says that days are unread when later ones are not", async () => {
+    charges = [
+      item("a", "Nube", { status: "unknown", expectedDate: "2026-06-05", coveredThrough: "2026-06-18" }),
+    ];
+    render(<RecurringChargesPage />);
+
+    expect((await rowOf("Nube")).getByText(/Faltan lecturas de esos días/)).toBeTruthy();
+  });
+
   it("opens the charges it is based on, and one of them", async () => {
     charges = [item("a", "Nube")];
     render(<RecurringChargesPage />);
@@ -133,6 +147,28 @@ describe("Gastos > Recurrentes", () => {
     ]);
     await waitFor(() => expect(document.activeElement).toBe(link));
     expect(screen.getByRole("status").textContent).toBe("Nube: agregado a Presupuesto.");
+  });
+
+  it("does not offer a saved item again when the reload fails", async () => {
+    charges = [item("a", "Nube")];
+    failReload = true;
+    render(<RecurringChargesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Agregar a Presupuesto: Nube" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agregar" }));
+
+    const link = await screen.findByRole("link", { name: "En Presupuesto" });
+    await screen.findByRole("alert");
+    await waitFor(() => expect(document.activeElement).toBe(link));
+    expect(screen.queryByRole("button", { name: /Agregar a Presupuesto/ })).toBeNull();
+  });
+
+  it("says so when old data hides charges", async () => {
+    charges = [];
+    stale = 2;
+    render(<RecurringChargesPage />);
+
+    expect(await screen.findByText(/No se muestran 2 cobros/)).toBeTruthy();
+    expect(screen.queryByText(/Todavía no hay cobros/)).toBeNull();
   });
 
   it("asks about an item that only shares the amount", async () => {

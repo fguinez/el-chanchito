@@ -3,12 +3,13 @@ import { detectRecurringCharges } from "@/lib/recurring-charges";
 import { buildHistories, TODAY } from "./recurring-charges-set";
 
 // Precision and recall over a seeded set of invented histories, written without
-// seeing the detector's rules. RECURRING_SEED tries another draw; RECURRING_REPORT=1 prints the figures per kind.
+// seeing the detector's rules (but for payday_shopping). RECURRING_REPORT=1 prints the figures per kind and
+// RECURRING_SEED draws another set; the limits below are for the default one, and some draws fall short of them.
 
 const SEED = Number(process.env.RECURRING_SEED ?? 20260618);
 const PER_KIND = 20;
 const COVERAGE = new Map(
-  ["card", "card2"].map((id) => [id, { scraped: TODAY, entered: null }])
+  ["card", "card2"].map((id) => [id, { scraped: [{ from: "2025-01-01", to: TODAY }], entered: [] }])
 );
 
 function measure(seed: number) {

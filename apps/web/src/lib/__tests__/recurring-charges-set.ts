@@ -487,6 +487,13 @@ const TRAPS: Record<string, Kind> = {
   // Monthly moves between the person's own accounts.
   own_account_transfers: (h, r) =>
     h.spree(monthly(r, { late: [0, 2] }), () => 100000, "TRASPASO A CUENTA DE AHORRO PROPIA", { arrivalOnly: true }),
+  // Not blind: added after a review found it missing. Last, so the kinds above keep their draws.
+  // The big monthly shop around payday, on a fairly regular day.
+  payday_shopping: (h, r) => {
+    const base = between(r, 40000, 160000);
+    const text = pick(r, SUPERS);
+    h.spree(monthly(r, { days: [4, 25], late: [-3, 3], min: 4 }), () => spend(r, base * 0.75, base * 1.25), text);
+  },
 };
 
 // ---------- the set ----------

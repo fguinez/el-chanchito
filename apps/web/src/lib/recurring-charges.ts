@@ -38,6 +38,9 @@ const MAX_PRICE_STEP = 1.5;
 /** Largest distance from the median amount, and the charges it takes. */
 const NEAR_STABLE = { spread: 0.1, minCharges: 4 };
 const VARIABLE = { spread: 0.35, minCharges: 6 };
+/** Without a steady price the day has to be steadier: a monthly supermarket
+ *  trip moves more than this around payday. */
+const VARIABLE_MAX_OFFSET = 2;
 /** Amounts further apart than this are separate plans of one merchant. */
 const PLAN_GAP = 1.15;
 /** Share of a merchant's charges its plans must explain together. */
@@ -45,10 +48,11 @@ const MIN_EXPLAINED = 0.8;
 /** Same-amount charges needed when the rest of the group is unrelated. */
 const MIN_EXACT_CHARGES = 4;
 const REFUND_WINDOW_DAYS = 60;
-/** How far from the expected day any movement with the same name still says
- *  the charge may have arrived. */
-const ARRIVAL_WINDOW_DAYS = 10;
-/** Cycles in a row such movements may stand in for the charge itself. */
+/** Days around the expected one in which any movement with the same name still
+ *  says the charge may have arrived. */
+const ARRIVAL_WINDOW = { before: 4, after: 10 };
+/** Cycles in a row such movements, or days nobody read, may stand in for the
+ *  charge itself. */
 const MAX_UNPROVEN_CYCLES = 2;
 
 /** Gateways and movement words: a name made only of these is shared by
@@ -59,16 +63,34 @@ const SHARED_NAME_WORDS = new Set(
     "klap dlocal ebanx stripe kushki redelcom compraqui " +
     "transferencia transf traspaso tercero terceros un otro otros banco bancos cuenta cuentas " +
     "compras nacional internacional comercio web internet online aprobada tarjeta debito credito " +
-    "automatico servicio servicios pagos cargos"
+    "automatico servicio servicios pagos cargos plus one click oneclick " +
+    // Places a card statement adds after the name.
+    "chile chl santiago providencia condes vitacura nunoa maipu florida huechuraba " +
+    "valparaiso vina mar concepcion antofagasta serena temuco rancagua region metropolitana"
   ).split(" ")
 );
 
-/** Cash withdrawals and card payments: regular, but not a charge. */
+/** Cash withdrawals and card or credit line payments: regular, but not a
+ *  charge. */
 const NOT_A_CHARGE =
-  /\b(giro|giros|cajero|cajeros|atm)\b|\bpago (\w+ )?tarjeta\b|\bavance efectivo\b/;
+  /\b(giro|giros|cajero|cajeros|atm)\b|\bpago (\w+ ){0,2}(tarjeta|linea( de)? credito)\b|\b(avance|retiro)( en| de)? efectivo\b/;
 
 const REFUND_WORDS =
-  /\b(devolucion|reembolso|reversa|reverso|anulacion|anulada|refund|abono|nota credito)\b/g;
+  /\b(devolucion|reembolso|reversa|reverso|anulacion|anulada|refund|abono|nota( de)? credito)\b/g;
+
+/** Shops, restaurants, pharmacies and fuel (ISO 18245), but not the 596x codes
+ *  of subscriptions and insurance sold at a distance, nor the 581x codes of
+ *  digital goods. */
+const RETAIL_MCC = /^5(?!96|81[5-8])[2-9]\d\d$/;
+/** The same shops by name, for a source that reports no code. */
+const RETAIL_NAME =
+  /\b(super|supermercados?|hiper|hipermercados?|minimarket|almacen|farmacias?|restaurante?|panaderia|cafeteria|lider|jumbo|tottus|unimarc|acuenta|santa isabel|cruz verde|salcobrand|ahumada|copec|shell|petrobras|aramco)\b/;
+
+function isRetail(row: ChargeRow): boolean {
+  return row.mcc
+    ? RETAIL_MCC.test(row.mcc)
+    : RETAIL_NAME.test(normalizeDescription(row.description));
+}
 
 export interface ChargeRow {
   id: string;
@@ -84,6 +106,8 @@ export interface ChargeRow {
   /** What the merchant charged in its own currency (V054). */
   originalAmount: number | null;
   originalCurrency: string | null;
+  /** The merchant's category code, when known. */
+  mcc?: string | null;
   /** Read by a scraper, not typed in or imported from a file. */
   scraped: boolean;
   /** Proves that something arrived but is no evidence of a series: a pending
@@ -91,11 +115,17 @@ export interface ChargeRow {
   arrivalOnly: boolean;
 }
 
-/** The last day each source of a product's movements is known to cover; null
- *  when unknown. */
+/** Days read without a hole, both ends included. */
+export interface Stretch {
+  from: string;
+  to: string;
+}
+
+/** The days each source of a product's movements is known to cover, oldest
+ *  first; empty when unknown. */
 export interface Coverage {
-  scraped: string | null;
-  entered: string | null;
+  scraped: readonly Stretch[];
+  entered: readonly Stretch[];
 }
 
 export interface Occurrence {
@@ -114,8 +144,9 @@ export interface PriceChange {
 
 /** `ok`: up to date or not due yet. `missing`: the due charge did not arrive,
  *  and the data covers the days it could have. `unknown`: it is due, but the
- *  data does not reach that far. */
-export type RecurringStatus = "ok" | "missing" | "unknown";
+ *  data does not cover those days. `stale`: that has lasted for months, so
+ *  nothing can be said about it. */
+export type RecurringStatus = "ok" | "missing" | "unknown" | "stale";
 
 export interface RecurringCharge {
   /** The id of its latest charge. */
@@ -238,7 +269,7 @@ interface Series extends Cadence {
 
 /** "02/06" at any place of a description: position and total. */
 function counterOf(description: string): [number, number] | null {
-  const match = /(?<![\d/])(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})(?![\d/])/i.exec(description);
+  const match = /(?<![\d/])(\d{1,3})\s*(?:\/|de)\s*(\d{1,3})(?![\d/])/i.exec(description);
   return match ? [Number(match[1]), Number(match[2])] : null;
 }
 
@@ -281,11 +312,13 @@ function seriesOf(
     }
   }
 
+  if (charges.some((c) => isRetail(c.row))) return null;
   const steady = n >= NEAR_STABLE.minCharges && withinSpread(prices, NEAR_STABLE.spread);
   const bill =
     allowVariable && n >= VARIABLE.minCharges && withinSpread(prices, VARIABLE.spread);
-  if (!steady && !bill) return null;
-  return { ...cadence, charges: [...charges], variable: true, priceSince: 0 };
+  const steadyDay = steady || bill ? monthlyCadence(charges, VARIABLE_MAX_OFFSET) : null;
+  if (!steadyDay) return null;
+  return { ...steadyDay, charges: [...charges], variable: true, priceSince: 0 };
 }
 
 /** The charges split where sorted prices leave a gap, each part by date. */
@@ -321,22 +354,40 @@ function findSeries(charges: Charge[], sharedName: boolean): Series[] {
 /** A movement that names its instalment ("CUOTA 02/06", "3 CUOTAS"). A plain
  *  "CUOTA GIMNASIO" does not. */
 function namesInstalment(description: string): boolean {
-  return /\bcuotas\b|\bcuota\W*(n\W{0,2})?\d|\d\W*cuota\b/i.test(description);
+  return /\bcuotas\b|\bcuota\W*(n(ro|um|umero)?\W{0,2})?\d|\d\W*cuota\b/i.test(description);
 }
 
 /** The name rows group under; "" for a movement that is never a charge. */
 function nameKey(row: ChargeRow): string {
-  let name = normalizeDescription(row.description);
-  if (row.amount > 0) name = name.replace(REFUND_WORDS, " ").replace(/\s+/g, " ").trim();
+  const name = normalizeDescription(row.description);
   if (NOT_A_CHARGE.test(name) || namesInstalment(row.description)) return "";
   return descriptionTokens(name).length > 0 ? name : "";
 }
 
+/** What a refund and its charge share: their meaningful words, product and
+ *  currency ("DEVOLUCION DE STREAMING" gives back "STREAMING"). */
+function refundKey(row: ChargeRow): string {
+  const name = normalizeDescription(row.description).replace(REFUND_WORDS, " ");
+  return [row.productId, row.currency, ...descriptionTokens(name).sort()].join(" ");
+}
+
+function givesBack(refund: ChargeRow, charge: ChargeRow): boolean {
+  if (charge.amount === -refund.amount) return true;
+  // Billed in pesos at another rate, but the same dollars.
+  return (
+    charge.originalCurrency !== null &&
+    charge.originalCurrency === refund.originalCurrency &&
+    charge.originalAmount !== null &&
+    refund.originalAmount !== null &&
+    Math.abs(charge.originalAmount) === Math.abs(refund.originalAmount)
+  );
+}
+
 /** The charges that count: those a later refund of the same amount gave back
  *  only prove an arrival. */
-function countedCharges(rows: readonly ChargeRow[]): Charge[] {
+function countedCharges(rows: readonly ChargeRow[], refunds: readonly ChargeRow[]): Charge[] {
   const charges = rows
-    .filter((row) => row.amount < 0 && !row.arrivalOnly)
+    .filter((row) => !row.arrivalOnly)
     .map((row) => ({
       row,
       day: toDayNumber(row.date),
@@ -344,13 +395,12 @@ function countedCharges(rows: readonly ChargeRow[]): Charge[] {
     }))
     .sort((a, b) => a.day - b.day || a.row.id.localeCompare(b.row.id));
   const refunded = new Set<Charge>();
-  for (const refund of rows) {
-    if (refund.amount <= 0 || refund.arrivalOnly) continue;
+  for (const refund of refunds) {
     const day = toDayNumber(refund.date);
     const charge = charges.findLast(
       (c) =>
         !refunded.has(c) &&
-        c.row.amount === -refund.amount &&
+        givesBack(refund, c.row) &&
         c.day <= day &&
         day - c.day <= REFUND_WINDOW_DAYS
     );
@@ -377,26 +427,43 @@ function standing(
   series: Series,
   others: readonly ChargeRow[],
   today: string,
-  covered: string | null
+  stretches: readonly Stretch[]
 ): Pick<RecurringCharge, "status" | "expectedDate"> | null {
+  const now = toDayNumber(today);
   const dueIn = (month: number) => dayInMonth(month, series.day);
   const last = series.charges.at(-1)!;
   const arrivals = others.map((row) => toDayNumber(row.date)).filter((day) => day > last.day);
+  const arrived = (month: number) =>
+    dueIn(month) <= now &&
+    arrivals.some(
+      (day) =>
+        day >= dueIn(month) - ARRIVAL_WINDOW.before && day <= dueIn(month) + ARRIVAL_WINDOW.after
+    );
+  const late = (month: number) => now > dueIn(month) + MISSING_MARGIN_DAYS;
+  /** Every day the charge could have come on was read. */
+  const covered = (month: number) =>
+    late(month) &&
+    stretches.some(
+      ({ from, to }) =>
+        toDayNumber(from) <= dueIn(month) - ARRIVAL_WINDOW.before &&
+        toDayNumber(to) > dueIn(month) + MISSING_MARGIN_DAYS
+    );
+  /** Nobody read those days, but later ones were: judge the later month. */
+  const unread = (month: number) =>
+    !covered(month) && [1, 2, 3].some((ahead) => covered(month + ahead));
+
   const next = series.months.at(-1)! + 1;
   let due = next;
-  while (arrivals.some((day) => Math.abs(day - dueIn(due)) <= ARRIVAL_WINDOW_DAYS)) {
+  while (arrived(due) || unread(due)) {
     due++;
     // Something else goes by this name now (another card, unrelated purchases).
     if (due - next > MAX_UNPROVEN_CYCLES) return null;
   }
 
-  const now = toDayNumber(today);
-  const known = covered === null ? -Infinity : Math.min(now, toDayNumber(covered));
-  const lateBy = (day: number, month: number) => day > dueIn(month) + MISSING_MARGIN_DAYS;
-  if (lateBy(known, due + 1) || lateBy(now, due + 2)) return null;
   const expectedDate = toDate(dueIn(due));
-  if (lateBy(known, due)) return { status: "missing", expectedDate };
-  return { status: lateBy(now, due) ? "unknown" : "ok", expectedDate };
+  if (covered(due)) return covered(due + 1) ? null : { status: "missing", expectedDate };
+  if (late(due + 2)) return { status: "stale", expectedDate };
+  return { status: late(due) ? "unknown" : "ok", expectedDate };
 }
 
 /** The recurring charges in `rows`, dearest first within each currency. */
@@ -405,8 +472,13 @@ export function detectRecurringCharges(
   { today, coverage }: { today: string; coverage: ReadonlyMap<string, Coverage> }
 ): RecurringCharge[] {
   const out: RecurringCharge[] = [];
+  const past = rows.filter((row) => row.date <= today);
+  const refunds = Map.groupBy(
+    past.filter((row) => row.amount > 0 && !row.arrivalOnly),
+    refundKey
+  );
   const byName = Map.groupBy(
-    rows.filter((row) => row.date <= today),
+    past.filter((row) => row.amount < 0),
     nameKey
   );
   byName.delete("");
@@ -414,17 +486,20 @@ export function detectRecurringCharges(
     const sharedName = descriptionTokens(name).every((token) => SHARED_NAME_WORDS.has(token));
     const groups = Map.groupBy(named, (row) => `${row.productId} ${row.currency}`);
     const found = [...groups.values()].flatMap((group) =>
-      [...Map.groupBy(countedCharges(group), (c) => c.row.originalCurrency).values()].flatMap(
-        (charges) => findSeries(charges, sharedName)
-      )
+      [
+        ...Map.groupBy(
+          countedCharges(group, refunds.get(refundKey(group[0])) ?? []),
+          (c) => c.row.originalCurrency
+        ).values(),
+      ].flatMap((charges) => findSeries(charges, sharedName))
     );
     const taken = new Set(found.flatMap((series) => series.charges.map((c) => c.row)));
-    const others = named.filter((row) => row.amount < 0 && !taken.has(row));
+    const others = named.filter((row) => !taken.has(row));
     for (const series of found) {
       const last = series.charges.at(-1)!.row;
       const covers = coverage.get(last.productId);
-      const coveredThrough = (last.scraped ? covers?.scraped : covers?.entered) ?? null;
-      const state = standing(series, others, today, coveredThrough);
+      const stretches = (last.scraped ? covers?.scraped : covers?.entered) ?? [];
+      const state = standing(series, others, today, stretches);
       if (!state) continue;
       const amounts = series.charges.map((c) => -c.row.amount);
       const recent = amounts.slice(-12);
@@ -449,7 +524,7 @@ export function detectRecurringCharges(
           ? { percent: (changed.price / before.price - 1) * 100, since: changed.row.date }
           : null,
         ...state,
-        coveredThrough,
+        coveredThrough: stretches.at(-1)?.to ?? null,
         occurrences: series.charges
           .map(({ row }) => ({ id: row.id, date: row.date, amount: -row.amount }))
           .reverse(),
@@ -489,13 +564,19 @@ export function matchBudgetItems(
   today: string
 ): Map<string, BudgetMatch> {
   const tokensOf = (text: string) => descriptionTokens(normalizeDescription(text));
+  // "TV" or "3M" leave no token: the same text is the same name.
+  const plain = (text: string) =>
+    text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
   const pairs = charges.flatMap((charge) => {
-    const names = [charge.label, charge.description, charge.suggestedName].map(tokensOf);
+    const texts = [charge.label, charge.description, charge.suggestedName];
+    const names = texts.map(tokensOf);
     return items
       .filter((item) => fixedExpenseStatus(item, today) !== "ended")
       .map((item) => {
         const itemTokens = tokensOf(item.name);
-        const similarity = Math.max(...names.map((name) => tokenSimilarity(itemTokens, name)));
+        const similarity = texts.some((text) => plain(text) === plain(item.name))
+          ? 1
+          : Math.max(...names.map((name) => tokenSimilarity(itemTokens, name)));
         const clp = charge.monthlyClp;
         const apart =
           clp && item.amount > 0 ? Math.max(clp / item.amount, item.amount / clp) : Infinity;
