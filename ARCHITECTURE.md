@@ -132,6 +132,7 @@
         ┌────────────────────────────────────┐
         │          Browser (React)           │
         │  - Inicio: monitors in alert +     │
+        │    upcoming payments +             │
         │    scraper status                  │
         │  - Monitor cards + detail,         │
         │    Variaciones (adjustments)       │
@@ -1782,6 +1783,16 @@ closing and due dates, billed amount, minimum payment) are `CreditCardMetrics`
 fields, and the cycle days are `CreditCardAttributes.statement_day` /
 `due_day`.
 
+`lib/card-billing.ts` turns those into a card's cycle and what is still owed.
+Inicio's "Próximos pagos" (`GET /api/upcoming-payments`) runs the same
+`summarizeBilling` over the same newest `PRODUCT_TRANSACTIONS_LIMIT` movements
+as the card's page, for every active credit card, so the two agree.
+`lib/upcoming-payments.ts` only picks and orders the rows. It differs from the
+page in one case: when `products.balance_as_of` is over `STALE_AFTER_HOURS` old
+it gives no amount, because a payment made since may be missing. Amounts stay in
+each card's currency and are never added up. Loans are left out: no scraper
+fills their `next_payment_date`.
+
 ### On-demand refresh (control endpoint)
 
 Scrapers normally run only on their APScheduler intervals. The scheduled service
@@ -2280,7 +2291,7 @@ el-chanchito/
 │   │   │   ├── components/
 │   │   │   │   ├── automations/      # Automation list, editor, condition builder, preview
 │   │   │   │   ├── charts/           # Interactive chart + axis ranges
-│   │   │   │   ├── dashboard/        # ScraperStatus, CsvImport
+│   │   │   │   ├── dashboard/        # ScraperStatus, UpcomingPaymentsCard, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
 │   │   │   │   ├── monitors/         # MonitorCard, MonitorForm
 │   │   │   │   ├── layout/           # Sidebar
