@@ -14,6 +14,10 @@ The suite must never load the developer's real `DATABASE_URL`: `main` calls
 imports dotenv), `load_dotenv` becomes a no-op and `DATABASE_URL` is dropped
 from the environment; only `db_conn` / `unmigrated_db` set it, to a disposable
 `chanchito_test_*` database.
+
+Nor may a test read or write the checkout's BanChile session, whose directory
+also holds the last login attempt: every test gets a session path of its own
+(`_isolated_banchile_state`).
 """
 
 import os
@@ -40,6 +44,8 @@ import tempfile  # noqa: E402
 os.environ["CREDENTIALS_KEY_FILE"] = os.path.join(
     tempfile.mkdtemp(prefix="chanchito-test-key-"), "credentials_key"
 )
+
+_BANCHILE_STATE_DIR = tempfile.mkdtemp(prefix="chanchito-test-banchile-")
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402
@@ -69,6 +75,13 @@ def pytest_collection_modifyitems(items):
     for item in items:
         if _DB_FIXTURES & set(getattr(item, "fixturenames", ())):
             item.add_marker(pytest.mark.db)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_banchile_state(monkeypatch):
+    """A BanChile session path no other test uses; nothing is created there."""
+    path = os.path.join(_BANCHILE_STATE_DIR, f"{uuid4().hex}.json")
+    monkeypatch.setenv("BANCHILE_SESSION_FILE", path)
 
 
 def _admin(dsn: str) -> psycopg.Connection:
