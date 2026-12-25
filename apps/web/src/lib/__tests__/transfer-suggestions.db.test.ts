@@ -2,30 +2,29 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { SCORE_SHARED_INSTITUTION_MATCH } from "@/lib/transfer-suggestions";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
 // The suggestions SQL (and the Vincular dialog's link candidates) against a
-// real PostgreSQL. Runs only with
-// TEST_DATABASE_URL naming a disposable server (`make test-db-up` starts one;
-// the database in the URL is only the maintenance connection): the suite
-// creates its own chanchito_test_* database, applies every migration with
-// migrate.mjs, and drops it at the end. Without the variable it is skipped.
-// Every test starts from the same products and no transactions, and seeds
-// the rows it needs.
+// real PostgreSQL. Runs only with TEST_DATABASE_URL naming a disposable server
+// (`make test-db-up` starts one; the database in the URL is only the
+// maintenance connection): the suite creates its own chanchito_test_*
+// database, applies every migration with migrate.mjs, and drops it at the end.
+// Without the variable it is skipped, or fails in CI. Every test starts from
+// the same products and no transactions, and seeds the rows it needs.
 //
 // Every name, description, date and amount is synthetic (see the repo's
 // personal data policy): fake products at fake institutions, $ 1.000.000,
 // $ 999.999 and $ 2.500.000 movements.
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const TODAY = "2026-09-30";
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type Suggestions = typeof import("@/lib/transfer-suggestions-db");
 type Transfers = typeof import("@/lib/transfers-db");
 
-describe.skipIf(!ADMIN_URL)("transfer suggestions (real PostgreSQL)", () => {
+describeDb("transfer suggestions (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;

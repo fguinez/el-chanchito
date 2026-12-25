@@ -2,14 +2,15 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
 // GET /api/institutions/[slug]/products/[product] against a real PostgreSQL:
 // the V044 billing columns as the route reads them (DATE as a plain day) and
 // the card's billing block built from them. Runs only with TEST_DATABASE_URL
 // naming a disposable server (`make test-db-up` starts one): the suite creates
-// its own chanchito_test_* database, applies every migration with
-// migrate.mjs, and drops it at the end. Without the variable it is skipped.
+// its own chanchito_test_* database, applies every migration with migrate.mjs,
+// and drops it at the end. Without the variable it is skipped, or fails in CI.
 // Provider rates are stubbed so nothing reaches the network.
 //
 // Every name, date and amount is synthetic (see the repo's personal data
@@ -19,13 +20,12 @@ vi.mock("@/lib/rate-book", () => ({
   getRateBook: async () => ({ provider: { CLP: 1 }, overrides: [] }),
 }));
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type ProductRoute =
   typeof import("@/app/api/institutions/[slug]/products/[product]/route");
 
-describe.skipIf(!ADMIN_URL)("product route billing (real PostgreSQL)", () => {
+describeDb("product route billing (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
