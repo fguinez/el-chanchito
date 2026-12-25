@@ -108,6 +108,50 @@ describe.skipIf(!ADMIN_URL)("GET /api/upcoming-payments (real PostgreSQL)", () =
         (${partial}, 'PAGO BORRADO', 500000, '2026-10-21', 'scraper', 'p-2', false, now()),
         (${partial}, 'PAGO ANTERIOR', 500000, '2026-10-10', 'scraper', 'p-3', false, NULL)`;
 
+    // A credit the bank still lists as unbilled, whatever its date, and a
+    // linked payment equal to a charge (not its reversal) both pay the card.
+    const mixed = await addProduct("mixta");
+    await sql`
+      INSERT INTO transactions (product_id, description, amount, transaction_date,
+        source, external_id, is_internal_transfer, billing_status)
+      VALUES
+        (${mixed}, 'ABONO DE PRUEBA', 50000, '2026-10-12', 'scraper', 'm-1', false, 'unbilled'),
+        (${mixed}, 'COMPRA DE PRUEBA', -70000, '2026-10-20', 'scraper', 'm-2', false, 'unbilled'),
+        (${mixed}, 'PAGO DE PRUEBA', 70000, '2026-10-21', 'scraper', 'm-3', true, 'unbilled')`;
+    // A movement billed on a newer statement than the one in metrics.
+    const closed = await addProduct("cerrada");
+    await sql`
+      INSERT INTO transactions (product_id, description, amount, transaction_date,
+        source, external_id, billing_status, statement_date)
+      VALUES (${closed}, 'COMPRA DE PRUEBA', -70000, '2026-10-20', 'scraper', 'c-1',
+        'billed', '2026-10-30')`;
+    // Past the page's cap: the 500th newest movement counts, the 501st does not.
+    const long = await addProduct("larga");
+    const cut = await addProduct("cortada");
+    await sql`
+      INSERT INTO transactions (product_id, description, amount, transaction_date,
+        source, external_id)
+      SELECT p, 'COMPRA DE PRUEBA', -1000, '2026-10-20'::date, 'scraper', 'l-' || n
+      FROM unnest(${[long, cut]}::uuid[]) p, generate_series(1, 499) n
+      UNION ALL
+      SELECT p, 'COMPRA DE PRUEBA', -1000, '2026-10-20'::date, 'scraper', 'x-' || n
+      FROM unnest(${[cut]}::uuid[]) p, generate_series(1, 2) n
+      UNION ALL VALUES
+        (${long}::uuid, 'PAGO DE PRUEBA', 100000, '2026-10-19'::date, 'scraper', 'l-500'),
+        (${long}::uuid, 'PAGO DE PRUEBA', 200000, '2026-10-18'::date, 'scraper', 'l-501')`;
+    // The last run read the balance but not the statement; only the first
+    // card's recent readings had one.
+    const bare = { kind: "credit_card", available: 2500000 };
+    const missed = await addProduct("sin-estado", { metrics: bare });
+    const never = await addProduct("nunca-informa", { metrics: bare });
+    const longAgo = await addProduct("dejo-de-informar", { metrics: bare });
+    await sql`
+      INSERT INTO product_snapshots (product_id, balance, metrics, as_of, source)
+      VALUES
+        (${missed}, 1000000, ${sql.json(STATEMENT)}, '2026-10-16T15:00:00Z', 'scraper'),
+        (${never}, 1000000, ${sql.json(bare)}, '2026-10-16T15:00:00Z', 'scraper'),
+        (${longAgo}, 1000000, ${sql.json(STATEMENT)}, '2026-07-16T15:00:00Z', 'scraper')`;
+
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
     const res = await GET();
@@ -132,11 +176,27 @@ describe.skipIf(!ADMIN_URL)("GET /api/upcoming-payments (real PostgreSQL)", () =
       ["vencida", "overdue", -1, 1000000, "CLP"],
       ["dolares", "pending", 2, 1234.56, "USD"],
       ["abonada", "minimum_paid", 4, 900000, "CLP"],
+      ["cortada", "pending", 4, 1000000, "CLP"],
+      ["larga", "minimum_paid", 4, 900000, "CLP"],
+      ["mixta", "minimum_paid", 4, 880000, "CLP"],
       ["antigua", "unknown", 9, null, "CLP"],
+      ["cerrada", "unknown", null, null, "CLP"],
+      ["sin-estado", "unknown", null, null, "CLP"],
     ]);
   });
 
-  it.each(["vencida", "dolares", "abonada"])(
+  it("says why an amount is missing and when the movements were cut short", () => {
+    const bySlug = (slug: string) =>
+      body.payments.find((p) => p.productSlug === slug);
+    expect(bySlug("cerrada")?.unknown).toEqual({
+      reason: "statement_missing",
+      closedOn: "2026-10-30",
+    });
+    expect(bySlug("sin-estado")?.unknown).toEqual({ reason: "not_reported" });
+    expect(bySlug("cortada")?.estimated).toBe(true);
+  });
+
+  it.each(["vencida", "dolares", "abonada", "larga", "mixta"])(
     "gives the figures of the card's own page: %s",
     async (slug) => {
       const res = await productRoute.GET(

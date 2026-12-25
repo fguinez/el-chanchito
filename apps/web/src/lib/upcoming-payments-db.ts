@@ -1,6 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { accounts, institutions, products, transactions } from "@/lib/db/schema";
+import {
+  accounts,
+  institutions,
+  products,
+  productSnapshots,
+  transactions,
+} from "@/lib/db/schema";
 import {
   newestTransactionsFirst,
   notDeleted,
@@ -14,6 +20,27 @@ import {
   toUpcomingPayment,
   type UpcomingPaymentsResponse,
 } from "@/lib/upcoming-payments";
+
+/** How far back an earlier reading counts as "this card reports its billing":
+ *  a statement a month, with room for one that was missed. */
+const REPORTED_WITHIN_DAYS = 62;
+
+/** Whether a recent reading of the card brought a billed amount. */
+async function reportedRecently(productId: string, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - REPORTED_WITHIN_DAYS * 86_400_000);
+  const rows = await db
+    .select({ id: productSnapshots.id })
+    .from(productSnapshots)
+    .where(
+      and(
+        eq(productSnapshots.productId, productId),
+        gte(productSnapshots.asOf, since),
+        sql`${productSnapshots.metrics} ->> 'billed_amount' IS NOT NULL`
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
 
 /** The active credit cards' payments as of `now`. Each card is summarized over
  *  the same movements its own page loads, so both show the same figures. */
@@ -86,8 +113,13 @@ export async function loadUpcomingPayments(
           currency: card.currency,
         },
         billing.summary,
-        card.balanceAsOf,
-        now
+        {
+          readAt: card.balanceAsOf,
+          reportedBefore:
+            billing.summary.statement.billedAmount == null &&
+            (await reportedRecently(card.productId, now)),
+          now,
+        }
       );
     })
   );

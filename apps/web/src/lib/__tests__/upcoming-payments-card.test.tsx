@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UpcomingPaymentsCard } from "@/components/dashboard/UpcomingPaymentsCard";
+import HomePage from "@/app/(dashboard)/page";
 import type { UpcomingPayment } from "@/lib/upcoming-payments";
 
 // Synthetic cards only: fake names, last-4 1234 and amounts.
@@ -20,6 +21,7 @@ function payment(overrides: Partial<UpcomingPayment> = {}): UpcomingPayment {
     amount: 1000000,
     estimated: false,
     minimumPayment: 100000,
+    transferredToLocalCurrency: null,
     unknown: null,
     ...overrides,
   };
@@ -55,6 +57,18 @@ describe("UpcomingPaymentsCard", () => {
     expect(container.childElementCount).toBe(0);
   });
 
+  it("is on Inicio", async () => {
+    vi.stubGlobal("fetch", async (url: string) => ({
+      ok: url === "/api/upcoming-payments",
+      json: async () =>
+        url === "/api/upcoming-payments" ? { payments: [payment()] } : [],
+    }));
+    render(<HomePage />);
+    expect(
+      await screen.findByRole("region", { name: "Próximos pagos" })
+    ).toBeTruthy();
+  });
+
   it("says so when the list cannot be loaded", async () => {
     respond([], false);
     render(<UpcomingPaymentsCard />);
@@ -84,6 +98,7 @@ describe("UpcomingPaymentsCard", () => {
         estimated: true,
         status: "minimum_paid",
         minimumPayment: null,
+        transferredToLocalCurrency: 1234.56,
         dueDate: { date: "2026-11-05", estimated: true },
       }),
       payment({ productId: "p-3", status: "paid", amount: null, minimumPayment: null }),
@@ -96,6 +111,7 @@ describe("UpcomingPaymentsCard", () => {
     expect(dollars).toContain("1,234.56 USD por pagar Mínimo pagado");
     expect(dollars).toContain("05-11-2026 (estimada)");
     expect(dollars).toContain("Estimado con los pagos leídos");
+    expect(dollars).toContain("Traspasado a pesos: 1,234.56 USD");
     expect(paid).toContain("Pagada");
     expect(paid).not.toContain("$");
   });

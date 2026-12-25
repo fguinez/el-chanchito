@@ -116,6 +116,7 @@ function PaymentRow({ payment }: { payment: UpcomingPayment }) {
 /** The amount still owed and its state, or why there is no amount. */
 function Figure({ payment }: { payment: UpcomingPayment }) {
   const { amount, currency, minimumPayment, unknown } = payment;
+  const transferred = payment.transferredToLocalCurrency;
   if (unknown) {
     return (
       <>
@@ -142,6 +143,11 @@ function Figure({ payment }: { payment: UpcomingPayment }) {
       {minimumPayment != null && (
         <p className="text-xs tabular-nums text-muted-foreground">
           Pago mínimo: {formatAmount(currency, minimumPayment)}
+        </p>
+      )}
+      {transferred != null && (
+        <p className="text-xs tabular-nums text-muted-foreground">
+          Traspasado a pesos: {formatAmount(currency, transferred)}
         </p>
       )}
     </>

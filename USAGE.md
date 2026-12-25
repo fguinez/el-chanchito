@@ -433,8 +433,10 @@ the dashboard worked out itself are marked as estimates.
 
 It says **Monto sin dato**, with the reason, when the card was last read more
 than two days ago, when a statement closed and has not been read yet, or when
-the bank gave no billed amount. The whole card is hidden when there is nothing
-to show; inactive cards and loans are never listed.
+the last reading brought no billed amount. A card whose bank never reports a
+billed amount is listed only while its estimated due date is ahead. The whole
+card is hidden when there is nothing to show; inactive cards and loans are never
+listed.
 
 ## Monthly Workflow
 

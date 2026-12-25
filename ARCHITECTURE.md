@@ -1787,10 +1787,13 @@ fields, and the cycle days are `CreditCardAttributes.statement_day` /
 Inicio's "Próximos pagos" (`GET /api/upcoming-payments`) runs the same
 `summarizeBilling` over the same newest `PRODUCT_TRANSACTIONS_LIMIT` movements
 as the card's page, for every active credit card, so the two agree.
-`lib/upcoming-payments.ts` only picks and orders the rows. It differs from the
-page in one case: when `products.balance_as_of` is over `STALE_AFTER_HOURS` old
-it gives no amount, because a payment made since may be missing. Amounts stay in
-each card's currency and are never added up. Loans are left out: no scraper
+`lib/upcoming-payments.ts` only picks and orders the rows. Unlike the page, it
+gives no amount when `products.balance_as_of` is over `STALE_AFTER_HOURS` old,
+because a payment made since may be missing. A recent `balance_as_of` does not
+prove the movements were read too: neither view notices a run that missed only
+those. A run that misses the statement replaces `metrics` without it, so a card
+with a billed amount in a recent `product_snapshots` row stays listed, with no
+amount. Amounts stay in each card's currency and are never added up. Loans are left out: no scraper
 fills their `next_payment_date`.
 
 ### On-demand refresh (control endpoint)

@@ -34,7 +34,8 @@ export type UnknownAmount =
   /** A statement closed that has not been read. `closedOn` is its closing;
    *  null when the statement that was read has no date. */
   | { reason: "statement_missing"; closedOn: string | null }
-  /** The last reading brought no billed amount. */
+  /** The last reading brought no billed amount: the bank does not report it,
+   *  or that part of the run failed. */
   | { reason: "not_reported" };
 
 /** What identifies a card in the list. */
@@ -61,6 +62,10 @@ export interface UpcomingPayment extends PaymentCard {
   estimated: boolean;
   /** The statement's minimum payment while it is not covered yet. */
   minimumPayment: number | null;
+  /** The part of a foreign-currency statement the bank moved to the peso
+   *  statement, while something is owed; as the card's page, `amount` does not
+   *  subtract it. */
+  transferredToLocalCurrency: number | null;
   /** Set only when `status` is "unknown". */
   unknown: UnknownAmount | null;
 }
@@ -74,16 +79,22 @@ export interface UpcomingPaymentsResponse {
 /**
  * What a card says in the list, or null when it has nothing to say: its last
  * statement billed nothing, it was paid and its due date passed (or is
- * unknown), or it never reports a billed amount and has no due date ahead.
+ * unknown), or it does not report billed amounts and has no due date ahead.
  *
- * `readAt` is when a scraper last confirmed the card's figures. An old reading
- * gives "unknown" rather than an amount, or a "paid", that may be out of date.
+ * `readAt` is when a scraper last confirmed the card's balance and statement
+ * figures (not its movements). An old reading gives "unknown" rather than an
+ * amount, or a "paid", that may be out of date. `reportedBefore` says a recent
+ * reading did bring a billed amount: a run that misses the statement erases it,
+ * and the card must not drop out of the list for that.
  */
 export function toUpcomingPayment(
   card: PaymentCard,
   summary: CardBillingSummary,
-  readAt: Date | null,
-  now: Date
+  {
+    readAt,
+    reportedBefore,
+    now,
+  }: { readAt: Date | null; reportedBefore: boolean; now: Date }
 ): UpcomingPayment | null {
   const { asOf, cycle, statement } = summary;
   const dueDate = cycle?.dueDate ?? null;
@@ -101,18 +112,19 @@ export function toUpcomingPayment(
     amount: null,
     estimated: false,
     minimumPayment: null,
+    transferredToLocalCurrency: null,
     unknown: reason,
   });
 
-  if (statement.billedAmount == null) {
-    return ahead ? unknown({ reason: "not_reported" }) : null;
-  }
+  const reported = statement.billedAmount != null;
+  if (!reported && !reportedBefore && !ahead) return null;
   if (!readAt || isStale(readAt.toISOString(), now)) {
     return unknown({
       reason: "stale",
       readOn: readAt ? santiagoDay(readAt) : null,
     });
   }
+  if (!reported) return unknown({ reason: "not_reported" });
   if (debt === "unknown") {
     return unknown({
       reason: "statement_missing",
@@ -130,6 +142,7 @@ export function toUpcomingPayment(
       amount: null,
       estimated,
       minimumPayment: null,
+      transferredToLocalCurrency: null,
       unknown: null,
     };
   }
@@ -147,6 +160,7 @@ export function toUpcomingPayment(
       !minimumPaid && (statement.minimumPayment ?? 0) > 0
         ? statement.minimumPayment
         : null,
+    transferredToLocalCurrency: statement.transferredToLocalCurrency || null,
     unknown: null,
   };
 }

@@ -40,6 +40,7 @@ function entry({
   transactions = [] as BillingTransactionInput[],
   truncated = false,
   readAt = undefined as Date | null | undefined,
+  reportedBefore = false,
 } = {}): UpcomingPayment | null {
   const now = new Date(`${today}T15:00:00Z`);
   const billing = summarizeBilling({
@@ -53,8 +54,7 @@ function entry({
   return toUpcomingPayment(
     CARD,
     billing!.summary,
-    readAt === undefined ? now : readAt,
-    now
+    { readAt: readAt === undefined ? now : readAt, reportedBefore, now }
   );
 }
 
@@ -68,6 +68,7 @@ describe("toUpcomingPayment", () => {
       amount: 1000000,
       estimated: false,
       minimumPayment: 100000,
+      transferredToLocalCurrency: null,
       unknown: null,
     });
   });
@@ -168,6 +169,42 @@ describe("toUpcomingPayment", () => {
     });
     expect(entry({ today: "2026-11-06", attributes, metrics })).toBeNull();
     expect(entry({ attributes: { kind: "credit_card" }, metrics })).toBeNull();
+  });
+
+  it("keeps a card whose last reading missed the statement", () => {
+    const metrics = { kind: "credit_card", available: 2500000 };
+    // No dates at all (BCI Lider), then a due day that already passed.
+    expect(entry({ metrics, reportedBefore: true })).toMatchObject({
+      status: "unknown",
+      dueDate: null,
+      amount: null,
+      unknown: { reason: "not_reported" },
+    });
+    expect(
+      entry({
+        today: "2026-11-07",
+        metrics,
+        attributes: { kind: "credit_card", statement_day: 15, due_day: 5 },
+        reportedBefore: true,
+      })
+    ).toMatchObject({ status: "unknown", daysUntilDue: -2, amount: null });
+  });
+
+  it("blames the old reading before the missing amount", () => {
+    const attributes = { kind: "credit_card", statement_day: 15, due_day: 5 };
+    const metrics = { kind: "credit_card", available: 2500000 };
+    expect(
+      entry({ attributes, metrics, readAt: new Date("2026-10-20T15:00:00Z") })
+    ).toMatchObject({ unknown: { reason: "stale", readOn: "2026-10-20" } });
+    expect(entry({ attributes, metrics, readAt: null })).toMatchObject({
+      unknown: { reason: "stale", readOn: null },
+    });
+  });
+
+  it("carries the debt moved to pesos without subtracting it", () => {
+    expect(
+      entry({ metrics: { ...STATEMENT, transferred_to_local_currency: 1000000 } })
+    ).toMatchObject({ amount: 1000000, transferredToLocalCurrency: 1000000 });
   });
 
   it("keeps a debt whose due date is not known", () => {
