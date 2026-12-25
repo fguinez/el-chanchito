@@ -19,6 +19,23 @@ jobs:
     name: Web (typecheck, lint, vitest)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Throwaway server for the DB tests; they create and drop their own
+    # chanchito_test_* databases on it.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: finance
+          POSTGRES_PASSWORD: finance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U finance"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://finance:finance@localhost:5432/postgres
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
