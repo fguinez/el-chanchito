@@ -230,16 +230,16 @@ describe("rows that did not fit on a phone", () => {
 
     const row = (await screen.findByRole("button", { name: "Agregar" })).parentElement!;
 
-    expect(row.classList).toContain("flex-wrap");
-    expect(row.firstElementChild!.classList).toContain("min-w-48");
+    expect(row.classList).toContain("max-sm:flex-wrap");
+    expect(row.firstElementChild!.classList).toContain("max-sm:min-w-48");
   });
 
   it.each([
-    ["institution", InstitutionPage, /Banco Demo/],
-    ["institutions", InstitutionsPage, "Instituciones"],
-    ["monitor", MonitorPage, /Monitor Demo/],
-    ["categories", CategoriesPage, "Categorías"],
-  ])("wraps the %s page header", async (_, Page, name) => {
+    ["institution", InstitutionPage, /Banco Demo/, "flex-wrap"],
+    ["institutions", InstitutionsPage, "Instituciones", "max-[24rem]:flex-wrap"],
+    ["monitor", MonitorPage, /Monitor Demo/, "flex-wrap"],
+    ["categories", CategoriesPage, "Categorías", "max-[24rem]:flex-wrap"],
+  ])("wraps the %s page header", async (_, Page, name, wraps) => {
     render(<Page />);
     // Every one of these headers holds a button, unlike the loading state.
     const header = await vi.waitFor(() => {
@@ -249,8 +249,7 @@ describe("rows that did not fit on a phone", () => {
       return row!;
     });
 
-    expect(header.classList).toContain("flex-wrap");
-    expect(header.firstElementChild!.classList).toContain("min-w-0");
+    expect(header.classList).toContain(wraps);
   });
 
   it.each([
@@ -262,8 +261,8 @@ describe("rows that did not fit on a phone", () => {
     const action = (await find()).closest('[data-slot="card-action"]')!;
     const header = action.closest('[data-slot="card-header"]')!.classList;
 
-    expect(header).toContain("max-sm:has-data-[slot=card-action]:grid-cols-1");
-    expect(header).toContain("max-sm:*:data-[slot=card-action]:row-auto");
+    expect(header).toContain("max-[24rem]:has-data-[slot=card-action]:grid-cols-1");
+    expect(header).toContain("max-[24rem]:*:data-[slot=card-action]:row-auto");
   });
 });
 

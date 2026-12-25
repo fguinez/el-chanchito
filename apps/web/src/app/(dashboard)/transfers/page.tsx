@@ -463,8 +463,8 @@ export default function TransfersPage() {
               institutions={institutions}
             />
           </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-48 flex-1">
+          <div className="flex items-end gap-3 max-sm:flex-wrap">
+            <div className="flex-1 max-sm:min-w-48">
               <label className="mb-1 block text-sm text-muted-foreground">
                 Descripcion
               </label>

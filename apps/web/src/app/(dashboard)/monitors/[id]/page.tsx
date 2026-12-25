@@ -217,9 +217,9 @@ export default function MonitorDetailPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-36">
+        <div className="max-w-full flex-1 basis-36 wrap-break-word">
           <h2 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
-            {monitor.name}
+            <span className="min-w-0">{monitor.name}</span>
             <StatusBadge status={evaluation.status} />
             {!monitor.isActive && <Badge variant="outline">Inactivo</Badge>}
             <Badge variant="secondary">{monitor.currency}</Badge>

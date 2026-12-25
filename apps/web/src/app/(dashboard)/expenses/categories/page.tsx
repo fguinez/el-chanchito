@@ -9,7 +9,6 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import {
-  CARD_HEADER_STACKED_ON_PHONES,
   Card,
   CardAction,
   CardContent,
@@ -90,7 +89,7 @@ export default function ExpenseCategoriesPage() {
       </p>
 
       <Card>
-        <CardHeader className={CARD_HEADER_STACKED_ON_PHONES}>
+        <CardHeader>
           <CardTitle>Gasto mensual por categoría</CardTitle>
           <CardDescription>
             Últimos {range} meses, incluido el mes en curso.
