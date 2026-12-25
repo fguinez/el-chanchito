@@ -2206,6 +2206,24 @@ their complexity once a second person actually uses an instance. Until then the
 shared secret is the whole model, and the `users` table stays unused by the web
 app.
 
+## Dashboard theme
+
+`lib/theme.ts` owns the theme. `themeScript` runs inline in `<head>`, before the
+first paint, so no page shows the wrong theme while loading. It reads the choice
+(`light`, `dark` or `system`) from `localStorage` and sets `data-theme` and the
+`dark` class on `<html>` plus the browser's `theme-color`. It then follows the
+system, other tabs and the switch in the sidebar. With nothing stored the theme
+is `DEFAULT_THEME`.
+
+The colors live in `app/globals.css`. In dark it also:
+
+- raises the Tailwind text shades red-600, green-600, green-700, amber-600,
+  violet-600 and blue-600, so they need no `dark:` variant to be readable. Any
+  other shade from 600 up needs one, and so does a solid fill that must keep its
+  exact color, such as a chart's legend.
+- restyles recharts' axes, grid, legend and default tooltip, so a chart needs no
+  theme code of its own. A series color needs 3:1 against both backgrounds.
+
 ## Testing and CI
 
 The web app is tested with vitest (`make test-ts`); each Python package runs
@@ -2283,7 +2301,7 @@ el-chanchito/
 │   │   │   │   ├── dashboard/        # ScraperStatus, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
 │   │   │   │   ├── monitors/         # MonitorCard, MonitorForm
-│   │   │   │   ├── layout/           # Sidebar
+│   │   │   │   ├── layout/           # Sidebar, theme switch
 │   │   │   │   └── ui/               # shadcn components
 │   │   │   ├── lib/
 │   │   │   │   ├── api/              # zod request schemas + 400 helpers

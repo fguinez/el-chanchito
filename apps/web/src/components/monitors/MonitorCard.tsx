@@ -76,7 +76,7 @@ export function MonitorCard({ monitor }: { monitor: ApiMonitor }) {
       <Card
         className={cn(
           "transition-colors hover:border-ring/60",
-          !monitor.isActive && "opacity-60"
+          !monitor.isActive && "opacity-60 dark:opacity-75"
         )}
       >
         <CardContent className="flex items-center justify-between gap-4">

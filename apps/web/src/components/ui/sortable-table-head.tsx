@@ -61,7 +61,7 @@ export function SortableTableHead({
         <Icon
           className={cn(
             "ml-1 size-3.5",
-            !active && "text-muted-foreground/50"
+            !active && "text-muted-foreground/50 dark:text-muted-foreground/75"
           )}
         />
       </Button>
