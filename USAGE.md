@@ -445,7 +445,9 @@ A monitor is one equation over product values (for example, the checking
 balance minus what the cards owe) compared against an alert threshold and an
 optional warning one. Thresholds can ramp through the month; the "Rampa
 mensual" preset builds `base - descuento * (DAY_OF_MONTH() - 1)`. Create them
-from **Monitores > Nuevo monitor**.
+from **Monitores > Nuevo monitor**. In a CLP monitor the "Monto fijo" and "Rampa
+mensual" amounts are typed like any other peso amount (`45.000` is 45000);
+inside an expression "." is the decimal point, so write `45000` there.
 
 **Variaciones** are transactions a monitor ignores for the month, like the
 "Variaciones" column of the old planning sheet: a reimbursed expense, a

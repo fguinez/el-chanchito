@@ -8,6 +8,9 @@ describe("parseClpInput", () => {
     ["$ 45.000", 45_000],
     ["$45.000", 45_000],
     [" 45.000 ", 45_000],
+    ["45 000", 45_000],
+    ["$ 2 500 000", 2_500_000],
+    ["45.000 $", 45_000],
     ["2.500.000", 2_500_000],
     ["999", 999],
     ["0", 0],
@@ -33,6 +36,10 @@ describe("parseClpInput", () => {
     "1e3",
     "--1",
     "abc",
+    "12 5",
+    "45 00",
+    "45 000.000",
+    "4$5",
   ])("refuses the ambiguous or malformed %j", (raw) => {
     expect(parseClpInput(raw)).toEqual({ ok: false, reason: "format" });
   });
@@ -61,14 +68,14 @@ describe("parseClpInput", () => {
 });
 
 describe("isClpPrefix", () => {
-  it.each(["", "2", "2.", "2.5", "2.50", "2.500", "2.500.", "2.500.0", "$ 2.500.000", "0"])(
+  it.each(["", "2", "2.", "2.5", "2.50", "2.500", "2.500.", "2.500.0", "$ 2.500.000", "2 500 0", "0"])(
     "lets %j through while typing",
     (raw) => {
       expect(isClpPrefix(raw)).toBe(true);
     }
   );
 
-  it.each(["abc", "2,5", "0.5", "05", "2.5000", "-1", "2.500.0000"])(
+  it.each(["abc", "2,5", "0.5", "05", "2.5000", "-1", "2.500.0000", "2 5000"])(
     "flags %j at once",
     (raw) => {
       expect(isClpPrefix(raw)).toBe(false);

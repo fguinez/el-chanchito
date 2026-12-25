@@ -54,7 +54,8 @@ export function RubroCoverageNote({
   if (percent == null || percent >= 100) return null;
   return (
     <p className="mt-3 text-xs text-muted-foreground">
-      Rubro disponible en {formatPercent(percent)} del gasto.
+      {/* Capped: 99,996% would round up to 100. */}
+      Rubro disponible en {formatPercent(Math.min(percent, 99.99))} del gasto.
     </p>
   );
 }
