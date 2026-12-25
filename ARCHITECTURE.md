@@ -538,7 +538,14 @@ group (V058) like subcategories into their parent (`split=1` keeps codes
 apart), rows without a code form "Sin rubro" (not the "Otros" group), and the
 response adds `coverage`, the share of the expense amount with a rubro.
 Entries carry a neutral `key` (category id, group slug or code; null for the
-entry without one) in both dimensions.
+entry without one) in both dimensions. `hasRubro`, also in both, says whether
+any expense has a rubro: the "Ver por" toggle hides without it.
+
+A `rubro` filter (`lib/rubro-filter`; group slugs, codes or `none`) narrows
+this route and `GET /api/transactions` through `inRubroScope` in
+`lib/db/transactions`. It groups codes with `merchant_category_group()` like the
+rubro dimension, so a slice and the list behind it cover the same rows (internal
+transfers aside, which only the list shows).
 
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
