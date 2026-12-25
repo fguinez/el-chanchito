@@ -157,6 +157,35 @@ function useUrlSearchText(urlQ: string, writeQ: (q: string | null) => void) {
   return { text, onChange, pending: text.trim() !== urlQ };
 }
 
+/**
+ * Sets (or, with null, removes) URL filters, keeping every other param
+ * (`?txn=` included). It builds on the last query written: `search`, the URL's,
+ * lags behind it while a navigation loads.
+ */
+function useSetFilters(search: string) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const written = useRef(search);
+  useEffect(() => {
+    written.current = search;
+  }, [search]);
+  return useCallback(
+    (updates: Partial<Record<keyof ExpensesFilters, string | null>>) => {
+      const params = new URLSearchParams(written.current);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value) params.set(key, value);
+        else params.delete(key);
+      }
+      const query = params.toString();
+      written.current = query;
+      router.replace(query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
+    },
+    [router, pathname]
+  );
+}
+
 // useSearchParams needs a Suspense boundary for the static prerender.
 export default function ExpensesPage() {
   return (
@@ -194,8 +223,6 @@ function ExpensesSkeleton() {
 function ExpensesView() {
   const { selectedTxnId, selectTransaction, rowProps } =
     useSelectedTransaction();
-  const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
   // A from/to day window (transaction date) replaces the month picker's
@@ -310,22 +337,7 @@ function ExpensesView() {
       ? null
       : new URLSearchParams(loadedFilterQuery).get("q");
 
-  /** Sets (or, with null, removes) URL filters, keeping every other param
-   *  (`?txn=` included). */
-  const setFilters = useCallback(
-    (updates: Partial<Record<keyof ExpensesFilters, string | null>>) => {
-      const params = new URLSearchParams(search);
-      for (const [key, value] of Object.entries(updates)) {
-        if (value) params.set(key, value);
-        else params.delete(key);
-      }
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, {
-        scroll: false,
-      });
-    },
-    [router, pathname, search]
-  );
+  const setFilters = useSetFilters(search);
   const searchBox = useUrlSearchText(filters.q ?? "", (q) => setFilters({ q }));
 
   /** null = "Sin categoría"; undefined = no category filter. */

@@ -14,6 +14,8 @@ const CATEGORY = "11111111-1111-4111-8111-111111111111";
 
 const nav = vi.hoisted(() => ({
   query: "",
+  /** Set: navigations stay loading and only land here. */
+  pending: null as string | null,
   listeners: new Set<() => void>(),
   push: vi.fn(),
 }));
@@ -22,7 +24,12 @@ vi.mock("next/navigation", async () => {
   const router = {
     push: nav.push,
     replace: (href: string) => {
-      nav.query = href.split("?")[1] ?? "";
+      const query = href.split("?")[1] ?? "";
+      if (nav.pending !== null) {
+        nav.pending = query;
+        return;
+      }
+      nav.query = query;
       nav.listeners.forEach((listener) => listener());
     },
   };
@@ -99,6 +106,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   nav.query = "";
+  nav.pending = null;
   hasRubro = true;
   requests = [];
   vi.stubGlobal("fetch", async (path: string) => {
@@ -138,6 +146,19 @@ describe("the rubro filter on Gastos", () => {
     await waitFor(() => expect(filters().rubro).toBeUndefined());
   });
 
+  it("keeps a rubro when another control changes before the URL does", async () => {
+    render(<ExpensesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Filtrar por rubro" }));
+    const option = await screen.findByRole("checkbox", { name: "Sin rubro" });
+    nav.pending = "";
+    fireEvent.click(option);
+    fireEvent.click(screen.getByRole("button", { name: "Rubro", hidden: true }));
+
+    const written = new URLSearchParams(nav.pending);
+    expect(written.get("rubro")).toBe("none");
+    expect(written.get("by")).toBe("rubro");
+  });
+
   it("charts by rubro, where a slice toggles the filter", async () => {
     nav.query = `category=${CATEGORY}`;
     render(<ExpensesPage />);
@@ -167,6 +188,7 @@ describe.each([
   it("switches to rubros that link to Gastos, and back", async () => {
     render(card);
     fireEvent.click(await screen.findByRole("button", { name: "Rubro" }));
+    expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
 
     const link = await screen.findByRole("link", { name: /^Supermercados/ });
     expect(link.getAttribute("href")).toMatch(/^\/expenses\?rubro=supermercados&from=.*by=rubro/);
