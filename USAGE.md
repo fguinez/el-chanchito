@@ -1138,6 +1138,25 @@ its transactions. A category's panel shows "Rubros en esta categoría" when any
 of its spending has one. Each line of those two sections opens Gastos with both
 filters and the panel's period. Rubros are a fixed list: nothing here edits them.
 
+## Why two spending totals can differ
+
+Charts and tables by category or rubro show **net** spending: a refund lowers
+its own category, down to zero at most. The Gastos and Ingresos cards are
+**gross**. When that makes a difference, a line under the charts on Inicio, Gastos
+and each product or institution says so ("Gasto neto total $130.000: $160.000 brutos menos $30.000 en devoluciones...") and
+**Ver desglose** lists gross, refunds and net per category. Also:
+
+- The cards add up the peso transactions loaded so far; the chart covers the
+  whole period and converts other currencies at the current exchange rate, not
+  the one of the purchase day.
+- Month by month, a refund only lowers the month it arrives in, down to zero. What
+  is left over is not subtracted from the total; the category's panel does
+  subtract it.
+- Income without a category (or rubro) is never subtracted, except in the panel
+  of "Sin categoría" ("Sin rubro").
+- The month picked on Gastos is the transaction's **Mes asignado**; the other
+  pages use its date.
+
 ## Transaction locations
 
 A transaction's detail panel has an **Ubicación** row. Editing it shows a place
@@ -1187,8 +1206,8 @@ days of the transfer are offered, and a row can serve one transfer at most.
 
 Linked rows are flagged as internal transfers: they stay in every list with a
 "Transferencia interna" badge but drop out of the Gastos / Ingresos / Neto
-totals on `/expenses` and the monthly Ingresos/Gastos on a product page. The
-product balance chart still counts them, since the balance really moved.
+totals on `/expenses` and every spending chart. A product page's "Flujo mensual"
+and balance chart still count them, since the balance really moved.
 Unlinking (or deleting the transfer) clears the flag.
 
 A pending transfer turns resolved by itself once every side whose product has
