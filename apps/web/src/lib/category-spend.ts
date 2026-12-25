@@ -295,6 +295,9 @@ export interface CategorySpendResponse extends CategorySpendSummary {
    *  dimension's entry (with its color, for "category" groups: by category,
    *  or by rubro group or code with the rubro dimension). */
   groups?: (CategorySpendGroup & { label: string; color?: string })[];
+  /** Whether any expense has a rubro, so the rubro dimension has something to
+   *  show. */
+  hasRubro: boolean;
   /** Only with the rubro dimension. */
   coverage?: RubroCoverage;
   /** Expense rows (amount < 0) left out because their currency has no CLP
@@ -447,29 +450,34 @@ export function monthWindow(month: string): { from: string; to: string } {
   return { from: `${month}-01`, to: `${month}-${String(lastDay).padStart(2, "0")}` };
 }
 
-/** The Gastos page filtered to one category (null = "Sin categoría") over a
- *  day window, optionally within one product or institution and with a
- *  description search (see lib/expenses-filters for how the page reads it). */
-export function categoryExpensesHref({
-  categoryId,
-  from,
-  to,
-  productId,
-  institution,
-  q,
-}: {
-  categoryId: string | null;
+/** A Gastos link's day window, optionally within one product or institution
+ *  and with a description search. */
+interface ExpensesScope {
   from: string;
   to: string;
   productId?: string;
   institution?: string;
   q?: string;
-}): string {
-  const params = new URLSearchParams({
-    category: categoryId ?? UNCATEGORIZED_PARAM,
-    from,
-    to,
-  });
+}
+
+/** The Gastos page filtered to one category (null = "Sin categoría") over a
+ *  scope (see lib/expenses-filters for how the page reads it). */
+export function categoryExpensesHref({
+  categoryId,
+  ...scope
+}: ExpensesScope & { categoryId: string | null }): string {
+  return spendExpensesHref("category", categoryId, scope);
+}
+
+/** The Gastos page filtered to one entry of a spend chart, by its `key`, and
+ *  charting the same dimension. */
+export function spendExpensesHref(
+  dimension: SpendDimension,
+  key: string | null,
+  { from, to, productId, institution, q }: ExpensesScope
+): string {
+  const params = new URLSearchParams({ [dimension]: spendKey(key), from, to });
+  if (dimension === "rubro") params.set("by", dimension);
   if (productId) params.set("product", productId);
   if (institution) params.set("institution", institution);
   if (q?.trim()) params.set("q", q.trim());

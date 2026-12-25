@@ -11,7 +11,9 @@ import {
 } from "@/lib/db/schema";
 import {
   effectiveMerchantCategoryCode,
+  effectiveMerchantCategoryGroup,
   inCategoryScope,
+  inRubroScope,
   notDeleted,
 } from "@/lib/db/transactions";
 import { failureBody, parseSearchParams } from "@/lib/api/validation";
@@ -36,7 +38,6 @@ import { ratesFor, toClp } from "@/lib/rates";
 import { displayProductName } from "@/lib/product-names";
 
 const txnMonth = sql<string>`to_char(${transactions.transactionDate}, 'YYYY-MM')`;
-const rubroGroup = sql<string | null>`merchant_category_group(${effectiveMerchantCategoryCode})`;
 const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchantCategoryCode})`;
 
 /**
@@ -45,7 +46,8 @@ const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchan
  * both (see lib/category-spend for what counts), with each
  * category's id, name, color, amount and percent, ranked. Optional filters:
  * `productId` (amounts then stay in the product's currency), `institution`
- * (slug), `categoryId` (a uuid, or `none` for uncategorized rows); outside a
+ * (slug), `categoryId` (a uuid, or `none` for uncategorized rows) and `rubro`
+ * (see lib/rubro-filter), whatever the `dimension`; outside a
  * product, amounts are CLP converted with each product's rates. `groupBy`
  * month|product|institution|category adds `groups`, each summarized on its
  * own (category groups carry the category's color too).
@@ -60,6 +62,7 @@ const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchan
  * `dimension=rubro` keys entries by rubro group (`split=1`: by code), with
  * "Sin rubro" for rows without a code and a `coverage` figure;
  * `groupBy=category` then groups by rubro.
+ * `hasRubro` says, in both dimensions, whether any expense has a rubro.
  * 400 for a bad query, 404 for an unknown product or institution.
  */
 export async function GET(request: NextRequest) {
@@ -121,6 +124,8 @@ export async function GET(request: NextRequest) {
     } else if (categoryId) {
       conditions.push(inCategoryScope(categoryId));
     }
+    const rubros = query.data.rubro && inRubroScope(query.data.rubro);
+    if (rubros) conditions.push(rubros);
 
     // Split by sign so keyless expenses stay apart from keyless income.
     const key = rubro ? effectiveMerchantCategoryCode : transactions.categoryId;
@@ -128,7 +133,7 @@ export async function GET(request: NextRequest) {
       db
         .select({
           key,
-          rubroGroup: rubro ? rubroGroup : sql<string | null>`NULL::text`,
+          rubroGroup: rubro ? effectiveMerchantCategoryGroup : sql<string | null>`NULL::text`,
           rubroLabel: rubro ? rubroLabel : sql<string | null>`NULL::text`,
           productId: products.id,
           productName: products.name,
@@ -140,6 +145,7 @@ export async function GET(request: NextRequest) {
           // Raw SUM/COUNT bypass the column's number mapping.
           amount: sql<string>`sum(${transactions.amount})`,
           rows: sql<string>`count(*)`,
+          hasRubro: sql<boolean>`bool_or(${effectiveMerchantCategoryCode} IS NOT NULL)`,
         })
         .from(transactions)
         .innerJoin(products, eq(transactions.productId, products.id))
@@ -148,7 +154,7 @@ export async function GET(request: NextRequest) {
         .where(and(...conditions))
         .groupBy(
           key,
-          ...(rubro ? [rubroGroup, rubroLabel] : []),
+          ...(rubro ? [effectiveMerchantCategoryGroup, rubroLabel] : []),
           products.id,
           institutions.id,
           txnMonth,
@@ -206,6 +212,7 @@ export async function GET(request: NextRequest) {
     const converted: SpendRow[] = [];
     let unconvertedCount = 0;
     let unconvertedIncomeCount = 0;
+    let hasRubro = false;
     for (const sum of sums) {
       const native = Number(sum.amount);
       const amount = book
@@ -224,6 +231,7 @@ export async function GET(request: NextRequest) {
         else if (native > 0) unconvertedIncomeCount += Number(sum.rows);
         continue;
       }
+      if (sum.hasRubro && amount < 0) hasRubro = true;
       converted.push({
         key: sum.key,
         amount,
@@ -242,6 +250,7 @@ export async function GET(request: NextRequest) {
       dimension,
       groupBy,
       ...summarizeSpend(rows, categoryInfo, labels),
+      hasRubro,
       unconvertedCount,
       unconvertedIncomeCount,
     };
