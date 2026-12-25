@@ -13,6 +13,12 @@ import { monthOf } from "@/lib/category-trends";
 const CATEGORY = "11111111-1111-4111-8111-111111111111";
 const MONTH = monthOf(new Date());
 
+vi.mock("@/components/transactions/transaction-detail-sheet", () => ({
+  TransactionDetailSheet: ({ onChanged }: { onChanged: () => void }) => (
+    <button onClick={onChanged}>Editar</button>
+  ),
+}));
+
 const nav = vi.hoisted(() => ({ query: "", replace: vi.fn() }));
 vi.mock("next/navigation", () => {
   const router = { push: vi.fn(), replace: nav.replace };
@@ -38,6 +44,10 @@ const CATALOG = {
 let catalogFails = false;
 let categoryHasRubros = true;
 let requests: URL[] = [];
+/** Set: requests by code wait for it. */
+let codesHeld: Promise<void> | null = null;
+/** What an edit takes out of the first code. */
+let moved = 0;
 
 function entry(key: string | null, name: string, net: number, income = Math.max(-net, 0)) {
   const flows = { expenses: net + income, income, net };
@@ -50,12 +60,12 @@ const sumOf = (entries: Entry[], field: "expenses" | "income" | "net") =>
 /** Restaurantes y delivery nets 7000: 9000 in one code, a refund of 2000 in
  *  the other. */
 function entriesFor(params: URLSearchParams): Entry[] {
-  const codes = [entry("5812", "Restaurantes", 9000), entry("5814", "Comida rápida", -2000)];
+  const codes = [entry("5812", "Restaurantes", 9000 - moved), entry("5814", "Comida rápida", -2000)];
   if (params.get("rubro") === "none") return [entry(null, "Sin categoría", 3000)];
   if (params.get("rubro")) {
     return params.get("split") === "1" ? codes : [entry(CATEGORY, "Hogar", 7000, 2000)];
   }
-  const rubros = [entry("restaurantes", "Restaurantes y delivery", 7000)];
+  const rubros = [entry("restaurantes", "Restaurantes y delivery", 7000 - moved)];
   if (params.get("categoryId")) return categoryHasRubros ? rubros : [entry(null, "Sin rubro", 7000)];
   return [...(params.get("split") === "1" ? codes : rubros), entry(null, "Sin rubro", 3000)];
 }
@@ -97,12 +107,15 @@ beforeEach(() => {
   catalogFails = false;
   categoryHasRubros = true;
   requests = [];
+  codesHeld = null;
+  moved = 0;
   vi.stubGlobal("fetch", async (path: string) => {
     const url = new URL(path, "https://dashboard.example");
     requests.push(url);
     if (catalogFails && url.pathname === "/api/merchant-categories") {
       return Response.json({ error: "Internal error" }, { status: 500 });
     }
+    if (url.searchParams.get("split") === "1") await codesHeld;
     return Response.json(answer(url));
   });
 });
@@ -148,6 +161,35 @@ describe("Gastos > Rubros", () => {
 
     fireEvent.click(toggle);
     expect(screen.queryByRole("link", { name: "Restaurantes" })).toBeNull();
+  });
+
+  it("reloads after an edit without passing the change off as a refund", async () => {
+    render(<ExpenseRubrosPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Códigos de Restaurantes y delivery" })
+    );
+    await screen.findByText("Devoluciones e ingresos");
+
+    let release = () => {};
+    codesHeld = new Promise((resolve) => (release = resolve));
+    moved = 4000;
+    fireEvent.click(screen.getByText("Editar"));
+    await waitFor(() =>
+      expect(rowOf("Restaurantes y delivery").textContent).toContain("$3.000")
+    );
+    expect(screen.queryByText("Devoluciones e ingresos")).toBeNull();
+
+    release();
+    const refunds = (await screen.findByText("Devoluciones e ingresos")).closest("tr")!;
+    expect(refunds.textContent).toContain("-$2.000");
+  });
+
+  it("says why groups do not expand when the catalog fails", async () => {
+    catalogFails = true;
+    render(<ExpenseRubrosPage />);
+    expect(await screen.findByText(/^No se pudieron cargar los códigos/)).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Sin rubro" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Códigos de/ })).toBeNull();
   });
 });
 
@@ -213,6 +255,18 @@ describe("the category panel", () => {
     const title = await screen.findByText("Rubros en esta categoría");
     const link = await within(title.closest("section")!).findByRole("link");
     expect(link.getAttribute("href")).toBe("/expenses/rubros?rubro=restaurantes&period=3m");
+  });
+
+  it("keeps their section while another period loads", async () => {
+    nav.query = `category=${CATEGORY}&period=3m`;
+    const sheet = () => <CategoryDetailSheet categories={categories} refreshKey={0} />;
+    const { rerender } = render(sheet());
+    await screen.findByText("Rubros en esta categoría");
+
+    nav.query = `category=${CATEGORY}&period=12m`;
+    rerender(sheet());
+    expect(section("Rubros en esta categoría").getByText("Cargando...")).toBeTruthy();
+    expect(await section("Rubros en esta categoría").findByRole("link")).toBeTruthy();
   });
 
   it("leaves them out when none of its rows has one", async () => {

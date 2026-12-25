@@ -246,6 +246,7 @@ export function SpendByMonth({
                             ) ?? null
                           }
                           error={codes.error}
+                          settled={!spend.refreshing && !codes.refreshing}
                           expensesHref={expensesHref}
                         />
                       )}
@@ -327,7 +328,10 @@ function MatrixRow({
               className="size-2.5 shrink-0 rounded-sm"
               style={{ backgroundColor: row.color }}
             />
-            <span className="truncate">{row.name}</span>
+            {/* A code's name can end in what tells it apart (its MCC). */}
+            <span className={indent === "code" ? "whitespace-normal" : "truncate"}>
+              {row.name}
+            </span>
           </Link>
         </div>
       </TableCell>
@@ -356,11 +360,15 @@ function CodeRows({
   row,
   codes,
   error,
+  settled,
   expensesHref,
 }: {
   row: SpendMatrixRow;
   codes: SpendMatrixRow[] | null;
   error: boolean;
+  /** False while the row and its codes may be from before and after an edit,
+   *  when their difference says nothing about refunds. */
+  settled: boolean;
   expensesHref: HrefFor;
 }) {
   if (!codes) {
@@ -372,7 +380,7 @@ function CodeRows({
       </TableRow>
     );
   }
-  const refunds = splitRefunds(row, codes);
+  const refunds = settled ? splitRefunds(row, codes) : null;
   const refund = (amount: number) =>
     amount < 0 ? `-${formatCLP(Math.round(-amount))}` : "-";
   return (

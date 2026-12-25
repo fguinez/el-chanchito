@@ -102,6 +102,26 @@ export function merchantCategoryGroupOf(
   return code >= from && code <= to ? group : DEFAULT_GROUP;
 }
 
+/** The network ranges merchant_category_label() (V055) names as one. */
+const LABEL_RANGES = [
+  { from: "3000", to: "3350", label: "Aerolíneas" },
+  { from: "3351", to: "3500", label: "Arriendo de autos" },
+  { from: "3501", to: "3999", label: "Hoteles y alojamiento" },
+] as const;
+
+/** The Spanish label of a code, as merchant_category_label() resolves it: its
+ *  listed one, else its network range's, else null. */
+export function merchantCategoryLabelOf(
+  code: string,
+  listed: readonly MerchantCategory[]
+): string | null {
+  return (
+    listed.find((c) => c.code === code)?.label ??
+    LABEL_RANGES.find((r) => code >= r.from && code <= r.to)?.label ??
+    null
+  );
+}
+
 /** The note after a picked group is split into its listed codes: besides
  *  codes added later, the codes the group only takes by fallback (the brand
  *  range, or every unlisted code) stop matching too. */

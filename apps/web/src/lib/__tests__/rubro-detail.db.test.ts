@@ -4,6 +4,7 @@ import path from "node:path";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { merchantCategoryLabelOf, type MerchantCategory } from "@/lib/merchant-category";
 
 // The figures of a rubro's detail panel against a real PostgreSQL: its total,
 // its splits and the transactions it lists must agree, with refunds, internal
@@ -121,6 +122,15 @@ describe.skipIf(!ADMIN_URL)("rubro detail figures (real PostgreSQL)", () => {
       .filter((r) => !r.isInternalTransfer)
       .reduce((sum, r) => sum - r.amount * (r.currency === "USD" ? USD_RATE : 1), 0);
     expect(listed).toBe(flows.net);
+  });
+
+  it("names a code in the panel as the database does", async () => {
+    const listed = await sql<MerchantCategory[]>`
+      SELECT code, label, group_slug AS "groupSlug" FROM merchant_category_codes`;
+    const codes = await sql<{ code: string; label: string | null }[]>`
+      SELECT code, merchant_category_label(code) AS label
+      FROM (SELECT lpad(n::text, 4, '0') AS code FROM generate_series(0, 9999) n) all_codes`;
+    expect(codes.filter((c) => merchantCategoryLabelOf(c.code, listed) !== c.label)).toEqual([]);
   });
 
   it("crosses categories and rubros, net income included", async () => {

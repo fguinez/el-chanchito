@@ -489,8 +489,11 @@ export function SpendDetail({
     split ? `${byDimension(dimension)}&split=1` : "",
     refreshKey
   );
-  const byCross = useCategorySpend(byDimension(cross), refreshKey);
-  // A category without rubros has nothing to cross.
+  const byCross = useCategorySpend(byDimension(cross), refreshKey, {
+    keepPrevious: true,
+  });
+  // A category without rubros has nothing to cross. While another period
+  // loads, the last one decides, so the section does not come and go.
   const showCross =
     cross === "category" ||
     byCross.error ||
@@ -710,7 +713,7 @@ export function SpendDetail({
         {showCross && (
           <SpendSplit
             title={crossTitle}
-            spend={byCross}
+            spend={byCross.stale ? { data: null, error: false } : byCross}
             color={color}
             measure={measure}
             ready={measureKnown}

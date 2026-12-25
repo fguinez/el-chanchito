@@ -20,6 +20,7 @@ import {
 } from "@/lib/category-spend";
 import {
   MCC_PATTERN,
+  merchantCategoryLabelOf,
   merchantCategoryText,
   type MerchantCategoryCatalog,
 } from "@/lib/merchant-category";
@@ -73,12 +74,15 @@ export function RubroDetailSheet({
             </Message>
           );
         }
-        const label = catalog.codes.find((c) => c.code === code)?.label;
         return (
           <SpendDetail
             {...shared}
             subjectKey={key}
-            name={code ? merchantCategoryText(code, label) : group.name}
+            name={
+              code
+                ? merchantCategoryText(code, merchantCategoryLabelOf(code, catalog.codes))
+                : group.name
+            }
             color={group.color}
             icon={group.icon}
             parent={code ? { id: group.slug, name: group.name } : null}

@@ -32,6 +32,11 @@ function RubrosView() {
 
   return (
     <>
+      {error && (
+        <p className="mb-6 text-sm text-destructive">
+          No se pudieron cargar los códigos de los rubros. Recarga la página para verlos.
+        </p>
+      )}
       <SpendByMonth
         dimension="rubro"
         groupOfCode={catalog ? groupOfCode : undefined}
