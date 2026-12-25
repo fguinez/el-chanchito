@@ -4,6 +4,8 @@ import path from "node:path";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { spendExpensesHref, spendKey } from "@/lib/category-spend";
+import { parseExpensesFilters } from "@/lib/expenses-filters";
 import { merchantCategoryLabelOf, type MerchantCategory } from "@/lib/merchant-category";
 
 // The figures of a rubro's detail panel against a real PostgreSQL: its total,
@@ -95,6 +97,14 @@ describe.skipIf(!ADMIN_URL)("rubro detail figures (real PostgreSQL)", () => {
     new NextRequest(`https://dashboard.example/api/${route}?${JANUARY}&${query}`);
   const spend = async (query: string) =>
     (await spendRoute.GET(request("categories/spend", query))).json();
+  const listedNet = async (query: string) => {
+    const rows: { amount: number; currency: string; isInternalTransfer: boolean }[] = await (
+      await listRoute.GET(request("transactions", query))
+    ).json();
+    return rows
+      .filter((r) => !r.isInternalTransfer)
+      .reduce((sum, r) => sum - r.amount * (r.currency === "USD" ? USD_RATE : 1), 0);
+  };
   const nets = (body: { groups: { key: string; net: number }[] }) =>
     Object.fromEntries(body.groups.map((g) => [g.key, g.net]));
 
@@ -115,13 +125,7 @@ describe.skipIf(!ADMIN_URL)("rubro detail figures (real PostgreSQL)", () => {
       expect(parts.reduce((sum, net) => sum + net, 0), split).toBe(flows.net);
     }
 
-    const rows: { amount: number; currency: string; isInternalTransfer: boolean }[] = await (
-      await listRoute.GET(request("transactions", `rubro=${rubro}`))
-    ).json();
-    const listed = rows
-      .filter((r) => !r.isInternalTransfer)
-      .reduce((sum, r) => sum - r.amount * (r.currency === "USD" ? USD_RATE : 1), 0);
-    expect(listed).toBe(flows.net);
+    expect(await listedNet(`rubro=${rubro}`)).toBe(flows.net);
   });
 
   it("names a code in the panel as the database does", async () => {
@@ -143,5 +147,34 @@ describe.skipIf(!ADMIN_URL)("rubro detail figures (real PostgreSQL)", () => {
       supermercados: 32000,
       restaurantes: -3000,
     });
+  });
+
+  it.each([
+    ["category", "rubro", "home"],
+    ["rubro", "category", "restaurantes"],
+    ["rubro", "category", "5812"],
+  ] as const)("opens Gastos on the amount a %s panel lists per %s (%s)", async (dimension, cross, name) => {
+    const subject = name === "home" ? home : name;
+    const param = { category: "categoryId", rubro: "rubro" };
+    const scope = `${param[dimension]}=${subject}`;
+    const listed: { key: string; net: number }[] = (
+      await spend(`${scope}&groupBy=category&dimension=${cross}`)
+    ).groups;
+    expect(listed.length).toBeGreaterThan(0);
+
+    for (const { key, net } of listed) {
+      const href = spendExpensesHref(cross, key, {
+        from: "2026-01-01",
+        to: "2026-01-31",
+        within: { dimension, key: subject },
+      });
+      const filters = parseExpensesFilters(new URL(href, "https://dashboard.example").searchParams);
+      expect(await listedNet(`categoryId=${filters.category}&rubro=${filters.rubro}`)).toBe(net);
+      // The donut's selected slice; an entry with net income has none.
+      expect(filters.by ?? "category").toBe(cross);
+      const { categories } = await spend(`${scope}&dimension=${cross}`);
+      const slice = categories.find((c: { key: string | null }) => spendKey(c.key) === key);
+      expect(slice?.amount).toBe(net > 0 ? net : undefined);
+    }
   });
 });

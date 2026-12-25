@@ -476,6 +476,8 @@ interface ExpensesScope {
   productId?: string;
   institution?: string;
   q?: string;
+  /** Also filters by an entry of the other dimension. */
+  within?: { dimension: SpendDimension; key: string | null };
 }
 
 /** The Gastos page filtered to one entry of a spend chart, by its `key` (null =
@@ -484,9 +486,10 @@ interface ExpensesScope {
 export function spendExpensesHref(
   dimension: SpendDimension,
   key: string | null,
-  { from, to, productId, institution, q }: ExpensesScope
+  { from, to, productId, institution, q, within }: ExpensesScope
 ): string {
   const params = new URLSearchParams({ [dimension]: spendKey(key), from, to });
+  if (within) params.set(within.dimension, spendKey(within.key));
   if (dimension === "rubro") params.set("by", dimension);
   if (productId) params.set("product", productId);
   if (institution) params.set("institution", institution);

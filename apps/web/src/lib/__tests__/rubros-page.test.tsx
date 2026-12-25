@@ -203,8 +203,8 @@ describe("the rubro panel", () => {
     const href = (title: string, name: string) =>
       section(title).getByRole("link", { name }).getAttribute("href");
     expect(href("Por código", "Comida rápida")).toBe("/expenses/rubros?rubro=5814&period=3m");
-    expect(href("Categorías en este rubro", "Hogar")).toBe(
-      `/categories?category=${CATEGORY}&period=3m`
+    expect(href("Categorías en este rubro", "Hogar")).toMatch(
+      new RegExp(`^/expenses\\?category=${CATEGORY}&from=.*&to=${MONTH}-..&rubro=restaurantes$`)
     );
     const list = requests.find((r) => r.pathname === "/api/transactions")!;
     expect(list.searchParams.get("rubro")).toBe("restaurantes");
@@ -254,7 +254,9 @@ describe("the category panel", () => {
 
     const title = await screen.findByText("Rubros en esta categoría");
     const link = await within(title.closest("section")!).findByRole("link");
-    expect(link.getAttribute("href")).toBe("/expenses/rubros?rubro=restaurantes&period=3m");
+    expect(link.getAttribute("href")).toMatch(
+      new RegExp(`^/expenses\\?rubro=restaurantes&from=.*&to=${MONTH}-..&category=${CATEGORY}&by=rubro$`)
+    );
   });
 
   it("keeps their section while another period loads", async () => {

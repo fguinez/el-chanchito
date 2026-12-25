@@ -552,7 +552,8 @@ The detail panels of a category (`/categories?category=`) and of a rubro
 (`/expenses/rubros?rubro=`) are one component (`SpendDetail` in
 `components/categories/CategoryDetailSheet`), scoped by `categoryId` or `rubro`.
 Both scopes keep groups with income alone, so every split adds up to the
-panel's net. The Gastos > Categorías and Rubros tabs share `SpendByMonth`.
+panel's net. Crossed entries link to Gastos with both filters, whose list and
+chart give the amount shown. The Gastos > Categorías and Rubros tabs share `SpendByMonth`.
 
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The

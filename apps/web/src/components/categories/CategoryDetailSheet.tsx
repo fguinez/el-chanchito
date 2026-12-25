@@ -537,7 +537,7 @@ export function SpendDetail({
           <CategorySwatch color={color} />
           <CategoryIcon icon={icon} className="size-4 shrink-0 text-muted-foreground" />
           {parent ? (
-            <span className="flex min-w-0 items-center gap-1">
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
               <Link
                 href={detailHref(parent.id, detailPeriod)}
                 replace
@@ -551,7 +551,7 @@ export function SpendDetail({
                 className="size-4 shrink-0 text-muted-foreground"
               />
               <span className="sr-only">›</span>
-              <span className="truncate">{name}</span>
+              <span className="min-w-0 break-words">{name}</span>
             </span>
           ) : (
             name
@@ -717,7 +717,14 @@ export function SpendDetail({
             color={color}
             measure={measure}
             ready={measureKnown}
-            hrefFor={(key) => DIMENSIONS[cross].detailHref(key, detailPeriod)}
+            // Both filters: a panel of its own would show the entry's whole
+            // amount, not the part listed here.
+            hrefFor={(key) =>
+              spendExpensesHref(cross, key, {
+                ...period,
+                within: { dimension, key: subjectKey },
+              })
+            }
             samePage={false}
           />
         )}
@@ -982,7 +989,7 @@ function PeriodTotals({
   net: number;
 }) {
   const tile = (title: string, value: string, className?: string) => (
-    <div className="rounded-md border p-2">
+    <div className="flex items-center justify-between gap-2 rounded-md border p-2 sm:block">
       <p className="text-xs text-muted-foreground">{title}</p>
       <p className={cn("font-semibold tabular-nums", className)}>{value}</p>
     </div>
@@ -995,7 +1002,7 @@ function PeriodTotals({
       ) : !data ? (
         <Loading />
       ) : (
-        <div className={cn("grid gap-2", hasIncome ? "grid-cols-3" : "grid-cols-1")}>
+        <div className={cn("grid gap-2", hasIncome && "sm:grid-cols-3")}>
           {tile("Gastos", formatAmount(currency, data.expenses))}
           {hasIncome &&
             tile("Ingresos", formatAmount(currency, data.income), "text-green-600")}

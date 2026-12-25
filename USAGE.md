@@ -1135,7 +1135,8 @@ got more back than they spent in a month. Spending without a rubro has its own
 Choosing a rubro opens its panel, the same one categories have: period, monthly
 bars, splits by code, product and institution, "Categorías en este rubro" and
 its transactions. A category's panel shows "Rubros en esta categoría" when any
-of its spending has one. Rubros are a fixed list: nothing here edits them.
+of its spending has one. Each line of those two sections opens Gastos with both
+filters and the panel's period. Rubros are a fixed list: nothing here edits them.
 
 ## Transaction locations
 
