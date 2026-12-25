@@ -58,7 +58,9 @@ const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchan
  * count, under its own name.
  * Beside the spend, every category, group and the whole scope carry their
  * gross `expenses`, `income` and `net`; with a `categoryId` or `rubro`,
- * groups with income alone are listed too.
+ * groups with income alone are listed too. `netIncome` and
+ * `convertedExpenses` say what a total leaves out or converts (spendBreakdown
+ * reads them).
  * `dimension=rubro` keys entries by rubro group (`split=1`: by code), with
  * "Sin rubro" for rows without a code and a `coverage` figure;
  * `groupBy=category` then groups by rubro.
@@ -238,6 +240,7 @@ export async function GET(request: NextRequest) {
         month: sum.month,
         productId: sum.productId,
         institutionSlug: sum.institutionSlug,
+        converted: book != null && sum.currency !== currency,
       });
     }
 
