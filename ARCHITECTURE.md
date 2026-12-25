@@ -718,9 +718,9 @@ Restarts, not the daily job, caused most BanChile logins, so the service's
 startup run skips BanChile when its last `success` run started less than
 `BANCHILE_STARTUP_MIN_AGE_HOURS` ago (default 12, `0` disables;
 `_startup_skip_reason` in `main.py`). The skip is recorded as a `skipped` run
-with its reason. A `partial` run doesn't count as fresh, nor does a success when
-the cached session belongs to another RUT, and an invalid value or any failure
-of the check runs the scrape. Manual refreshes, the daily job and
+with its reason. A `partial` or failed run after that success makes it run (a
+skip would hide it on the dashboard), and so do a cached session of another RUT,
+an invalid value and any failure of the check. Manual refreshes, the daily job and
 `SCRAPER_MODE=once` are not affected. The daily job still counts from the process
 start, so after a skipped startup the data can reach 24 h plus that setting
 before the next scheduled run.

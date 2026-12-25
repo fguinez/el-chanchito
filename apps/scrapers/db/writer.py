@@ -86,21 +86,22 @@ def finish_scraper_run(
 
 
 @with_db_retry
-def last_successful_run_at(method: str, institution: str) -> datetime | None:
-    """When the newest `success` run started, or None without one. `partial`
-    does not count: part of that run's data is missing."""
+def last_run_outcome(method: str, institution: str) -> tuple[str, datetime] | None:
+    """(status, started_at) of the newest run that read or failed to, or None.
+    `skipped` runs read nothing, and `running` ones have no outcome yet (or
+    never will, if the process was killed)."""
     pool = get_pool()
     with pool.connection() as conn:
         row = conn.execute(
             """
-            SELECT started_at FROM scraper_runs
-            WHERE method = %s AND institution = %s AND status = 'success'
+            SELECT status, started_at FROM scraper_runs
+            WHERE method = %s AND institution = %s AND status NOT IN ('skipped', 'running')
             ORDER BY started_at DESC
             LIMIT 1
             """,
             (method, institution),
         ).fetchone()
-    return row[0] if row else None
+    return (row[0], row[1]) if row else None
 
 
 # --- Pure helpers (no DB) ------------------------------------------------------

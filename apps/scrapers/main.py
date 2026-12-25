@@ -30,7 +30,7 @@ from db.writer import (
     UnresolvedRateScope,
     delete_superseded_transactions,
     finish_scraper_run,
-    last_successful_run_at,
+    last_run_outcome,
     mark_billed_statements,
     retire_vanished_products,
     soft_delete_vanished_transactions,
@@ -510,7 +510,9 @@ def _startup_skip_reason(slug: str, scraper: BaseScraper) -> str | None:
 
     Only BanChile (issue #173): its bank scores and throttles logins, and
     restarts, not the daily job, caused most of them. A RUT other than the
-    cached session's runs: the last success was another account's.
+    cached session's runs: the last success was another account's. So does a
+    failed or partial run after the last success, which a skip would hide from
+    the dashboard.
     """
     if slug != "banchile":
         return None
@@ -519,10 +521,10 @@ def _startup_skip_reason(slug: str, scraper: BaseScraper) -> str | None:
         cast("BanChileScraper", scraper).rut
     ):
         return None
-    last_success = last_successful_run_at(scraper.method, scraper.institution)
-    if last_success is None:
+    last_run = last_run_outcome(scraper.method, scraper.institution)
+    if last_run is None or last_run[0] != "success":
         return None
-    age = (datetime.now(UTC) - last_success).total_seconds() / 3600
+    age = (datetime.now(UTC) - last_run[1]).total_seconds() / 3600
     if not 0 <= age < min_age:
         return None
     return (
