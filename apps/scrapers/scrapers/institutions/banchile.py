@@ -32,7 +32,8 @@ import hashlib
 import logging
 import os
 import re
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from product_model import BillingStatus, CreditCardAttributes, CreditCardMetrics
 from scrapers.backends.banchile_movements import (
@@ -44,6 +45,7 @@ from scrapers.backends.banchile_movements import (
 )
 from scrapers.backends.banchile_web import (
     _SURFACE_ATTEMPTS,
+    TIMEZONE_ID,
     LoginCooldownError,
     fetch_balances,
 )
@@ -399,10 +401,10 @@ class BanChileScraper(BaseScraper):
         would clear the whole cycle), every statement it read confirmed its
         closing date (no `billing_unknown` rows, and every statement it
         requested answered with a usable summary), and its newest statement's
-        summary was read and is known to be current: once `today` reaches the
-        next closing date that summary prints, a newer statement exists that
-        this scrape did not read, and the charges it billed may already have
-        left the unbilled list. A summary that prints no next closing date
+        summary was read and is known to be current: once `today` (Chile's day)
+        reaches the next closing date that summary prints, a newer statement
+        exists that this scrape did not read, and the charges it billed may
+        already have left the unbilled list. A summary that prints no next closing date
         cannot be checked, so it offers nothing. Then:
 
         * after the newest statement's closing date, the unbilled list is the
@@ -420,7 +422,7 @@ class BanChileScraper(BaseScraper):
             return []
         if not any(m.source == "card_unbilled" for m in movements):
             return []
-        today = today or date.today()
+        today = today or datetime.now(ZoneInfo(TIMEZONE_ID)).date()
         windows = []
         for currency, surface in _BILLED_SURFACES.items():
             if surface in failed_surfaces:
