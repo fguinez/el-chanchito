@@ -116,6 +116,107 @@ function localDate(day: string): Date {
   return new Date(year, month - 1, date);
 }
 
+/** A product's latest observation as of some day. */
+export type ProductObservation = {
+  balance: number;
+  metrics: ProductMetrics | null;
+  asOf: Date;
+  kind: ProductKind;
+  currency: string;
+  slug: string;
+};
+
+/** The latest observation per product id. */
+export type ObservedProducts = Map<string, ProductObservation>;
+
+/** Last legacy date, or "" (before every date) without legacy rows. */
+export function lastLegacyDateOf(legacy: { snapshotDate: string }[]): string {
+  return legacy.reduce(
+    (last, row) => (row.snapshotDate > last ? row.snapshotDate : last),
+    ""
+  );
+}
+
+/**
+ * The days that get a computed point, oldest first, each with every product's
+ * latest observation carried forward to it. `products` is one live map that
+ * the next step updates: copy it to keep a day.
+ *
+ * Legacy totals are authoritative up to `lastLegacyDate`: the backfilled
+ * history rows on those dates only cover 3 components and would undercount.
+ */
+export function* computedDays(
+  snapshots: WealthSnapshotRow[],
+  lastLegacyDate: string
+): Generator<{ date: string; products: ObservedProducts }> {
+  // Chronological input: within a day, the latest observation per product wins.
+  const balanceRows = [...snapshots].sort(
+    (a, b) => a.asOf.getTime() - b.asOf.getTime()
+  );
+
+  // Group history rows per local calendar day (the unit of the legacy
+  // snapshot_date column; an evening scrape belongs to today, not to
+  // tomorrow's UTC date), then walk chronologically carrying the latest
+  // balance per product.
+  const byDate = new Map<string, WealthSnapshotRow[]>();
+  for (const row of balanceRows) {
+    const dateStr = formatLocalDate(row.asOf);
+    if (!byDate.has(dateStr)) byDate.set(dateStr, []);
+    byDate.get(dateStr)!.push(row);
+  }
+
+  const products: ObservedProducts = new Map();
+  for (const [date, rows] of [...byDate.entries()].sort(([a], [b]) =>
+    a.localeCompare(b)
+  )) {
+    for (const row of rows) {
+      products.set(row.productId, {
+        balance: Number(row.balance),
+        metrics: snapshotMetrics(row.metrics),
+        asOf: row.asOf,
+        kind: row.kind,
+        currency: row.currency,
+        slug: row.slug,
+      });
+    }
+
+    if (date <= lastLegacyDate) continue;
+    // Backfill rows still carry forward, but a day with nothing else is no
+    // observation (the same rule derivedSeriesStart applies).
+    if (rows.every((row) => row.source === BACKFILL_SOURCE)) continue;
+    yield { date, products };
+  }
+}
+
+/** One product's part of patrimonio and deuda, in CLP at current rates; null
+ *  when its currency has no known rate (the totals count it as 0). */
+export function productClp(
+  productId: string,
+  p: ProductObservation,
+  book: RateBook
+): { asset: number | null; debt: number | null } {
+  const rates = ratesFor(book, { productId, institutionSlug: p.slug });
+  return {
+    asset: assetClp(p.kind, p.balance, p.currency, rates),
+    debt: debtClp(p.kind, p.balance, p.metrics, p.currency, rates),
+  };
+}
+
+/** Patrimonio and deuda of a set of observations, in whole pesos. */
+export function wealthTotals(
+  products: ObservedProducts,
+  book: RateBook
+): { patrimonio: number; deuda: number } {
+  let patrimonio = 0;
+  let deuda = 0;
+  for (const [productId, p] of products) {
+    const { asset, debt } = productClp(productId, p, book);
+    patrimonio += asset ?? 0;
+    deuda += debt ?? 0;
+  }
+  return { patrimonio: Math.round(patrimonio), deuda: Math.round(deuda) };
+}
+
 /**
  * Wealth series with derived metrics, in date order.
  *
@@ -138,71 +239,20 @@ export function buildWealthSeries(
   snapshots: WealthSnapshotRow[],
   book: RateBook
 ): WealthSeriesPoint[] {
-  // Chronological inputs: the last legacy row sets the boundary and, within
-  // a day, the latest observation per product wins.
   const legacyRows = [...legacy].sort((a, b) =>
     a.snapshotDate.localeCompare(b.snapshotDate)
   );
-  const balanceRows = [...snapshots].sort(
-    (a, b) => a.asOf.getTime() - b.asOf.getTime()
-  );
 
-  // Legacy totals are authoritative up to their last date; the backfilled
-  // history rows on those dates only cover 3 components and would undercount.
-  const lastLegacyDate =
-    legacyRows.length > 0 ? legacyRows[legacyRows.length - 1].snapshotDate : "";
-
-  // Group history rows per local calendar day (the unit of the legacy
-  // snapshot_date column; an evening scrape belongs to today, not to
-  // tomorrow's UTC date), then walk chronologically carrying the latest
-  // balance per product.
-  const byDate = new Map<string, WealthSnapshotRow[]>();
-  for (const row of balanceRows) {
-    const dateStr = formatLocalDate(row.asOf);
-    if (!byDate.has(dateStr)) byDate.set(dateStr, []);
-    byDate.get(dateStr)!.push(row);
-  }
-
-  const latestByProduct = new Map<
-    string,
-    {
-      balance: number;
-      metrics: ProductMetrics | null;
-      kind: ProductKind;
-      currency: string;
-      slug: string;
-    }
-  >();
   const computed: WealthPoint[] = [];
-
-  for (const [dateStr, rows] of [...byDate.entries()].sort(([a], [b]) =>
-    a.localeCompare(b)
+  for (const { date, products } of computedDays(
+    snapshots,
+    lastLegacyDateOf(legacy)
   )) {
-    for (const row of rows) {
-      latestByProduct.set(row.productId, {
-        balance: Number(row.balance),
-        metrics: snapshotMetrics(row.metrics),
-        kind: row.kind,
-        currency: row.currency,
-        slug: row.slug,
-      });
-    }
-
-    if (dateStr <= lastLegacyDate) continue;
-    // Backfill rows still carry forward, but a day with nothing else is no
-    // observation (the same rule derivedSeriesStart applies).
-    if (rows.every((row) => row.source === BACKFILL_SOURCE)) continue;
-
-    let patrimonio = 0;
-    let deuda = 0;
     let fintualBalance: number | null = null;
     let mercadopagoBalance: number | null = null;
     let banchileSavings: number | null = null;
 
-    for (const [productId, p] of latestByProduct) {
-      const rates = ratesFor(book, { productId, institutionSlug: p.slug });
-      patrimonio += assetClp(p.kind, p.balance, p.currency, rates) ?? 0;
-      deuda += debtClp(p.kind, p.balance, p.metrics, p.currency, rates) ?? 0;
+    for (const p of products.values()) {
       // These component columns are CLP-denominated products (informational).
       // Fintual emits one product per goal, so its column sums across them;
       // its USD stock positions count in patrimonio only.
@@ -215,10 +265,9 @@ export function buildWealthSeries(
     }
 
     computed.push({
-      id: `computed-${dateStr}`,
-      snapshotDate: dateStr,
-      patrimonio: Math.round(patrimonio),
-      deuda: Math.round(deuda),
+      id: `computed-${date}`,
+      snapshotDate: date,
+      ...wealthTotals(products, book),
       fintualBalance,
       mercadopagoBalance,
       banchileSavings,

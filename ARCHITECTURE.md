@@ -1367,6 +1367,36 @@ dates) never count as observations, so deleting the last legacy row and
 posting it again still works. The informational Fintual column sums the CLP
 goals only; Fintual's USD stock products count in patrimonio alone.
 
+**Wealth changes** (`web/src/lib/wealth-changes.ts`, served by
+`/api/wealth/changes?from&to`): what moved net worth between two dates, one row
+per product. It walks the same days (`computedDays`) and values each product
+with the same function (`productClp`) as the series, and `apportion` rounds the
+rows so they add up exactly to the difference between the two points. A date
+without a point reads the latest one before it.
+
+- **Sign:** a row is its effect on net worth, so paying a debt is positive.
+- **Range:** it starts at the first computed point. Legacy totals have no
+  products behind them, so an earlier `from` answers `400` with a `reason`
+  (`legacy_totals`, `before_first_record`, `no_history`) and `supportedFrom`.
+- **`started`:** a product first observed inside the period. Its whole value
+  enters the total, but it is neither a gain nor a loss. `debt_reported` and
+  `debt_unreported` are the same idea for a card whose debt the institution
+  reported on only one of the dates (the series counts an unreported debt as 0).
+- **`split`:** contributions and returns of an `investment` or `stock`. It is
+  null unless every observation in the period reports `deposited` and a `profit`
+  equal to value minus `deposited`. An investment whose `deposited` ever goes
+  down is not split either: some sources lower it by the amount withdrawn and
+  others by its share of the cost. A stock is not split when units and money do
+  not move together (shares transferred, a merger). It trusts the source: a
+  deposit that an institution adds to the value before adding it to `deposited`,
+  with a `profit` to match, reads as a return until it catches up.
+- **Closed and stale:** snapshots are only stored on change, so
+  `products.balance_as_of` tells a balance that stopped being read
+  (`lastCheckedOn`) from one that did not move. It only holds the last check, so
+  a gap in the past that later scrapes covered does not show.
+- **Rates:** both dates use today's rates, like the series, so currency moves do
+  not show, and neither do crypto prices (a coin's balance is its units).
+
 Each institution scraper implements:
 
 ```python

@@ -10,24 +10,21 @@ import {
 import { toClp, type ClpRates } from "./rates";
 
 /**
- * Amount owed on a product, in its own currency, derived from its kind's role
- * in the registry plus its latest (or per-snapshot) metrics:
- *   1. not a liability -> 0
- *   2. reported owed (the bank's Utilizado) when present
- *   3. else limit − available when the same observation carries both
- *   4. else abs(balance) only when the kind's convention stores the owed amount
- *   5. else 0 — a card with no metrics contributes no debt (never guess)
+ * Amount owed on a liability, in its own currency, or null when the
+ * observation does not say. Derived from its latest (or per-snapshot) metrics:
+ *   1. reported owed (the bank's Utilizado) when present
+ *   2. else limit − available when the same observation carries both
+ *   3. else abs(balance) only when the kind's convention stores the owed amount
+ *   4. else unknown (never guess)
  *
  * Metrics come from JSONB, so every field is runtime-checked with typeof
  * (the `in` guards double as type narrowing over the discriminated union).
  */
-export function owedInCurrency(
+export function reportedDebt(
   kind: ProductKind,
   balance: number,
   metrics: ProductMetrics | null
-): number {
-  if (KIND_INFO[kind].role !== "liability") return 0;
-
+): number | null {
   if (metrics && "owed" in metrics && typeof metrics.owed === "number") {
     return Math.max(metrics.owed, 0);
   }
@@ -43,7 +40,19 @@ export function owedInCurrency(
   }
 
   if (KIND_INFO[kind].balanceConvention === "owed") return Math.abs(balance);
-  return 0;
+  return null;
+}
+
+/** Amount owed on a product, in its own currency: 0 for a kind that is not a
+ *  liability and for a debt the observation does not report (a card with no
+ *  metrics contributes no debt). */
+export function owedInCurrency(
+  kind: ProductKind,
+  balance: number,
+  metrics: ProductMetrics | null
+): number {
+  if (KIND_INFO[kind].role !== "liability") return 0;
+  return reportedDebt(kind, balance, metrics) ?? 0;
 }
 
 /** A product's asset value in CLP (0 if it isn't an asset). Null when the

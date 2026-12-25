@@ -468,6 +468,14 @@ export const deleteWealthSnapshotSchema = z.object({
     .pipe(rowId),
 });
 
+/** GET /api/wealth/changes; the supported range is checked by the route. */
+export const wealthChangesQuerySchema = z
+  .object({ from: isoDate, to: isoDate })
+  .refine(({ from, to }) => from < to, {
+    path: ["to"],
+    error: "Must be after from",
+  });
+
 /** POST /api/monitors/[id]/adjustments: the transaction to ignore,
  *  lowercased as Postgres returns ids. */
 export const createMonitorAdjustmentSchema = z.object({
