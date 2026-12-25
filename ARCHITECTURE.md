@@ -544,8 +544,9 @@ any expense has a rubro: the "Ver por" toggle hides without it.
 A `rubro` filter (`lib/rubro-filter`; group slugs, codes or `none`) narrows
 this route and `GET /api/transactions` through `inRubroScope` in
 `lib/db/transactions`. It groups codes with `merchant_category_group()` like the
-rubro dimension, so a slice and the list behind it cover the same rows (internal
-transfers aside, which only the list shows).
+rubro dimension, so the list behind a slice has every expense the slice counts.
+The list also shows what no slice counts: income, internal transfers and
+amounts without a CLP rate.
 
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The

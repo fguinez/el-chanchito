@@ -47,6 +47,7 @@ export function CategoryTrendsCard() {
     new URLSearchParams({ ...window, dimension }).toString();
   const current = useCategorySpend(queryFor(windows.current), 0, { keepPrevious: true });
   const previous = useCategorySpend(queryFor(windows.previous), 0, { keepPrevious: true });
+  const stale = current.stale || previous.stale;
   const error = current.error || previous.error;
   const top =
     // Switching, one month can arrive before the other.
@@ -83,7 +84,10 @@ export function CategoryTrendsCard() {
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent>
+      <CardContent
+        aria-busy={stale}
+        className={cn("transition-opacity duration-200", stale && "opacity-60")}
+      >
         <SpendDimensionToggle
           value={dimension}
           onChange={setDimension}
