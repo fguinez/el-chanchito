@@ -203,7 +203,8 @@ but never applies; a hard-deleted one takes its links with it. `adjustmentOnDate
 `evaluate.ts` applies them inside `evaluateMonitor`, so the current
 evaluation, the history replay, the list sparklines and the edit preview
 (against the draft expression) all include them. Days are local
-calendar days, the same unit as `DAY_OF_MONTH()`. The monitor detail page
+calendar days (see [Calendar days](#calendar-days)), the same unit as
+`DAY_OF_MONTH()`. The monitor detail page
 manages them ("Variaciones" card) through `/api/monitors/[id]/adjustments`,
 which reports each one's current effect on the alert threshold
 (`lib/monitors/effects.ts`), and picks transactions of the products the left
@@ -1184,7 +1185,8 @@ Buda reads two signed REST surfaces (issue #3). Balances cover every wallet:
 one `crypto` product per currency, `units` kept fractional. Transactions cover
 **CLP deposits and withdrawals only**, minus annulled or rejected ones, paged
 through `meta.total_pages` (capped at 20 pages of 50 per direction, with a
-warning past that). Crypto movements
+warning past that). `created_at` is a UTC timestamp, converted to an
+America/Santiago date that also sets `scheduled_month`. Crypto movements
 are deliberately not imported: `transactions.amount` keeps two decimals (too
 few for crypto units), and a crypto movement has no CLP amount unless it is
 priced at its date, which would
@@ -2255,6 +2257,26 @@ test launches one.
 | Package Manager | pnpm (workspaces) |
 | Testing | vitest (web) + pytest (scrapers, product-model; DB tests on a throwaway PostgreSQL) |
 | CI | GitHub Actions |
+
+## Calendar days
+
+A day is Chile's calendar day, never the UTC one: at 22:30 in Santiago UTC is
+already on the next day, and at a month end in the next budget month.
+
+- **Scrapers** convert explicitly to `America/Santiago`, so the process
+  timezone does not matter. Fintual's daily price bars are the one exception
+  (their trading day is the bar's UTC date).
+- **Dashboard, in the browser**: form defaults use `formatLocalDate`
+  (`lib/monitors/dates.ts`), the device's own calendar day.
+- **Dashboard, on the server**: monitor evaluation, history replay and the
+  wealth series read local date parts, so they follow the process timezone
+  (exchange-rate staleness and card billing do not: they use `santiagoDay`).
+  Compose sets `TZ` to `America/Santiago` on `web` and `scrapers`, since both
+  images default to UTC; a host run (`make dev`) uses the machine's timezone.
+
+| Var | Service | Meaning |
+|---|---|---|
+| `TZ` | web, scrapers | Process timezone in Compose (default `America/Santiago`), an IANA name |
 
 ## Monorepo Structure
 

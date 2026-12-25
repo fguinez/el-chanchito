@@ -151,7 +151,7 @@ EMAIL_IMAP_USER=your@gmail.com
 ```
 
 `.env.example` also lists every optional setting with its default: the Postgres
-host port (`POSTGRES_PORT`), the e-mail tuning (`EMAIL_LOOKBACK_DAYS`,
+host port (`POSTGRES_PORT`), the containers' timezone (`TZ`), the e-mail tuning (`EMAIL_LOOKBACK_DAYS`,
 `EMAIL_MAX_MESSAGES`, `EMAIL_IMAP_MAILBOX`), the Fintual session cache
 (`FINTUAL_SESSION_FILE`), the Tarjeta Lider Bci Chrome
 (`LIDER_BCI_CDP_PORT`, `LIDER_BCI_CHROME_PATH`), the Mercado Pago Chrome and
@@ -1510,6 +1510,12 @@ make logs      # View logs
 
 The dashboard is at `http://localhost:3000` on the machine running Compose; see
 above to reach it from elsewhere.
+
+Both app containers run in Chile's timezone, so monitors and the net-worth
+history split days at midnight in Chile. Set `TZ` (an IANA name such as
+`America/Punta_Arenas`) in `.env` to change it; a `TZ` exported in your shell
+wins. After updating from a version without this setting, `make up` recreates
+the containers with it.
 
 `docker compose ps` shows the `scrapers` service as `unhealthy` when its
 scheduler has stopped running jobs (its `/health` endpoint answers `503`).
