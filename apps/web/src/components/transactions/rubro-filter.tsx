@@ -52,8 +52,18 @@ export function RubroFilter({
   const { tree, choices, groupOf } = useRubroTree(catalog);
   // Ticks show at once, so a second one before the URL changes adds to them.
   const [shown, setShown] = useOptimistic(value);
-  const groups = new Set(rubroFilterParts(shown).groups);
-  const unlisted = rubroFilterParts(shown).codes.filter((code) => !groupOf.has(code));
+  const parts = rubroFilterParts(shown);
+  const groups = new Set(parts.groups);
+  // A URL can carry values the catalog lacks; listed, they show and untick.
+  const listed = new Set(catalog.groups.map((g) => g.slug));
+  const unlisted = [
+    ...parts.codes
+      .filter((code) => !groupOf.has(code))
+      .map((code) => ({ value: code, label: `MCC ${code}` })),
+    ...parts.groups
+      .filter((slug) => !listed.has(slug))
+      .map((slug) => ({ value: groupToken(slug), label: slug })),
+  ];
   return (
     <MultiSelect
       aria-label="Filtrar por rubro"
@@ -62,7 +72,7 @@ export function RubroFilter({
       tree={tree}
       options={[
         { value: NO_RUBRO_PARAM, label: NO_RUBRO_NAME },
-        ...unlisted.map((code) => ({ value: code, label: `MCC ${code}` })),
+        ...unlisted,
         ...choices,
       ]}
       value={shown.map((v) => (groups.has(v) ? groupToken(v) : v))}

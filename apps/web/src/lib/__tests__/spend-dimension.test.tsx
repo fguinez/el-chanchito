@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import ExpensesPage from "@/app/(dashboard)/expenses/page";
 import { CategoryTrendsCard } from "@/components/dashboard/CategoryTrendsCard";
+import { RubroCoverageNote } from "@/components/charts/spend-dimension";
 import { CategorySpendCard } from "@/components/institutions/category-spend-card";
+import type { CategorySpendResponse } from "@/lib/category-spend";
 import { parseExpensesFilters } from "@/lib/expenses-filters";
 
 // The rubro filter on Gastos and the "Ver por" toggle on the three spend
@@ -159,6 +161,16 @@ describe("the rubro filter on Gastos", () => {
     expect(written.get("by")).toBe("rubro");
   });
 
+  it("names a group the catalog lacks, which can be unticked", async () => {
+    nav.query = "rubro=foo";
+    render(<ExpensesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Filtrar por rubro" }));
+    const option = await screen.findByRole("checkbox", { name: "foo" });
+    expect(screen.queryByText("Desconocido")).toBeNull();
+    fireEvent.click(option);
+    await waitFor(() => expect(nav.query).toBe(""));
+  });
+
   it("charts by rubro, where a slice toggles the filter", async () => {
     nav.query = `category=${CATEGORY}`;
     render(<ExpensesPage />);
@@ -206,4 +218,10 @@ describe.each([
     await screen.findByRole("link", { name: /^Hogar/ });
     expect(screen.queryByRole("group", { name: "Ver por" })).toBeNull();
   });
+});
+
+it("never rounds a partial coverage up to 100%", () => {
+  const coverage = { expenses: 100_000, withRubro: 99_996, percent: 99.996 };
+  render(<RubroCoverageNote data={{ coverage } as CategorySpendResponse} />);
+  expect(screen.getByText("Rubro disponible en 99,99% del gasto.")).toBeTruthy();
 });
