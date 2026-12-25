@@ -18,13 +18,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { useSortableData } from "@/lib/use-sortable-data";
-import { cn, formatCLP, formatPlainDateEs, parseNumberInput } from "@/lib/utils";
+import { CLP_INPUT_ERRORS, parseClpInput } from "@/lib/clp-input";
+import { cn, formatCLP, formatPlainDateEs } from "@/lib/utils";
 import {
   TRANSFER_CURRENCY,
   transferMatchesSearch,
@@ -301,8 +303,16 @@ export default function TransfersPage() {
     !sameProduct;
 
   const handleAdd = async () => {
-    const parsedAmount = parseNumberInput(amount);
-    if (!canAdd || parsedAmount === null) return;
+    if (!canAdd) return;
+    const parsedAmount = parseClpInput(amount);
+    if (!parsedAmount.ok) {
+      setError(CLP_INPUT_ERRORS[parsedAmount.reason]);
+      return;
+    }
+    if (parsedAmount.value <= 0) {
+      setError("El monto debe ser mayor que cero");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -311,7 +321,7 @@ export default function TransfersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           description,
-          amount: Math.round(parsedAmount),
+          amount: parsedAmount.value,
           fromProductId,
           toProductId,
           transferDate,
@@ -475,14 +485,17 @@ export default function TransfersPage() {
               />
             </div>
             <div className="w-36">
-              <label className="mb-1 block text-sm text-muted-foreground">
-                Monto
+              <label
+                htmlFor="transfer-amount"
+                className="mb-1 block text-sm text-muted-foreground"
+              >
+                Monto (CLP)
               </label>
-              <Input
-                type="number"
+              <ClpInput
+                id="transfer-amount"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="200000"
+                onValueChange={setAmount}
+                placeholder="200.000"
               />
             </div>
             <div className="w-40">

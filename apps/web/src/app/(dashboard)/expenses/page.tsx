@@ -25,6 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
@@ -32,13 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { PendingBadge } from "@/components/transactions/pending-badge";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/use-debounced-value";
-import {
-  cn,
-  formatAmount,
-  formatCLP,
-  formatPlainDateEs,
-  parseNumberInput,
-} from "@/lib/utils";
+import { cn, formatAmount, formatCLP, formatPlainDateEs } from "@/lib/utils";
 import { OriginalAmountNote } from "@/components/transactions/original-amount-note";
 import { clpTotals } from "@/lib/transactions";
 import { CsvImport } from "@/components/dashboard/CsvImport";
@@ -60,6 +55,7 @@ import {
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
 } from "@/lib/category-spend";
+import { CLP_INPUT_ERRORS, parseClpInput } from "@/lib/clp-input";
 import {
   parseExpensesFilters,
   type ExpensesFilters,
@@ -221,6 +217,7 @@ function ExpensesView() {
     new Date().toISOString().split("T")[0]
   );
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const categories = useCategories();
   // "Viajes / Japón" for a subcategory, so a filter chip or sort says which.
@@ -416,12 +413,19 @@ function ExpensesView() {
     rowsShown ? formatCLP(value) : "...";
 
   const handleAdd = async () => {
-    const parsedAmount = parseNumberInput(amount);
-    if (!description || parsedAmount === null) return;
+    if (!description.trim()) {
+      setFormError("Escribe una descripción");
+      return;
+    }
+    const parsedAmount = parseClpInput(amount);
+    if (!parsedAmount.ok) {
+      setFormError(CLP_INPUT_ERRORS[parsedAmount.reason]);
+      return;
+    }
 
-    const signedAmount =
-      (isExpense ? -1 : 1) * Math.abs(Math.round(parsedAmount));
+    const signedAmount = (isExpense ? -1 : 1) * Math.abs(parsedAmount.value);
 
+    setFormError(null);
     setSaving(true);
     try {
       const res = await fetch("/api/transactions", {
@@ -444,7 +448,11 @@ function ExpensesView() {
         setAmount("");
         setProductId("");
         refresh();
+      } else {
+        setFormError("No se pudo agregar el movimiento");
       }
+    } catch {
+      setFormError("No se pudo agregar el movimiento");
     } finally {
       setSaving(false);
     }
@@ -577,14 +585,17 @@ function ExpensesView() {
               </div>
             </div>
             <div className="w-36">
-              <label className="mb-1 block text-sm text-muted-foreground">
+              <label
+                htmlFor="expense-amount"
+                className="mb-1 block text-sm text-muted-foreground"
+              >
                 Monto (CLP)
               </label>
-              <Input
-                type="number"
+              <ClpInput
+                id="expense-amount"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="15000"
+                onValueChange={setAmount}
+                placeholder="15.000"
               />
             </div>
             <div className="w-44">
@@ -623,6 +634,11 @@ function ExpensesView() {
               {saving ? "Guardando..." : "Agregar"}
             </Button>
           </div>
+          {formError && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {formError}
+            </p>
+          )}
         </CardContent>
       </Card>
 

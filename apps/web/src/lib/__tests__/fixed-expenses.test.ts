@@ -239,8 +239,8 @@ describe("parseFixedExpenseForm", () => {
     };
   }
 
-  it("builds the API body: trimmed, rounded, empty dates as null, no ratio when unshared", () => {
-    expect(parseFixedExpenseForm(form({ name: " Arriendo ", amount: "999999.4" }))).toEqual({
+  it("builds the API body: trimmed, empty dates as null, no ratio when unshared", () => {
+    expect(parseFixedExpenseForm(form({ name: " Arriendo ", amount: " 999.999 " }))).toEqual({
       ok: true,
       body: {
         name: "Arriendo",
@@ -278,7 +278,7 @@ describe("parseFixedExpenseForm", () => {
 
   it("accepts a negative amount equal to the stored one", () => {
     expect(
-      parseFixedExpenseForm(form({ amount: "-999999" }), -999_999)
+      parseFixedExpenseForm(form({ amount: "-999.999" }), -999_999)
     ).toMatchObject({ ok: true, body: { amount: -999_999 } });
   });
 
@@ -303,10 +303,11 @@ describe("parseFixedExpenseForm", () => {
   it.each<[Partial<FixedExpenseFormInput>, string]>([
     [{ name: "  " }, "El nombre es obligatorio"],
     [{ kind: "income" as FixedExpenseFormInput["kind"] }, "El tipo no es válido"],
-    [{ amount: "" }, "El monto debe ser un número"],
-    [{ amount: "abc" }, "El monto debe ser un número"],
-    [{ amount: "9999999999" }, "El monto está fuera de rango"],
-    [{ amount: "-9999999999" }, "El monto está fuera de rango"],
+    [{ amount: "" }, "Escribe un monto"],
+    [{ amount: "abc" }, "Escribe el monto en pesos, sin decimales (ej: 45.000)"],
+    [{ amount: "45.00" }, "Escribe el monto en pesos, sin decimales (ej: 45.000)"],
+    [{ amount: "9999999999" }, "El monto es demasiado grande"],
+    [{ amount: "-9999999999" }, "El monto es demasiado grande"],
     [{ amount: "-1000000" }, "El monto no puede ser negativo"],
     [{ isShared: true, sharedRatio: "" }, "El ratio debe estar entre 0 y 1"],
     [{ isShared: true, sharedRatio: "1.5" }, "El ratio debe estar entre 0 y 1"],

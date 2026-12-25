@@ -3,9 +3,7 @@ import {
   DRAFT_ITEM_ID,
   budgetDraft,
   budgetSummary,
-  formatIncomeInput,
   incomeShare,
-  isIncomePrefix,
   parseIncomeInput,
 } from "@/lib/budget";
 import type { FixedExpense } from "@/lib/fixed-expenses";
@@ -198,7 +196,7 @@ describe("budgetSummary", () => {
 
 describe("budgetDraft", () => {
   it("builds the draft from the form", () => {
-    expect(budgetDraft({ ...FORM, name: " Viaje ", amount: "999998.6" })).toEqual({
+    expect(budgetDraft({ ...FORM, name: " Viaje ", amount: "$ 999.999" })).toEqual({
       name: "Viaje",
       kind: "savings",
       amount: 999_999,
@@ -213,7 +211,7 @@ describe("budgetDraft", () => {
     expect(budgetDraft({ ...FORM, name: "  " })?.name).toBe("Nuevo item");
   });
 
-  it.each(["", "  ", "abc", "0", "-1000000", "9999999999"])(
+  it.each(["", "  ", "abc", "0", "45.00", "-1000000", "9999999999"])(
     "has no draft for the amount %j",
     (amount) => {
       expect(budgetDraft({ ...FORM, amount })).toBeNull();
@@ -272,31 +270,4 @@ describe("parseIncomeInput", () => {
   it.each(["2147483648", "99.999.999.999"])("refuses %j as out of range", (raw) => {
     expect(parseIncomeInput(raw)).toEqual({ ok: false, reason: "range" });
   });
-
-  it("reads back what formatIncomeInput writes", () => {
-    expect(parseIncomeInput(formatIncomeInput(2_500_000))).toEqual({
-      ok: true,
-      value: 2_500_000,
-    });
-    expect(parseIncomeInput(formatIncomeInput(999_999))).toEqual({
-      ok: true,
-      value: 999_999,
-    });
-  });
-});
-
-describe("isIncomePrefix", () => {
-  it.each(["", "2", "2.", "2.5", "2.50", "2.500", "2.500.", "2.500.0", "$ 2.500.000", "0"])(
-    "lets %j through while typing",
-    (raw) => {
-      expect(isIncomePrefix(raw)).toBe(true);
-    }
-  );
-
-  it.each(["abc", "2,5", "0.5", "05", "2.5000", "-1", "2.500.0000"])(
-    "flags %j at once",
-    (raw) => {
-      expect(isIncomePrefix(raw)).toBe(false);
-    }
-  );
 });
