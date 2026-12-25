@@ -251,9 +251,12 @@ describe("detectRecurringCharges", () => {
     expect(detect(monthly(text, [3, 4, 5, 6], 2, 200_000))).toEqual([]);
   });
 
-  it("keeps a bill paid online", () => {
-    expect(detect(monthly("PAGO EN LINEA LUZ FICTICIA", [4, 5, 6], 2, 20_000))).toHaveLength(1);
-  });
+  it.each(["PAGO EN LINEA LUZ FICTICIA", "PAGO STREAMING CON TARJETA 1234"])(
+    "keeps a payment that is not to the bank (%s)",
+    (text) => {
+      expect(detect(monthly(text, [4, 5, 6], 2, 20_000))).toHaveLength(1);
+    }
+  );
 
   // A big shop near payday, months apart and for similar amounts.
   it("does not call a monthly supermarket trip a bill", () => {
@@ -263,6 +266,14 @@ describe("detectRecurringCharges", () => {
     ] as const;
     const rows = trips.map(([date, amount]) => charge("SUPERMERCADO FICTICIO", date, amount));
     expect(detect(rows)).toEqual([]);
+    // Any amount that moves this much needs a sign of being a bill.
+    const regular = rows.map((row, i) => ({
+      ...row,
+      description: "COMERCIO FICTICIO",
+      date: `2026-0${i + 1}-05`,
+    }));
+    expect(detect(regular)).toEqual([]);
+    expect(detect(regular.map((row) => ({ ...row, mcc: "4900" })))).toHaveLength(1);
 
     const bill = monthly("COMERCIO FICTICIO", [3, 4, 5, 6], 5, [60_000, 64_000, 57_000, 62_000]);
     expect(detect(bill)).toHaveLength(1);
@@ -270,7 +281,7 @@ describe("detectRecurringCharges", () => {
     expect(detect(bill.map((row) => ({ ...row, mcc: "4900" })))).toHaveLength(1);
   });
 
-  it.each(["WEBPAY SANTIAGO CL", "TRANSBANK WEBPAY PLUS", "MERCADO PAGO PROVIDENCIA CHL"])(
+  it.each(["WEBPAY SANTIAGO CL", "TRANSBANK WEBPAY PLUS", "MERCADO PAGO PROVIDENCIA CHL", "MERPAGO SAN MIGUEL"])(
     "reads %s as a gateway even on a regular day",
     (text) => {
       const amounts = [12_000, 13_000, 15_000, 11_000, 14_000, 12_500];
@@ -315,6 +326,15 @@ describe("a charge that did not arrive", () => {
   it("turns stale when the data stays behind for months", () => {
     expect(statusOn("2026-08-12", { scraped: "2026-06-01" })).toEqual(["unknown"]);
     expect(statusOn("2026-08-13", { scraped: "2026-06-01" })).toEqual(["stale"]);
+  });
+
+  it("forgets a charge missed long ago", () => {
+    const old = { from: "2026-01-01", to: "2026-06-20" };
+    const on = (today: string, stretches: Stretch[]) => statusOn(today, { stretches });
+
+    expect(on("2026-07-14", [old])).toEqual(["missing"]);
+    expect(on("2026-12-18", [old])).toEqual(["stale"]);
+    expect(on("2026-12-18", [old, { from: "2026-07-20", to: "2026-12-18" }])).toEqual([]);
   });
 
   it("does not take a purchase ahead of the due day for next month's charge", () => {

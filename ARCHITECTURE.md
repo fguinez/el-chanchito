@@ -1794,7 +1794,9 @@ groups them by `normalizeDescription`, product and currency.
   merchant); else only an identical amount repeated four times counts (a plan
   behind a gateway). Prices compare in `original_currency` when known. A
   series whose amount varies also needs a steadier day, and must not be a shop,
-  restaurant, pharmacy or fuel station (by rubro, else by name).
+  restaurant, pharmacy or fuel station; beyond 10% it must look like a bill
+  (utility, telecom, insurance, rent, school or toll). Both read the rubro and
+  the name.
 - **Left out**: texts that name or count instalments, cash withdrawals, card
   payments, and charges a refund of the same amount gave back.
 - **Missing**: claimed only when the product's data covers every day the charge
@@ -1802,10 +1804,12 @@ groups them by `normalizeDescription`, product and currency.
   Scraped rows are covered by stretches of the institution's `success` runs
   (`partial` does not count) at most 7 days apart, because the email scrapers
   only search the last `EMAIL_LOOKBACK_DAYS` (7 by default; a lower value would
-  leave holes this does not see). A stretch ends at the product's
-  `balance_as_of` when that is earlier. Rows typed or imported are covered from
-  the first `csv_import` row to the last; a `manual` row covers nothing. Data
-  two months behind makes a charge `stale`: only counted, not listed. Pending, internal-transfer and hand-deleted rows are no evidence of a series
+  leave holes this does not see, and so does a run cut at
+  `EMAIL_MAX_MESSAGES`). A stretch ends at the product's
+  `balance_as_of` when that is earlier. Rows typed or imported are covered by
+  stretches of `csv_import` rows with the same limit; a `manual` row covers
+  nothing. A charge months late leaves the list; when the product's data is also
+  over 60 days old it is `stale` and still counted. Pending, internal-transfer and hand-deleted rows are no evidence of a series
   but do prove an arrival.
 - **Presupuesto**: items match by name, and by amount when the name matches
   only in part. There is no stored link, so renaming an item to something

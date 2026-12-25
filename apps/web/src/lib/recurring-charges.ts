@@ -48,6 +48,8 @@ const MIN_EXPLAINED = 0.8;
 /** Same-amount charges needed when the rest of the group is unrelated. */
 const MIN_EXACT_CHARGES = 4;
 const REFUND_WINDOW_DAYS = 60;
+/** Data older than this is months behind. */
+const STALE_DAYS = 60;
 /** Days around the expected one in which any movement with the same name still
  *  says the charge may have arrived. */
 const ARRIVAL_WINDOW = { before: 4, after: 10 };
@@ -73,7 +75,7 @@ const SHARED_NAME_WORDS = new Set(
 /** Cash withdrawals and card or credit line payments: regular, but not a
  *  charge. */
 const NOT_A_CHARGE =
-  /\b(giro|giros|cajero|cajeros|atm)\b|\bpago (\w+ ){0,2}(tarjeta|linea( de)? credito)\b|\b(avance|retiro)( en| de)? efectivo\b/;
+  /\b(giro|giros|cajero|cajeros|atm)\b|\bpago ((en|de|la|del|linea|automatico) ){0,3}(tarjeta|linea( de)? credito)\b|\b(avance|retiro)( en| de)? efectivo\b/;
 
 const REFUND_WORDS =
   /\b(devolucion|reembolso|reversa|reverso|anulacion|anulada|refund|abono|nota( de)? credito)\b/g;
@@ -85,6 +87,20 @@ const RETAIL_MCC = /^5(?!96|81[5-8])[2-9]\d\d$/;
 /** The same shops by name, for a source that reports no code. */
 const RETAIL_NAME =
   /\b(super|supermercados?|hiper|hipermercados?|minimarket|almacen|farmacias?|restaurante?|panaderia|cafeteria|lider|jumbo|tottus|unimarc|acuenta|santa isabel|cruz verde|salcobrand|ahumada|copec|shell|petrobras|aramco)\b/;
+
+/** What bills by use or by index: telecom, tolls, utilities, insurance, rent and
+ *  schools, by code or by name. An amount that moves a lot needs it, or any
+ *  monthly habit at one shop would pass. */
+const BILL_MCC = /^(4784|48[1-9]\d|4900|5960|6300|6513|82\d\d)$/;
+const BILL_NAME =
+  /\b(luz|electric\w*|energia|gas|aguas?|sanitari\w*|calefaccion|telefon\w*|telecom\w*|movil|celular|internet|fibra|cable|seguros?|isapre|salud|colegio|jardin|universidad|arriendo|condominio|gastos? comun(es)?|autopistas?|tag|enel|cge|chilquinta|saesa|frontel|essbio|esval|metrogas|lipigas|abastible|gasco|entel|movistar|wom|claro|vtr|gtd)\b/;
+
+function isBill(row: ChargeRow): boolean {
+  return (
+    (row.mcc ? BILL_MCC.test(row.mcc) : false) ||
+    BILL_NAME.test(normalizeDescription(row.description))
+  );
+}
 
 function isRetail(row: ChargeRow): boolean {
   return row.mcc
@@ -315,7 +331,10 @@ function seriesOf(
   if (charges.some((c) => isRetail(c.row))) return null;
   const steady = n >= NEAR_STABLE.minCharges && withinSpread(prices, NEAR_STABLE.spread);
   const bill =
-    allowVariable && n >= VARIABLE.minCharges && withinSpread(prices, VARIABLE.spread);
+    allowVariable &&
+    n >= VARIABLE.minCharges &&
+    withinSpread(prices, VARIABLE.spread) &&
+    charges.every((c) => isBill(c.row));
   const steadyDay = steady || bill ? monthlyCadence(charges, VARIABLE_MAX_OFFSET) : null;
   if (!steadyDay) return null;
   return { ...steadyDay, charges: [...charges], variable: true, priceSince: 0 };
@@ -461,8 +480,13 @@ function standing(
   }
 
   const expectedDate = toDate(dueIn(due));
+  if (late(due + 2)) {
+    // Months late. With recent data it ended; else nobody knows.
+    const lastRead = stretches.at(-1)?.to;
+    const current = lastRead !== undefined && now - toDayNumber(lastRead) <= STALE_DAYS;
+    return current ? null : { status: "stale", expectedDate };
+  }
   if (covered(due)) return covered(due + 1) ? null : { status: "missing", expectedDate };
-  if (late(due + 2)) return { status: "stale", expectedDate };
   return { status: late(due) ? "unknown" : "ok", expectedDate };
 }
 

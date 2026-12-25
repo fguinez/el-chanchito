@@ -38,15 +38,16 @@ const SPENDING_KINDS = PRODUCT_KINDS.filter(
 const ENTERED_SOURCES = ["manual", "csv_import"];
 
 /** Complete runs further apart than this may have left days unread: the email
- *  scrapers only search the last EMAIL_LOOKBACK_DAYS, 7 by default. */
-const MAX_RUN_GAP_DAYS = 7;
+ *  scrapers only search the last EMAIL_LOOKBACK_DAYS, 7 by default. So may
+ *  imported rows, when two files leave a hole between them. */
+const MAX_GAP_DAYS = 7;
 
-/** Sorted run days joined into the stretches they read without a hole. */
+/** Sorted days of runs or imported rows joined into the stretches they read without a hole. */
 function stretchesOf(days: readonly string[]): Stretch[] {
   const out: Stretch[] = [];
   for (const day of days) {
     const open = out.at(-1);
-    if (open && day <= addDays(open.to, MAX_RUN_GAP_DAYS)) open.to = day;
+    if (open && day <= addDays(open.to, MAX_GAP_DAYS)) open.to = day;
     else out.push({ from: day, to: day });
   }
   return out;
@@ -148,8 +149,7 @@ export async function listRecurringCharges(now: Date): Promise<RecurringChargesR
   const scrapedStretches = new Map(
     [...runDays].map(([slug, days]) => [slug, stretchesOf(days.map((run) => run.day))])
   );
-  // What a file covers, from its first row to its last. A row typed by hand
-  // proves nothing about the others.
+  // A row typed by hand proves nothing about the others.
   const imported = Map.groupBy(
     rows.filter((row) => row.source === "csv_import").sort((a, b) => a.date.localeCompare(b.date)),
     (row) => row.productId
@@ -162,8 +162,7 @@ export async function listRecurringCharges(now: Date): Promise<RecurringChargesR
             .filter(({ from }) => from <= read)
             .map(({ from, to }) => ({ from, to: to < read ? to : read }))
         : [];
-      const file = imported.get(product.id);
-      const entered = file ? [{ from: file[0].date, to: file.at(-1)!.date }] : [];
+      const entered = stretchesOf((imported.get(product.id) ?? []).map((row) => row.date));
       return [product.id, { scraped, entered }];
     })
   );

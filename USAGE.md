@@ -1041,7 +1041,8 @@ until you add one to Presupuesto.
 - **What counts**: at least three charges with the same name on the same
   product, once a month near the same day, for a steady amount. A bill whose
   amount moves needs four (up to 10% around its usual value) or six (up to
-  about a third), and a steadier day. Regular shopping does not count when its
+  about a third, only when its rubro or name shows a bill: electricity, gas,
+  water, phone, insurance, rent, school or tolls), and a steadier day. Regular shopping does not count when its
   rubro or name shows a supermarket, restaurant, pharmacy or fuel station. It
   prefers missing one over inventing one, so a bill that doubles in winter or
   whose text changes every month may not appear. An instalment purchase that
@@ -1051,8 +1052,8 @@ until you add one to Presupuesto.
 - **Subió 12%** compares the last two prices. A service priced in another
   currency is compared in that currency when the bank reports it.
 - **No llegó este mes** waits seven days after the usual day, and shows only if
-  complete scrapes at most a week apart (or, for an imported account, a later
-  imported transaction) cover those days. Otherwise the row says what is not
+  complete scrapes at most a week apart (or, for an imported account, imported
+  transactions as close together) cover those days. Otherwise the row says what is not
   known, and once the data is two months behind, the page only counts the
   charge. A pending charge,
   or the same name on another card, counts as arrived. After a second month

@@ -156,6 +156,13 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
     expect(await list(NOW)).toMatchObject({ charges: [], stale: 0 });
   });
 
+  it("does not call an ended charge late data when the runs are recent", async () => {
+    await charge(["2025-09-05", "2025-10-05", "2025-11-05"]);
+    await runsUntil("2026-06-18");
+
+    expect(await list(NOW)).toMatchObject({ charges: [], stale: 0 });
+  });
+
   it("reads how far an imported file reaches", async () => {
     await charge(UNTIL_MAY, { source: "csv_import" });
     await runsUntil("2026-06-18");
@@ -163,6 +170,9 @@ describe.skipIf(!ADMIN_URL)("recurring charges (real PostgreSQL)", () => {
     expect(await statuses()).toEqual(["unknown"]);
 
     await charge(["2026-06-15"], { source: "csv_import", amount: 1000 });
+    expect(await statuses()).toEqual(["unknown"]);
+
+    await charge(["2026-05-30", "2026-06-03", "2026-06-09"], { source: "csv_import", amount: 1000 });
     expect(await statuses()).toEqual(["missing"]);
   });
 
