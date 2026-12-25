@@ -22,6 +22,8 @@ import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { readApiError } from "@/components/categories/shared";
+import { LoadError } from "@/components/ui/load-error";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { cn, formatCLP, formatPlainDateEs, parseNumberInput } from "@/lib/utils";
@@ -31,6 +33,8 @@ import {
   type TransferLinkedTransaction,
   type TransferProductRef,
 } from "@/lib/transfers";
+import { isListOf } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 import { descriptionTitle, searchTokens } from "@/lib/transaction-search";
 import { hrefWithSearchParam, TXN_PARAM } from "@/lib/transaction-selection";
 import { TransferLinksDialog } from "@/components/transfers/transfer-links-dialog";
@@ -76,6 +80,11 @@ interface InstitutionsResponse {
     }[];
   }[];
 }
+
+const NO_TRANSFERS: InternalTransfer[] = [];
+
+const isTransfer = (t: InternalTransfer) =>
+  Number.isFinite(t.amount) && typeof t.status === "string";
 
 type TransferSortKey =
   | "fecha"
@@ -213,9 +222,30 @@ function ProductSelect({
 }
 
 export default function TransfersPage() {
-  const [transfers, setTransfers] = useState<InternalTransfer[]>([]);
-  const [institutions, setInstitutions] = useState<PickerInstitution[]>([]);
-  const [pickerError, setPickerError] = useState(false);
+  const {
+    data: loadedTransfers,
+    error: loadError,
+    reload: loadTransfers,
+  } = useApiData<InternalTransfer[]>("/api/transfers", (body) =>
+    isListOf(body, isTransfer)
+  );
+  const transfers = loadedTransfers ?? NO_TRANSFERS;
+  const picker = useApiData<InstitutionsResponse>("/api/institutions", (body) =>
+    isListOf(body.institutions, (inst) => Array.isArray(inst.products))
+  );
+  const institutions = useMemo<PickerInstitution[]>(
+    () =>
+      (picker.data?.institutions ?? [])
+        .map((inst) => ({
+          slug: inst.slug,
+          name: inst.name,
+          products: inst.products
+            .filter((p) => p.isActive && p.currency === TRANSFER_CURRENCY)
+            .map((p) => ({ id: p.id, name: p.name })),
+        }))
+        .filter((inst) => inst.products.length > 0),
+    [picker.data]
+  );
   const [fromProductId, setFromProductId] = useState("");
   const [toProductId, setToProductId] = useState("");
   const [description, setDescription] = useState("");
@@ -226,17 +256,11 @@ export default function TransfersPage() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const loadTransfers = () => {
-    fetch("/api/transfers")
-      .then((res) => res.json())
-      .then(setTransfers)
-      .catch(console.error);
-  };
-
-  useEffect(() => {
-    loadTransfers();
-  }, []);
+  /** A failed action on a row, shown in the table that holds it. */
+  const [rowError, setRowError] = useState<{
+    status: string;
+    text: string;
+  } | null>(null);
 
   // Deleting a transfer or changing its links can free rows for the
   // suggestions, so those reload both lists; adding a transfer or resolving
@@ -270,28 +294,6 @@ export default function TransfersPage() {
     };
   }, [transfers]);
 
-  useEffect(() => {
-    fetch("/api/institutions")
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((data: InstitutionsResponse) => {
-        setInstitutions(
-          data.institutions
-            .map((inst) => ({
-              slug: inst.slug,
-              name: inst.name,
-              products: inst.products
-                .filter((p) => p.isActive && p.currency === TRANSFER_CURRENCY)
-                .map((p) => ({ id: p.id, name: p.name })),
-            }))
-            .filter((inst) => inst.products.length > 0)
-        );
-      })
-      .catch(() => setPickerError(true));
-  }, []);
-
   const sameProduct = fromProductId !== "" && fromProductId === toProductId;
   const canAdd =
     !!description &&
@@ -319,8 +321,7 @@ export default function TransfersPage() {
         }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? "No se pudo registrar el movimiento");
+        setError(await readApiError(res, "No se pudo registrar el movimiento"));
         return;
       }
       setDescription("");
@@ -335,20 +336,39 @@ export default function TransfersPage() {
   };
 
   const handleResolve = async (id: string) => {
-    await fetch("/api/transfers", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status: "resolved" }),
-    });
+    setRowError(null);
+    try {
+      const res = await fetch("/api/transfers", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status: "resolved" }),
+      });
+      if (!res.ok) throw new Error("failed");
+    } catch {
+      setRowError({
+        status: "pending",
+        text: "No se pudo marcar el movimiento como resuelto.",
+      });
+    }
     loadTransfers();
   };
 
   const handleDelete = async (id: string) => {
-    await fetch("/api/transfers", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
+    setRowError(null);
+    try {
+      const res = await fetch("/api/transfers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      // A 404 means the transfer is already gone (another tab).
+      if (!res.ok && res.status !== 404) throw new Error("failed");
+    } catch {
+      setRowError({
+        status: transfers.find((t) => t.id === id)?.status ?? "pending",
+        text: "No se pudo eliminar el movimiento.",
+      });
+    }
     refreshAll();
   };
 
@@ -364,6 +384,15 @@ export default function TransfersPage() {
   const tokens = useMemo(() => searchTokens(search), [search]);
   const pendingShown = pending.filter((t) => transferMatchesSearch(tokens, t));
   const resolvedShown = resolved.filter((t) => transferMatchesSearch(tokens, t));
+  /** A summary figure, never a zero while the transfers are unknown. */
+  const summaryValue = (value: string | number) =>
+    loadedTransfers ? value : loadError != null ? "Sin cargar" : "...";
+  const rowErrorIn = (status: string) =>
+    rowError?.status === status && (
+      <p role="alert" className="mb-3 text-sm text-destructive">
+        {rowError.text}
+      </p>
+    );
   const noResults = (
     <p className="text-muted-foreground">
       Sin resultados para «{search.trim()}».
@@ -422,20 +451,30 @@ export default function TransfersPage() {
         />
       </div>
 
+      {loadError != null && (
+        <LoadError error={loadError} onRetry={loadTransfers}>
+          {loadedTransfers
+            ? "No se pudieron actualizar los movimientos; lo que ves puede estar desactualizado."
+            : "No se pudieron cargar los movimientos."}
+        </LoadError>
+      )}
+
       {/* Summary */}
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Pendientes</CardDescription>
             <CardTitle className="text-xl">
-              {pending.length} ({formatCLP(pendingTotal)})
+              {summaryValue(`${pending.length} (${formatCLP(pendingTotal)})`)}
             </CardTitle>
           </CardHeader>
         </Card>
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Resueltos</CardDescription>
-            <CardTitle className="text-xl">{resolved.length}</CardTitle>
+            <CardTitle className="text-xl">
+              {summaryValue(resolved.length)}
+            </CardTitle>
           </CardHeader>
         </Card>
       </div>
@@ -504,13 +543,16 @@ export default function TransfersPage() {
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Notas (opcional)"
           />
-          {pickerError && (
-            <p className="text-sm text-destructive">
-              No se pudieron cargar los productos; recarga la pagina.
-            </p>
+          {picker.error != null && (
+            <LoadError
+              error={picker.error}
+              onRetry={picker.reload}
+            >
+              No se pudieron cargar los productos.
+            </LoadError>
           )}
           {(sameProduct || error) && (
-            <p className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive">
               {sameProduct
                 ? "El origen y el destino deben ser productos distintos."
                 : error}
@@ -538,7 +580,10 @@ export default function TransfersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {pending.length === 0 ? (
+          {rowErrorIn("pending")}
+          {!loadedTransfers ? (
+            <p className="text-muted-foreground">{summaryValue("")}</p>
+          ) : pending.length === 0 ? (
             <p className="text-muted-foreground">
               No hay movimientos pendientes.
             </p>
@@ -683,6 +728,7 @@ export default function TransfersPage() {
             <CardTitle>Resueltos</CardTitle>
           </CardHeader>
           <CardContent>
+            {rowErrorIn("resolved")}
             {resolvedShown.length === 0 ? (
               noResults
             ) : (

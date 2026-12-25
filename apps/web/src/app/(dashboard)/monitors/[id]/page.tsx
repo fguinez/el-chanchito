@@ -32,6 +32,8 @@ import {
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { ApiError, getJson, isListOf } from "@/lib/api-json";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { formatAmount } from "@/lib/utils";
 import {
@@ -40,6 +42,7 @@ import {
   StatusBadge,
   formatDateTimeEs,
   formatSignedAmount,
+  isMonitor,
   type ApiAdjustment,
   type ApiMonitor,
   type HistoryPoint,
@@ -61,6 +64,11 @@ interface MonitorDetail extends ApiMonitor {
   references: MonitorReference[];
 }
 
+const isMonitorDetail = (body: MonitorDetail) =>
+  isMonitor(body) &&
+  isListOf(body.history, (point) => Array.isArray(point.thresholds)) &&
+  [body.adjustments, body.references].every(Array.isArray);
+
 /** Recharts rows: the value plus one column per threshold severity. */
 function buildChartData(history: HistoryPoint[]) {
   return history.map((point) => ({
@@ -81,7 +89,7 @@ export default function MonitorDetailPage() {
 
   const [monitor, setMonitor] = useState<MonitorDetail | null>(null);
   const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const chart = useTimeSeriesChart({ kind: "days", days: 30 });
@@ -108,23 +116,19 @@ export default function MonitorDetailPage() {
     lastQuery.current = fetchQuery;
     let cancelled = false;
     setHistoryLoading(true);
-    setError(false);
-    fetch(`/api/monitors/${id}?${fetchQuery}`)
-      .then((res) => {
-        if (res.status === 404) {
-          if (!cancelled) setNotFound(true);
-          throw new Error("not found");
-        }
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((data: MonitorDetail) => {
+    getJson<MonitorDetail>(`/api/monitors/${id}?${fetchQuery}`, isMonitorDetail)
+      .then((data) => {
         if (cancelled) return;
         handledReload.current = reloadKey;
         setMonitor(data);
+        setError(null);
       })
-      .catch(() => {
-        if (!cancelled) setError(true);
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        if (reason instanceof ApiError && reason.status === 404) {
+          setNotFound(true);
+        }
+        setError(reason);
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false);
@@ -190,11 +194,17 @@ export default function MonitorDetailPage() {
       </div>
     );
   }
-  if (error && !monitor) {
+  if (error != null && !monitor) {
     return (
       <div className="space-y-6">
         <h2 className="text-2xl font-bold">Monitor</h2>
-        <p className="text-muted-foreground">No se pudo cargar el monitor.</p>
+        <LoadError
+          error={error}
+          retrying={historyLoading}
+          onRetry={() => setReloadKey((n) => n + 1)}
+        >
+          No se pudo cargar el monitor.
+        </LoadError>
       </div>
     );
   }
@@ -244,7 +254,21 @@ export default function MonitorDetailPage() {
         </div>
       </div>
 
-      {actionError && <p className="text-sm text-destructive">{actionError}</p>}
+      {actionError && (
+        <p role="alert" className="text-sm text-destructive">
+          {actionError}
+        </p>
+      )}
+
+      {error != null && (
+        <LoadError
+          error={error}
+          retrying={historyLoading}
+          onRetry={() => setReloadKey((n) => n + 1)}
+        >
+          No se pudo actualizar el monitor; lo que ves puede estar desactualizado.
+        </LoadError>
+      )}
 
       {/* Current state */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -312,11 +336,6 @@ export default function MonitorDetailPage() {
             <CardDescription>
               Valor de la expresión frente a sus umbrales, día a día
             </CardDescription>
-            {error && (
-              <p className="text-xs text-destructive">
-                No se pudo actualizar el rango; se muestra el anterior.
-              </p>
-            )}
             <CardAction>
               <TimeRangeControl control={chart.x} maxDays={365} />
             </CardAction>

@@ -39,6 +39,7 @@ import {
   CategoryStackedBars,
   formatSpendMonth,
 } from "@/components/charts/category-stacked-bars";
+import { LoadError } from "@/components/ui/load-error";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import { useSelectedTransaction } from "@/components/transactions/use-selected-transaction";
 import { hrefWithSearchParam } from "@/lib/transaction-selection";
@@ -52,10 +53,10 @@ import {
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
   type CategorySpendGroup,
-  type CategorySpendResponse,
   type SpendFlows,
 } from "@/lib/category-spend";
 import { monthOf, shiftMonth, trailingMonthsWindow } from "@/lib/category-trends";
+import { getJson, isListOf } from "@/lib/api-json";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
   cn,
@@ -563,8 +564,7 @@ function CategoryDetail({
           <PeriodTotals
             label={rangeLabel(range)}
             currency={totals.data?.currency ?? "CLP"}
-            error={Boolean(totals.error)}
-            data={totals.data ?? null}
+            spend={totals}
             hasIncome={Boolean(hasIncome)}
             net={periodNet}
           />
@@ -590,7 +590,7 @@ function CategoryDetail({
             )}
           </div>
           {barsSpend.error ? (
-            <ErrorNote />
+            <ErrorNote load={barsSpend} />
           ) : !barsSpend.data ? (
             <Loading />
           ) : (
@@ -658,9 +658,7 @@ function CategoryDetail({
             loading={search.trim() !== q || txns.stale}
           />
           {txns.error ? (
-            <p className="text-sm text-muted-foreground">
-              No se pudieron cargar las transacciones.
-            </p>
+            <ErrorNote load={txns}>No se pudieron cargar las transacciones.</ErrorNote>
           ) : !txns.rows ? (
             <Loading />
           ) : txns.rows.length === 0 ? (
@@ -743,7 +741,7 @@ function SpendSplit({
   emptyGroups,
 }: {
   title: string;
-  spend: { data: CategorySpendResponse | null; error: boolean };
+  spend: ReturnType<typeof useCategorySpend>;
   color: string;
   measure: Measure;
   /** False while the measure still depends on data in flight. */
@@ -771,7 +769,7 @@ function SpendSplit({
     <section className="space-y-2">
       <h3 className="text-sm font-semibold">{title}</h3>
       {spend.error ? (
-        <ErrorNote />
+        <ErrorNote load={spend} />
       ) : !spend.data || !ready ? (
         <Loading />
       ) : groups.length === 0 ? (
@@ -838,9 +836,17 @@ function Loading() {
   return <p className="text-sm text-muted-foreground">Cargando...</p>;
 }
 
-function ErrorNote() {
+function ErrorNote({
+  load,
+  children = "No se pudieron cargar los gastos.",
+}: {
+  load: { refreshing: boolean; retry: () => void };
+  children?: string;
+}) {
   return (
-    <p className="text-sm text-muted-foreground">No se pudieron cargar los gastos.</p>
+    <LoadError retrying={load.refreshing} onRetry={load.retry}>
+      {children}
+    </LoadError>
   );
 }
 
@@ -856,56 +862,62 @@ function useCategoryTransactions(
   error: boolean;
   stale: boolean;
   q: string | null;
+  refreshing: boolean;
+  retry: () => void;
 } {
+  const [retries, setRetries] = useState(0);
+  const attempt = refreshKey + retries;
+  const retry = () => setRetries((n) => n + 1);
   const [result, setResult] = useState<{
     query: string;
+    attempt: number;
     rows: ListedTransaction[] | null;
     error: boolean;
   } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/transactions?${query}`, { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(`GET /api/transactions ${res.status}`);
-        return res.json();
-      })
-      .then((rows: ListedTransaction[]) => {
-        if (!controller.signal.aborted) setResult({ query, rows, error: false });
+    getJson<ListedTransaction[]>(
+      `/api/transactions?${query}`,
+      (body) => isListOf(body, (t) => Number.isFinite(t.amount)),
+      { signal: controller.signal }
+    )
+      .then((rows) => {
+        if (!controller.signal.aborted) setResult({ query, attempt, rows, error: false });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setResult({ query, rows: null, error: true });
+        if (!controller.signal.aborted) setResult({ query, attempt, rows: null, error: true });
       });
     return () => controller.abort();
-  }, [query, refreshKey]);
+  }, [query, attempt]);
 
+  const refreshing = result !== null && result.attempt !== attempt;
   if (result?.query === query) {
     const q = new URLSearchParams(query).get("q");
-    return { rows: result.rows, error: result.error, stale: false, q };
+    return { rows: result.rows, error: result.error, stale: false, q, refreshing, retry };
   }
   if (result?.rows) {
     const q = new URLSearchParams(result.query).get("q");
-    return { rows: result.rows, error: false, stale: true, q };
+    return { rows: result.rows, error: false, stale: true, q, refreshing, retry };
   }
-  return { rows: null, error: false, stale: false, q: null };
+  return { rows: null, error: false, stale: false, q: null, refreshing, retry };
 }
 
 /** The period's gastos, ingresos and the net between them. */
 function PeriodTotals({
   label,
   currency,
-  error,
-  data,
+  spend,
   hasIncome,
   net,
 }: {
   label: string;
   currency: string;
-  error: boolean;
-  data: SpendFlows | null;
+  spend: ReturnType<typeof useCategorySpend>;
   hasIncome: boolean;
   net: number;
 }) {
+  const { data } = spend;
   const tile = (title: string, value: string, className?: string) => (
     <div className="rounded-md border p-2">
       <p className="text-xs text-muted-foreground">{title}</p>
@@ -915,8 +927,8 @@ function PeriodTotals({
   return (
     <div className="space-y-1">
       <p className="text-xs text-muted-foreground">{label}</p>
-      {error ? (
-        <ErrorNote />
+      {spend.error ? (
+        <ErrorNote load={spend} />
       ) : !data ? (
         <Loading />
       ) : (

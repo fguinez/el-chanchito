@@ -89,6 +89,11 @@ export interface ApiInstitution {
   subtotals: InstitutionSubtotals;
 }
 
+/** What an institution must hold to be drawn (see getJson). */
+export function isInstitution(inst: ApiInstitution): boolean {
+  return Array.isArray(inst.products) && Array.isArray(inst.subtotals.byCurrency);
+}
+
 export interface InstitutionTotals {
   patrimonioClp: number;
   deudaClp: number;

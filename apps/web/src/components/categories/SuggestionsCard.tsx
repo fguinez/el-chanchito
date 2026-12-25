@@ -17,6 +17,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { getJson } from "@/lib/api-json";
 import { AUTOMATION_TEXT_MAX_LENGTH, trimSpaces } from "@/lib/automations/schema";
 import type { CategorySuggestionGroup } from "@/lib/category-suggestions-db";
 import { formatPlainDateEs } from "@/lib/utils";
@@ -43,7 +45,7 @@ export function SuggestionsCard({
   onChange: () => void;
 }) {
   const [suggestions, setSuggestions] = useState<CategorySuggestionGroup[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const loadSeq = useRef(0);
@@ -51,15 +53,16 @@ export function SuggestionsCard({
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const res = await fetch("/api/categories/suggestions");
-      if (!res.ok) throw new Error("failed");
-      const data: { suggestions: CategorySuggestionGroup[] } = await res.json();
+      const data = await getJson<{ suggestions: CategorySuggestionGroup[] }>(
+        "/api/categories/suggestions",
+        (body) => Array.isArray(body.suggestions)
+      );
       if (seq !== loadSeq.current) return;
       setSuggestions(data.suggestions);
-      setLoadError(false);
-    } catch {
+      setLoadError(null);
+    } catch (error) {
       if (seq !== loadSeq.current) return;
-      setLoadError(true);
+      setLoadError(error);
     }
   }, []);
 
@@ -162,11 +165,14 @@ export function SuggestionsCard({
             {message.text}
           </p>
         )}
-        {loadError && !suggestions ? (
-          <p className="text-muted-foreground">
-            No se pudieron cargar las sugerencias.
-          </p>
-        ) : !suggestions ? (
+        {loadError != null && (
+          <LoadError error={loadError} onRetry={load}>
+            {suggestions
+              ? "No se pudieron actualizar las sugerencias; lo que ves puede estar desactualizado."
+              : "No se pudieron cargar las sugerencias."}
+          </LoadError>
+        )}
+        {loadError != null && !suggestions ? null : !suggestions ? (
           <p className="text-muted-foreground">Cargando...</p>
         ) : suggestions.length === 0 ? (
           <p className="text-muted-foreground">

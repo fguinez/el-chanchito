@@ -29,6 +29,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LoadError } from "@/components/ui/load-error";
 import { SearchInput } from "@/components/ui/search-input";
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
@@ -38,6 +39,7 @@ import {
   searchAdjustmentsByMonth,
 } from "@/lib/monitors/adjustments";
 import { formatLocalDate } from "@/lib/monitors/dates";
+import { getJson } from "@/lib/api-json";
 import { cn, formatAmount, formatPlainDateEs } from "@/lib/utils";
 import { descriptionTitle, searchTokens } from "@/lib/transaction-search";
 import {
@@ -114,7 +116,7 @@ async function linkError(res: Response): Promise<string> {
 
 type CandidatesState =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; error: unknown; attempt: number }
   | {
       status: "ok";
       candidates: AdjustmentCandidate[];
@@ -159,15 +161,12 @@ function AddAdjustmentDialog({
     const controller = new AbortController();
     const params = new URLSearchParams({ month });
     if (query) params.set("q", query);
-    fetch(`/api/monitors/${monitorId}/adjustments/candidates?${params}`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: {
-          productIds: string[];
-          candidates: AdjustmentCandidate[];
-        } = await res.json();
+    getJson<{ productIds: string[]; candidates: AdjustmentCandidate[] }>(
+      `/api/monitors/${monitorId}/adjustments/candidates?${params}`,
+      (body) => [body.productIds, body.candidates].every(Array.isArray),
+      { signal: controller.signal }
+    )
+      .then((data) => {
         if (controller.signal.aborted) return;
         setShownQuery(query);
         setState({
@@ -176,8 +175,10 @@ function AddAdjustmentDialog({
           noProducts: data.productIds.length === 0,
         });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setState({ status: "error" });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setState({ status: "error", error, attempt });
+        }
       });
     return () => controller.abort();
   }, [open, monitorId, month, query, attempt]);
@@ -256,7 +257,7 @@ function AddAdjustmentDialog({
             }}
           />
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div
           className={cn(
             "min-h-40",
@@ -266,9 +267,13 @@ function AddAdjustmentDialog({
           {state.status === "loading" ? (
             <p className="text-sm text-muted-foreground">Cargando...</p>
           ) : state.status === "error" ? (
-            <p className="text-sm text-destructive">
+            <LoadError
+              error={state.error}
+              retrying={state.attempt !== attempt}
+              onRetry={() => setAttempt((n) => n + 1)}
+            >
               No se pudieron cargar las transacciones.
-            </p>
+            </LoadError>
           ) : state.noProducts ? (
             <p className="text-sm text-muted-foreground">
               La ecuación no usa productos: no hay transacciones que ignorar.
@@ -593,7 +598,7 @@ export function AdjustmentsCard({
                   ))}
                 </TableBody>
               </Table>
-              {rowError && <p className="text-sm text-destructive">{rowError}</p>}
+              {rowError && <p role="alert" className="text-sm text-destructive">{rowError}</p>}
             </>
           )
         ) : days.length === 0 ? (
@@ -673,7 +678,7 @@ export function AdjustmentsCard({
                 ))}
               </TableBody>
             </Table>
-            {rowError && <p className="text-sm text-destructive">{rowError}</p>}
+            {rowError && <p role="alert" className="text-sm text-destructive">{rowError}</p>}
             <p className="text-sm text-muted-foreground">
               Total del mes:{" "}
               <span className="font-medium tabular-nums text-foreground">

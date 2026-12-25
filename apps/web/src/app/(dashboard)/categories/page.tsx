@@ -4,6 +4,8 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { getJson, isListOf } from "@/lib/api-json";
 import { CategoriesCard } from "@/components/categories/CategoriesCard";
 import { CategoryDetailSheet } from "@/components/categories/CategoryDetailSheet";
 import { SuggestionsCard } from "@/components/categories/SuggestionsCard";
@@ -25,7 +27,7 @@ export default function CategoriesPage() {
 function CategoriesView() {
   const { selectedTxnId, selectTransaction } = useSelectedTransaction();
   const [categories, setCategories] = useState<ApiCategory[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   // Bumped on every reload so the cards below refetch.
   const [version, setVersion] = useState(0);
   const [categorizing, setCategorizing] = useState(false);
@@ -38,16 +40,16 @@ function CategoriesView() {
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const res = await fetch("/api/categories");
-      if (!res.ok) throw new Error("failed");
-      const data: ApiCategory[] = await res.json();
+      const data = await getJson<ApiCategory[]>("/api/categories", (body) =>
+        isListOf(body, (c) => typeof c.name === "string")
+      );
       if (seq !== loadSeq.current) return;
       setCategories(data);
       setVersion((v) => v + 1);
-      setLoadError(false);
-    } catch {
+      setLoadError(null);
+    } catch (error) {
       if (seq !== loadSeq.current) return;
-      setLoadError(true);
+      setLoadError(error);
     }
   }, []);
 
@@ -115,19 +117,19 @@ function CategoriesView() {
         </div>
       </div>
 
-      {loadError && !categories ? (
-        <p className="text-muted-foreground">
+      {loadError != null && !categories ? (
+        <LoadError error={loadError} onRetry={load}>
           No se pudieron cargar las categorías.
-        </p>
+        </LoadError>
       ) : !categories ? (
         <p className="text-muted-foreground">Cargando...</p>
       ) : (
         <>
-          {loadError && (
-            <p className="text-sm text-destructive">
+          {loadError != null && (
+            <LoadError error={loadError} onRetry={load}>
               No se pudieron actualizar las categorías; lo que ves puede estar
               desactualizado.
-            </p>
+            </LoadError>
           )}
           <CategoriesCard
             categories={categories}

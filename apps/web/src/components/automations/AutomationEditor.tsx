@@ -5,7 +5,7 @@
 // or PATCH (edit); the schema checks the form first, and a server 400 lands
 // on the same fields through its `issues` paths.
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import {
   Dialog,
@@ -84,12 +84,15 @@ export function AutomationEditor({
   target,
   categories,
   options,
+  loadError,
   onClose,
   onSaved,
 }: {
   target: EditorTarget;
   categories: readonly TreeCategory[];
   options: AutomationOptions;
+  /** Said here too: the dialog covers the page's own message. */
+  loadError?: ReactNode;
   onClose: () => void;
   /** After a save, with a line saying what changed. */
   onSaved: (message: string) => void;
@@ -188,6 +191,8 @@ export function AutomationEditor({
             y, si lo eliges al guardar, a las existentes.
           </DialogDescription>
         </DialogHeader>
+
+        {loadError}
 
         <form onSubmit={handleSubmit} className="space-y-6" noValidate>
           <div className="flex flex-wrap items-start gap-3">

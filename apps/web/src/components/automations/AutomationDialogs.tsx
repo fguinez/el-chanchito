@@ -143,7 +143,7 @@ export function DeleteAutomationDialog({
             </span>
           </span>
         </label>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={deleting}>
             Cancelar
@@ -215,7 +215,7 @@ export function ReapplyAllButton({ disabled }: { disabled?: boolean }) {
               {result}
             </p>
           )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             {result ? (
               <Button onClick={() => handleOpenChange(false)}>Cerrar</Button>

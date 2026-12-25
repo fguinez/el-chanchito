@@ -72,6 +72,11 @@ export interface ApiMonitor {
   sparkline?: SparklinePoint[];
 }
 
+/** What GET /api/monitors must hold to be drawn (see getJson). */
+export function isMonitor(m: ApiMonitor): boolean {
+  return Array.isArray(m.thresholds) && typeof m.evaluation.status === "string";
+}
+
 export interface HistoryPoint {
   date: string;
   value: number | null;

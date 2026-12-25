@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
 import {
   CartesianGrid,
   Line,
@@ -26,6 +25,9 @@ import {
 import { TimeRangeControl } from "@/components/charts/time-range-control";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { ApiError } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 import { cn, formatCLP, formatDateEs } from "@/lib/utils";
 import { ArrowLeft } from "lucide-react";
 import { KIND_INFO } from "@chanchito/product-model";
@@ -88,6 +90,11 @@ interface ProductDetailResponse {
   exchangeRateHistory: ExchangeRateHistory | null;
 }
 
+const isProductDetail = (body: ProductDetailResponse) =>
+  body.product.kind in KIND_INFO &&
+  typeof body.institution.name === "string" &&
+  [body.history, body.transactions, body.prices].every(Array.isArray);
+
 /** Recharts rows from the balance history, own-currency balance. */
 function buildChartData(history: ProductHistoryPoint[]) {
   return history.map((p) => ({
@@ -103,48 +110,19 @@ export default function ProductDetailPage() {
   }>();
   const router = useRouter();
 
-  const [data, setData] = useState<ProductDetailResponse | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState(false);
-  // Bumped to re-fetch in place (e.g. after an edit that keeps the URL).
-  const [reloadKey, setReloadKey] = useState(0);
   const chart = useTimeSeriesChart();
-  const productUrl = `/api/institutions/${institutionSlug}/products/${productSlug}`;
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(productUrl)
-      .then((res) => {
-        if (cancelled) return null;
-        if (res.status === 404) {
-          setNotFound(true);
-          setError(false);
-          setData(null);
-          return null;
-        }
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((body) => {
-        if (cancelled || !body) return;
-        setData(body);
-        setNotFound(false);
-        setError(false);
-      })
-      .catch(() => {
-        if (!cancelled) setError(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [productUrl, reloadKey]);
+  const { data, error, reload } = useApiData<ProductDetailResponse>(
+    `/api/institutions/${institutionSlug}/products/${productSlug}`,
+    isProductDetail
+  );
+  const notFound = error instanceof ApiError && error.status === 404;
 
   /** A new slug moves the page (the effect refetches on the new params). */
   function handleSaved(slug: string) {
     if (slug !== productSlug) {
       router.replace(`/institutions/${institutionSlug}/${slug}`);
     } else {
-      setReloadKey((k) => k + 1);
+      void reload();
     }
   }
 
@@ -161,11 +139,13 @@ export default function ProductDetailPage() {
       </div>
     );
   }
-  if (error && !data) {
+  if (error != null && !data) {
     return (
       <div className="space-y-6">
         <h2 className="text-2xl font-bold">Producto</h2>
-        <p className="text-muted-foreground">No se pudo cargar el producto.</p>
+        <LoadError error={error} onRetry={reload}>
+          No se pudo cargar el producto.
+        </LoadError>
       </div>
     );
   }
@@ -266,6 +246,13 @@ export default function ProductDetailPage() {
           onSaved={handleSaved}
         />
       </div>
+
+      {error != null && (
+        <LoadError error={error} onRetry={reload}>
+          No se pudo actualizar el producto; lo que ves puede estar
+          desactualizado.
+        </LoadError>
+      )}
 
       {/* Current state */}
       <div
@@ -422,7 +409,7 @@ export default function ProductDetailPage() {
         transactions={transactions}
         truncated={transactionsTruncated}
         showBilling={product.kind === "credit_card"}
-        onTransferChanged={() => setReloadKey((k) => k + 1)}
+        onTransferChanged={() => void reload()}
       />
     </div>
   );

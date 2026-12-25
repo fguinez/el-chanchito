@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import {
   Card,
   CardContent,
@@ -11,6 +10,9 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { useApiData } from "@/lib/use-api-data";
+import { isListOf } from "@/lib/api-json";
 import { formatCLP, cn } from "@/lib/utils";
 import {
   AlertTriangle,
@@ -23,51 +25,39 @@ import {
   timeAgo,
   formatBalance,
   InstitutionProductsTable,
-  type ApiInstitution,
+  isInstitution,
   type InstitutionsResponse,
-  type InstitutionTotals,
 } from "@/components/institutions/shared";
 import { useInstitutionRefresh } from "@/components/institutions/use-institution-refresh";
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 
 export default function InstitutionsPage() {
-  const [institutions, setInstitutions] = useState<ApiInstitution[] | null>(
-    null
+  const {
+    data,
+    error,
+    reload: loadInstitutions,
+  } = useApiData<InstitutionsResponse>(
+    "/api/institutions",
+    (body) =>
+      isListOf(body.institutions, isInstitution) &&
+      Number.isFinite(body.totals.netClp)
   );
-  const [totals, setTotals] = useState<InstitutionTotals | null>(null);
-  const [error, setError] = useState(false);
-
-  async function loadInstitutions() {
-    try {
-      const res = await fetch("/api/institutions");
-      if (!res.ok) throw new Error("failed");
-      const data: InstitutionsResponse = await res.json();
-      setInstitutions(data.institutions);
-      setTotals(data.totals);
-    } catch {
-      setError(true);
-    }
-  }
-
-  useEffect(() => {
-    loadInstitutions();
-  }, []);
 
   const { syncing, scrapers, serviceError, notice, refresh } =
     useInstitutionRefresh(loadInstitutions);
 
-  if (error) {
+  if (error != null && !data) {
     return (
       <div className="space-y-6">
         <h2 className="text-2xl font-bold">Instituciones</h2>
-        <p className="text-muted-foreground">
+        <LoadError error={error} onRetry={loadInstitutions}>
           No se pudieron cargar las instituciones.
-        </p>
+        </LoadError>
       </div>
     );
   }
 
-  if (!institutions) {
+  if (!data) {
     return (
       <div className="space-y-6">
         <h2 className="text-2xl font-bold">Instituciones</h2>
@@ -76,6 +66,7 @@ export default function InstitutionsPage() {
     );
   }
 
+  const { institutions, totals } = data;
   const totalProducts = institutions.reduce(
     (sum, inst) => sum + inst.products.length,
     0
@@ -109,6 +100,13 @@ export default function InstitutionsPage() {
           {syncing.size > 0 ? "Sincronizando…" : "Actualizar todo"}
         </Button>
       </div>
+
+      {error != null && (
+        <LoadError error={error} onRetry={loadInstitutions}>
+          No se pudieron actualizar las instituciones; lo que ves puede estar
+          desactualizado.
+        </LoadError>
+      )}
 
       {serviceError && (
         <div className="flex items-start gap-3 rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950">

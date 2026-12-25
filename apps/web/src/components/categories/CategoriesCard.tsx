@@ -33,6 +33,7 @@ import {
   UncategorizedRow,
   type TrendSortKey,
 } from "./CategoryTrends";
+import { LoadError } from "@/components/ui/load-error";
 import { useCategoryTrends } from "@/components/charts/use-category-trends";
 import { IconPicker } from "./IconPicker";
 import {
@@ -221,12 +222,10 @@ export function CategoriesCard({
 }) {
   // Top-level rows show their subcategories rolled in; subcategory rows read
   // the split figures.
-  const { trends, error: trendsError } = useCategoryTrends(TREND_MONTHS, version);
-  const { trends: splitTrends, error: splitTrendsError } = useCategoryTrends(
-    TREND_MONTHS,
-    version,
-    { split: true }
-  );
+  const spend = useCategoryTrends(TREND_MONTHS, version);
+  const { trends, error: trendsError } = spend;
+  const splitSpend = useCategoryTrends(TREND_MONTHS, version, { split: true });
+  const { trends: splitTrends, error: splitTrendsError } = splitSpend;
   const byId = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
     [categories]
@@ -343,11 +342,21 @@ export function CategoriesCard({
             ` y ${plural(subcategoryCount, "subcategoría", "subcategorías")}`}
           . Gasto en CLP sin transferencias internas; el de cada categoría
           incluye sus subcategorías. Elige una categoría para ver su detalle.
-          {trendsError && " No se pudieron cargar los gastos por categoría."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <AddCategoryForm topLevel={topLevel} onCreated={onChange} />
+        {(trendsError || splitTrendsError) && (
+          <LoadError
+            retrying={spend.refreshing || splitSpend.refreshing}
+            onRetry={() => {
+              spend.retry();
+              splitSpend.retry();
+            }}
+          >
+            No se pudieron cargar los gastos por categoría.
+          </LoadError>
+        )}
         {categories.length === 0 && (
           <p className="text-muted-foreground">
             No hay categorías. Agrega una arriba.

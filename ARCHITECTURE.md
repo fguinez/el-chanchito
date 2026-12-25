@@ -2291,6 +2291,8 @@ el-chanchito/
 │   │   │   │   ├── monitors/         # Expression language, evaluation, history + variaciones
 │   │   │   │   ├── auth/             # Session, throttle, CSRF, config
 │   │   │   │   ├── db/               # Drizzle schema + connection + resolver
+│   │   │   │   ├── api-json.ts       # getJson: a page's GET, checked and with a timeout
+│   │   │   │   ├── use-api-data.ts   # useApiData: getJson as a hook (data, error, reload)
 │   │   │   │   ├── institution-logos.ts
 │   │   │   │   │                     # Slug -> logo file in public/logos/
 │   │   │   │   ├── networth.ts       # Asset/debt derivation per kind

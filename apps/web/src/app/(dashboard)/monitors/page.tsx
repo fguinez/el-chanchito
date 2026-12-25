@@ -1,26 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { MonitorCard } from "@/components/monitors/MonitorCard";
-import { type ApiMonitor } from "@/components/monitors/shared";
+import { isMonitor, type ApiMonitor } from "@/components/monitors/shared";
+import { LoadError } from "@/components/ui/load-error";
+import { isListOf } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 
 export default function MonitorsPage() {
-  const [monitorList, setMonitorList] = useState<ApiMonitor[] | null>(null);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/monitors")
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((data: { monitors: ApiMonitor[] }) => setMonitorList(data.monitors))
-      .catch(() => setError(true));
-  }, []);
+  const { data, error, reload } = useApiData<{
+    monitors: ApiMonitor[];
+  }>("/api/monitors", (body) => isListOf(body.monitors, isMonitor));
+  const monitorList = data?.monitors;
 
   return (
     <div className="space-y-6">
@@ -41,9 +35,9 @@ export default function MonitorsPage() {
       </div>
 
       {error ? (
-        <p className="text-muted-foreground">
+        <LoadError error={error} onRetry={reload}>
           No se pudieron cargar los monitores.
-        </p>
+        </LoadError>
       ) : !monitorList ? (
         <p className="text-muted-foreground">Cargando...</p>
       ) : monitorList.length === 0 ? (

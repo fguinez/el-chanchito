@@ -29,6 +29,8 @@ import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LoadError } from "@/components/ui/load-error";
+import { getJson, isListOf } from "@/lib/api-json";
 import { PendingBadge } from "@/components/transactions/pending-badge";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/use-debounced-value";
@@ -88,6 +90,9 @@ interface Transaction {
   /** The category, resolved to a name client-side from GET /api/categories. */
   categoryId: string | null;
 }
+
+const isTransaction = (t: Transaction) =>
+  typeof t.id === "string" && Number.isFinite(t.amount);
 
 type TransactionSortKey =
   | "fecha"
@@ -207,6 +212,11 @@ function ExpensesView() {
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
   const [hasMore, setHasMore] = useState(false);
+  /** What the last load threw, and the request that did. */
+  const [failure, setFailure] = useState<{
+    error: unknown;
+    request: string;
+  } | null>(null);
   // The filter set the shown rows answer (null before the first response or
   // failure): rows from another filter set are stale and read as loading.
   const [loadedFilterQuery, setLoadedFilterQuery] = useState<string | null>(
@@ -221,8 +231,10 @@ function ExpensesView() {
     new Date().toISOString().split("T")[0]
   );
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [recategorizeFailed, setRecategorizeFailed] = useState(false);
 
-  const categories = useCategories();
+  const { categories, ...categoriesLoad } = useCategories();
   // "Viajes / Japón" for a subcategory, so a filter chip or sort says which.
   const categoriesById = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -237,7 +249,7 @@ function ExpensesView() {
   );
   // Every active product, to name the product and institution filters; the
   // manual form picks among the CLP ones, like the transfers picker.
-  const { institutions: allInstitutions } = useActiveProducts();
+  const { institutions: allInstitutions, ...productsLoad } = useActiveProducts();
   const institutions = useMemo(
     () => onlyCurrency(allInstitutions, CLP),
     [allInstitutions]
@@ -286,6 +298,8 @@ function ExpensesView() {
   const listSearching =
     !listLoaded &&
     loadedFilterQuery !== null &&
+    // A first load that failed left no rows to keep.
+    !(failure !== null && transactions.length === 0) &&
     withoutSearch(loadedFilterQuery) === withoutSearch(filterQuery);
   /** Rows are on screen: the summary and the count describe them meanwhile. */
   const rowsShown = listLoaded || listSearching;
@@ -295,27 +309,39 @@ function ExpensesView() {
       ? null
       : new URLSearchParams(loadedFilterQuery).get("q");
 
+  /** The last load failed; with rows on screen, they may be out of date. */
+  const loadFailed = listLoaded && failure !== null;
+  const noRows = loadFailed && transactions.length === 0;
+  const loadedFilterQueryRef = useRef(loadedFilterQuery);
+  useEffect(() => {
+    loadedFilterQueryRef.current = loadedFilterQuery;
+  });
+
   // The AbortSignal drops a slower older response (e.g. after a rapid filter
   // switch) so it cannot overwrite a newer one.
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    fetch(`/api/transactions?${listQuery}`, { signal })
-      .then((res) => {
-        // A 4xx/5xx body is { error, ... }, not an array: throw so it never
-        // reaches the list state, which would otherwise break the page.
-        if (!res.ok) throw new Error(`GET /api/transactions ${res.status}`);
-        return res.json();
-      })
-      .then((rows: Transaction[]) => {
+    getJson<Transaction[]>(
+      `/api/transactions?${listQuery}`,
+      (body) => isListOf(body, isTransaction),
+      { signal }
+    )
+      .then((rows) => {
         if (signal.aborted) return;
+        setFailure(null);
         setTransactions(rows);
         setHasMore(rows.length >= limit);
         setLoadedFilterQuery(filterQuery);
       })
       .catch((error) => {
         if (signal.aborted) return;
-        console.error(error);
+        setFailure({ error, request: `${listQuery} ${refreshKey}` });
+        // Rows of other filters must not pass for this one's.
+        if (loadedFilterQueryRef.current !== filterQuery) {
+          setTransactions([]);
+          setHasMore(false);
+        }
         setLoadedFilterQuery(filterQuery);
       });
     return () => controller.abort();
@@ -413,7 +439,7 @@ function ExpensesView() {
         : `en las ${transactions.length} transacciones cargadas`;
   /** A summary figure, or a placeholder until the first page arrives. */
   const summaryValue = (value: number) =>
-    rowsShown ? formatCLP(value) : "...";
+    noRows ? "Sin cargar" : rowsShown ? formatCLP(value) : "...";
 
   const handleAdd = async () => {
     const parsedAmount = parseNumberInput(amount);
@@ -422,6 +448,7 @@ function ExpensesView() {
     const signedAmount =
       (isExpense ? -1 : 1) * Math.abs(Math.round(parsedAmount));
 
+    setFormError(null);
     setSaving(true);
     try {
       const res = await fetch("/api/transactions", {
@@ -444,19 +471,29 @@ function ExpensesView() {
         setAmount("");
         setProductId("");
         refresh();
+      } else {
+        setFormError("No se pudo agregar el movimiento");
       }
+    } catch {
+      setFormError("No se pudo agregar el movimiento");
     } finally {
       setSaving(false);
     }
   };
 
   const recategorize = async (id: string, categoryId: string) => {
-    const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ categoryId: categoryId || null }),
-    });
-    if (res.ok) refresh();
+    setRecategorizeFailed(false);
+    try {
+      const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryId: categoryId || null }),
+      });
+      if (!res.ok) throw new Error("failed");
+      refresh();
+    } catch {
+      setRecategorizeFailed(true);
+    }
   };
 
   // Peso totals over CLP rows only: a USD amount is not pesos. Rows an
@@ -623,6 +660,20 @@ function ExpensesView() {
               {saving ? "Guardando..." : "Agregar"}
             </Button>
           </div>
+          {formError && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {formError}
+            </p>
+          )}
+          {productsLoad.error != null && (
+            <LoadError
+              className="mt-3"
+              error={productsLoad.error}
+              onRetry={productsLoad.reload}
+            >
+              No se pudieron cargar los productos.
+            </LoadError>
+          )}
         </CardContent>
       </Card>
 
@@ -682,9 +733,9 @@ function ExpensesView() {
           className={cn("transition-opacity duration-200", spend.stale && "opacity-60")}
         >
           {spend.error ? (
-            <p className="text-sm text-muted-foreground">
+            <LoadError retrying={spend.refreshing} onRetry={refresh}>
               No se pudieron cargar los gastos por categoría.
-            </p>
+            </LoadError>
           ) : !spend.data ? (
             <p className="text-sm text-muted-foreground">Cargando...</p>
           ) : (
@@ -715,9 +766,11 @@ function ExpensesView() {
             <div>
               <CardTitle>Transacciones {periodLabel}</CardTitle>
               <CardDescription>
-                {rowsShown
-                  ? `${transactions.length} transacciones`
-                  : "Cargando..."}
+                {noRows
+                  ? "Sin cargar"
+                  : rowsShown
+                    ? `${transactions.length} transacciones`
+                    : "Cargando..."}
               </CardDescription>
             </div>
             <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
@@ -752,9 +805,35 @@ function ExpensesView() {
             listSearching && "opacity-60"
           )}
         >
+          {categoriesLoad.error != null && (
+            <LoadError
+              className="mb-3"
+              error={categoriesLoad.error}
+              onRetry={categoriesLoad.reload}
+            >
+              No se pudieron cargar las categorías.
+            </LoadError>
+          )}
+          {recategorizeFailed && (
+            <p role="alert" className="mb-3 text-sm text-destructive">
+              No se pudo cambiar la categoría.
+            </p>
+          )}
+          {loadFailed && (
+            <LoadError
+              className="mb-3"
+              error={failure.error}
+              retrying={failure.request !== `${listQuery} ${refreshKey}`}
+              onRetry={refresh}
+            >
+              {noRows
+                ? "No se pudieron cargar las transacciones."
+                : "No se pudieron actualizar las transacciones; lo que ves puede estar desactualizado."}
+            </LoadError>
+          )}
           {!rowsShown ? (
             <p className="text-muted-foreground">Cargando...</p>
-          ) : transactions.length === 0 ? (
+          ) : noRows ? null : transactions.length === 0 ? (
             <p className="text-muted-foreground">
               {shownSearch
                 ? `Sin resultados para «${shownSearch}» ${

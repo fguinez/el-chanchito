@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
 import { SearchInput } from "@/components/ui/search-input";
 import {
   ACTION_KEYS,
@@ -29,6 +30,7 @@ import {
   outcomeTitle,
   priorityToWin,
 } from "@/lib/automations/explain";
+import { isListOf, withTimeout } from "@/lib/api-json";
 import { descriptionTitle } from "@/lib/transaction-search";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { usePreviewSearch } from "@/lib/use-preview-search";
@@ -38,12 +40,22 @@ import { plural } from "./shared";
 /** How long the builder must hold still before the preview refetches. */
 const PREVIEW_DEBOUNCE_MS = 400;
 
+const PREVIEW_ERROR = "No se pudo calcular la vista previa";
+
 type PreviewState =
   | { status: "idle" }
   | { status: "loading" }
   /** `key`/`q`: the request that failed, so a newer one reads as loading. */
   | { status: "error"; error: string; key: string; q: string }
   | { status: "done"; result: AutomationPreviewResult; q: string; key: string };
+
+const isPreview = (result: AutomationPreviewResult | null) =>
+  result !== null &&
+  Number.isFinite(result.matchCount) &&
+  Number.isFinite(result.wouldChangeCount) &&
+  typeof result.actionSummary === "object" &&
+  result.actionSummary !== null &&
+  isListOf(result.sample, (row) => Array.isArray(row.outcomes));
 
 export function AutomationPreview({
   definition,
@@ -64,6 +76,7 @@ export function AutomationPreview({
   const key = definition ? JSON.stringify(definition) : "";
   const debouncedKey = useDebouncedValue(key, PREVIEW_DEBOUNCE_MS);
   const [state, setState] = useState<PreviewState>({ status: "idle" });
+  const [attempt, setAttempt] = useState(0);
   const { search, setSearch, q, stale, showSearch } = usePreviewSearch(
     state.status === "done" ? { q: state.q, total: state.result.matchCount } : null
   );
@@ -79,30 +92,26 @@ export function AutomationPreview({
         ...(selfId ? { selfId } : {}),
         ...(q ? { search: q } : {}),
       }),
-      signal: controller.signal,
+      signal: withTimeout(controller.signal),
     })
       .then(async (res) => {
-        if (!res.ok) {
-          // A 503 carries a Spanish reason (the preview took too long).
-          const body = await res.json().catch(() => null);
-          throw new Error(res.status === 503 && body?.error ? body.error : "failed");
+        const body = await res.json();
+        if (controller.signal.aborted) return;
+        if (res.ok && isPreview(body)) {
+          setState({ status: "done", result: body, q, key: debouncedKey });
+          return;
         }
-        const result: AutomationPreviewResult = await res.json();
-        setState({ status: "done", result, q, key: debouncedKey });
+        // A 503 carries a Spanish reason (the preview took too long).
+        const reason = res.status === 503 && typeof body?.error === "string" ? body.error : null;
+        setState({ status: "error", error: reason ?? PREVIEW_ERROR, key: debouncedKey, q });
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (!controller.signal.aborted) {
-          const reason = error instanceof Error && error.message !== "failed" ? error.message : null;
-          setState({
-            status: "error",
-            error: reason ?? "No se pudo calcular la vista previa",
-            key: debouncedKey,
-            q,
-          });
+          setState({ status: "error", error: PREVIEW_ERROR, key: debouncedKey, q });
         }
       });
     return () => controller.abort();
-  }, [debouncedKey, q, selfId]);
+  }, [debouncedKey, q, selfId, attempt]);
 
   const outdated = state.status === "done" && (state.key !== key || stale);
   // A failed preview gives way to "Calculando..." once a newer request is due.
@@ -137,7 +146,14 @@ export function AutomationPreview({
             , {plural(state.result.wouldChangeCount, "cambiaría", "cambiarían")}.
           </p>
         ) : state.status === "error" && errorShown ? (
-          <p className="text-sm text-destructive">{state.error}</p>
+          <LoadError
+            onRetry={() => {
+              setState({ status: "loading" });
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {state.error}
+          </LoadError>
         ) : (
           <p className="text-sm text-muted-foreground">Calculando...</p>
         )}

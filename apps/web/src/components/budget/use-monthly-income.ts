@@ -12,6 +12,7 @@
 // field.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getJson } from "@/lib/api-json";
 import {
   formatIncomeInput,
   isIncomePrefix,
@@ -61,9 +62,10 @@ export function useMonthlyIncome() {
   const leaving = useRef(false);
 
   const load = useCallback(() => {
-    fetch("/api/budget-settings")
-      .then((res) => (res.ok ? res.json() : Promise.reject(res)))
-      .then((data: { monthlyIncome: number }) => {
+    getJson<{ monthlyIncome: number }>("/api/budget-settings", (body) =>
+      Number.isFinite(body.monthlyIncome)
+    )
+      .then((data) => {
         if (unmounted.current) return;
         saved.current = data.monthlyIncome;
         typed.current = data.monthlyIncome;
@@ -201,6 +203,8 @@ export function useMonthlyIncome() {
   return {
     text,
     income,
+    /** The stored income has loaded; until then `income` is not a real 0. */
+    known: status !== "loading" && status !== "load-error",
     status,
     error,
     disabled: status === "loading" || status === "load-error",

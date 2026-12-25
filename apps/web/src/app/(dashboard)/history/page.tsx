@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import {
   Card,
@@ -27,6 +27,9 @@ import {
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { isListOf } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { formatCLP, formatPlainDateEs } from "@/lib/utils";
 import { Trash2 } from "lucide-react";
@@ -56,6 +59,12 @@ interface WealthSnapshot {
   monthlyRate: number | null;
 }
 
+const NO_SNAPSHOTS: WealthSnapshot[] = [];
+
+const isSnapshot = (s: WealthSnapshot) =>
+  typeof s.snapshotDate === "string" &&
+  [s.patrimonio, s.deuda, s.ahorro].every(Number.isFinite);
+
 type SnapshotSortKey =
   | "fecha"
   | "fuente"
@@ -70,20 +79,16 @@ type SnapshotSortKey =
   | "tasa";
 
 export default function HistoryPage() {
-  const [snapshots, setSnapshots] = useState<WealthSnapshot[]>([]);
+  const {
+    data,
+    error,
+    reload: loadSnapshots,
+  } = useApiData<WealthSnapshot[]>("/api/wealth", (body) =>
+    isListOf(body, isSnapshot)
+  );
+  const snapshots = data ?? NO_SNAPSHOTS;
   const [actionError, setActionError] = useState<string | null>(null);
   const chart = useTimeSeriesChart();
-
-  const loadSnapshots = () => {
-    fetch("/api/wealth")
-      .then((res) => res.json())
-      .then(setSnapshots)
-      .catch(console.error);
-  };
-
-  useEffect(() => {
-    loadSnapshots();
-  }, []);
 
   const handleDelete = async (id: string) => {
     // No form re-enters legacy history, so deleting it is irreversible.
@@ -155,6 +160,14 @@ export default function HistoryPage() {
   return (
     <div className="space-y-6">
       <h2 className="text-2xl font-bold">Historial de Patrimonio</h2>
+
+      {error != null && (
+        <LoadError error={error} onRetry={loadSnapshots}>
+          {data
+            ? "No se pudo actualizar el historial; lo que ves puede estar desactualizado."
+            : "No se pudo cargar el historial de patrimonio."}
+        </LoadError>
+      )}
 
       {/* Summary cards */}
       {latest && (
@@ -282,14 +295,20 @@ export default function HistoryPage() {
         <CardHeader>
           <CardTitle>Registros históricos</CardTitle>
           <CardDescription>
-            {snapshots.length} registros
+            {data
+              ? `${snapshots.length} registros`
+              : error != null
+                ? "Sin cargar"
+                : "Cargando..."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           {actionError && (
-            <p className="mb-3 text-sm text-destructive">{actionError}</p>
+            <p role="alert" className="mb-3 text-sm text-destructive">
+              {actionError}
+            </p>
           )}
-          {snapshots.length === 0 ? (
+          {!data ? null : snapshots.length === 0 ? (
             <p className="text-muted-foreground">
               No hay registros. Aparecerán cuando los scrapers registren
               saldos de tus productos.

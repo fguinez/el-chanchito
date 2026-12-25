@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { LoadError } from "@/components/ui/load-error";
 import { CredentialCard } from "@/components/credentials/credential-card";
+import { useApiData } from "@/lib/use-api-data";
 import { SAVE_BLOCKED_MESSAGES } from "@/lib/credentials/availability";
 import { describeKeyInfo } from "@/lib/credentials/key-info";
 import {
@@ -17,23 +18,13 @@ function withCode(text: string) {
 }
 
 export default function CredentialsPage() {
-  const [overview, setOverview] = useState<CredentialsOverview | null>(null);
-  const [loadError, setLoadError] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch("/api/credentials", { cache: "no-store" });
-      if (!response.ok) throw new Error(String(response.status));
-      setOverview((await response.json()) as CredentialsOverview);
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const {
+    data: overview,
+    error: loadError,
+    reload: load,
+  } = useApiData<CredentialsOverview>("/api/credentials", (body) =>
+    Array.isArray(body.institutions)
+  );
 
   const blocked = overview?.saveBlocked ?? null;
   const keyLines = overview?.key ? describeKeyInfo(overview.key) : null;
@@ -50,10 +41,14 @@ export default function CredentialsPage() {
         </p>
       </div>
 
-      {loadError && (
-        <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
+      {loadError != null && (
+        <LoadError
+          error={loadError}
+          onRetry={load}
+          className="rounded-md border border-destructive/40 p-3"
+        >
           No se pudo cargar el estado de las credenciales.
-        </p>
+        </LoadError>
       )}
       {blocked && (
         <p
@@ -89,7 +84,7 @@ export default function CredentialsPage() {
         </section>
       )}
 
-      {overview === null && !loadError ? (
+      {overview === null && loadError == null ? (
         <div className="h-40 animate-pulse rounded bg-muted" aria-busy="true" />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">

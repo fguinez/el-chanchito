@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Card,
   CardContent,
@@ -20,6 +20,8 @@ import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { readApiError } from "@/components/categories/shared";
+import { LoadError } from "@/components/ui/load-error";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import {
   BudgetBreakdown,
@@ -31,6 +33,8 @@ import {
   type IncomeStatus,
 } from "@/components/budget/use-monthly-income";
 import { FixedExpenseEditDialog } from "@/components/fixed-expenses/fixed-expense-edit-dialog";
+import { isListOf } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { cn, formatCLP, formatPercent } from "@/lib/utils";
 import { FIXED_EXPENSE_KINDS, type FixedExpenseKind } from "@/lib/db/schema";
@@ -49,6 +53,11 @@ import {
 import { budgetDraft, budgetSummary, incomeShare } from "@/lib/budget";
 import { formatLocalDate } from "@/lib/monitors/dates";
 import { ChevronDown, Trash2 } from "lucide-react";
+
+const NO_EXPENSES: FixedExpense[] = [];
+
+const isExpense = (e: FixedExpense) =>
+  typeof e.id === "string" && Number.isFinite(e.amount);
 
 const STATUS_BADGES = {
   scheduled: { label: "Programado", variant: "outline" },
@@ -166,7 +175,16 @@ export default function BudgetPage() {
   const monthlyIncome = useMonthlyIncome();
   const income = monthlyIncome.income;
 
-  const [expenses, setExpenses] = useState<FixedExpense[]>([]);
+  const {
+    data: loadedExpenses,
+    error: loadError,
+    reload: loadExpenses,
+    updateData: updateExpenses,
+  } = useApiData<FixedExpense[]>("/api/fixed-expenses", (body) =>
+    isListOf(body, isExpense)
+  );
+  const expenses = loadedExpenses ?? NO_EXPENSES;
+  const [deleteError, setDeleteError] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<FixedExpenseKind>("fixed");
   const [amount, setAmount] = useState("");
@@ -177,17 +195,6 @@ export default function BudgetPage() {
   const [showOptions, setShowOptions] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
-  const loadExpenses = () => {
-    fetch("/api/fixed-expenses")
-      .then((res) => res.json())
-      .then(setExpenses)
-      .catch(console.error);
-  };
-
-  useEffect(() => {
-    loadExpenses();
-  }, []);
 
   const handleAdd = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -217,8 +224,10 @@ export default function BudgetPage() {
       if (res.ok) {
         // Swap the draft for the saved row in the same render, so the chart
         // keeps its slice instead of animating it out and back in.
-        const created: FixedExpense = await res.json();
-        setExpenses((current) => [...current, created]);
+        const created: FixedExpense | null = await res.json().catch(() => null);
+        if (created && isExpense(created)) {
+          updateExpenses((current) => [...current, created]);
+        }
         setName("");
         setAmount("");
         setIsShared(false);
@@ -226,8 +235,7 @@ export default function BudgetPage() {
         setActiveTo("");
         loadExpenses();
       } else {
-        const data = await res.json().catch(() => null);
-        setFormError(data?.error ?? "No se pudo agregar el item");
+        setFormError(await readApiError(res, "No se pudo agregar el item"));
       }
     } catch {
       setFormError("No se pudo agregar el item");
@@ -237,11 +245,18 @@ export default function BudgetPage() {
   };
 
   const handleDelete = async (id: string) => {
-    await fetch("/api/fixed-expenses", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
+    setDeleteError(false);
+    try {
+      const res = await fetch("/api/fixed-expenses", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      // A 404 means the item is already gone (another tab).
+      if (!res.ok && res.status !== 404) throw new Error("failed");
+    } catch {
+      setDeleteError(true);
+    }
     loadExpenses();
   };
 
@@ -262,6 +277,11 @@ export default function BudgetPage() {
   const hiddenOptions = showOptions
     ? null
     : optionsSummary({ isShared, sharedRatio, activeFrom, activeTo });
+  // Never a figure while what it is made of has not loaded.
+  const unknown =
+    loadError != null || monthlyIncome.status === "load-error"
+      ? "Sin cargar"
+      : "...";
   const draftCounted = summary.kinds.some((k) => k.draftAmount > 0);
 
   const registeredLabel =
@@ -326,6 +346,14 @@ export default function BudgetPage() {
         <p className="text-sm text-muted-foreground">En qué se va tu sueldo</p>
       </div>
 
+      {loadError != null && (
+        <LoadError error={loadError} onRetry={loadExpenses}>
+          {loadedExpenses
+            ? "No se pudieron actualizar los items del presupuesto; lo que ves puede estar desactualizado."
+            : "No se pudieron cargar los items del presupuesto."}
+        </LoadError>
+      )}
+
       {/* Income and its split. Sized by the card, not the window (the sidebar
           eats into it): stacked when narrow, income beside the donut with the
           breakdown below from @2xl, all three in a row from @5xl. */}
@@ -372,8 +400,8 @@ export default function BudgetPage() {
                 <div>
                   <dt className="text-muted-foreground">Asignado</dt>
                   <dd className="font-semibold tabular-nums">
-                    {formatCLP(summary.allocated)}
-                    {summary.allocatedShare != null && (
+                    {loadedExpenses ? formatCLP(summary.allocated) : unknown}
+                    {loadedExpenses && summary.allocatedShare != null && (
                       <span className="ml-2 font-normal text-muted-foreground">
                         {formatPercent(summary.allocatedShare)} del ingreso
                       </span>
@@ -382,7 +410,9 @@ export default function BudgetPage() {
                 </div>
                 <div>
                   <dt className="text-muted-foreground">
-                    {summary.deficit > 0 && income > 0 ? "Déficit" : "Sobra"}
+                    {loadedExpenses && summary.deficit > 0 && income > 0
+                      ? "Déficit"
+                      : "Sobra"}
                   </dt>
                   <dd
                     className={cn(
@@ -392,24 +422,35 @@ export default function BudgetPage() {
                         "text-destructive dark:text-destructive-foreground"
                     )}
                   >
-                    {income === 0
-                      ? "Sin ingreso"
-                      : formatCLP(summary.deficit > 0 ? summary.deficit : summary.remaining)}
+                    {!loadedExpenses || !monthlyIncome.known
+                      ? unknown
+                      : income === 0
+                        ? "Sin ingreso"
+                        : formatCLP(summary.deficit > 0 ? summary.deficit : summary.remaining)}
                   </dd>
                 </div>
               </dl>
-              {draftCounted && (
+              {loadedExpenses && draftCounted && (
                 <p className="text-xs text-muted-foreground">
                   (incluye el item sin guardar)
                 </p>
               )}
             </div>
 
-            <BudgetDonut summary={summary} draftName={draft?.name} />
-            <BudgetBreakdown
-              summary={summary}
-              className="@2xl:col-span-2 @5xl:col-span-1"
-            />
+            {loadedExpenses && (
+              <>
+                <BudgetDonut
+                  summary={summary}
+                  incomeKnown={monthlyIncome.known}
+                  draftName={draft?.name}
+                />
+                <BudgetBreakdown
+                  summary={summary}
+                  incomeKnown={monthlyIncome.known}
+                  className="@2xl:col-span-2 @5xl:col-span-1"
+                />
+              </>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -558,7 +599,11 @@ export default function BudgetPage() {
                 </div>
               </div>
             )}
-            {formError && <p className="text-sm text-destructive">{formError}</p>}
+            {formError && (
+              <p role="alert" className="text-sm text-destructive">
+                {formError}
+              </p>
+            )}
           </form>
         </CardContent>
       </Card>
@@ -568,12 +613,20 @@ export default function BudgetPage() {
         <CardHeader>
           <CardTitle>Items del presupuesto</CardTitle>
           <CardDescription>
-            {registeredLabel}, {activeLabel}. Total vigente antes de compartir:{" "}
-            {formatCLP(totals.full)}.
+            {loadedExpenses
+              ? `${registeredLabel}, ${activeLabel}. Total vigente antes de compartir: ${formatCLP(totals.full)}.`
+              : loadError != null
+                ? "Sin cargar"
+                : "Cargando..."}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {expenses.length === 0 ? (
+          {deleteError && (
+            <p role="alert" className="mb-3 text-sm text-destructive">
+              No se pudo eliminar el item.
+            </p>
+          )}
+          {!loadedExpenses ? null : expenses.length === 0 ? (
             <p className="text-muted-foreground">
               Todavía no hay items. Agrega uno arriba.
             </p>

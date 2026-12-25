@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LoadError } from "@/components/ui/load-error";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, formatAmount } from "@/lib/utils";
@@ -33,6 +34,8 @@ import {
   type MonitorEvaluation,
   type ThresholdSeverity,
 } from "./shared";
+import { getJson, isListOf, withTimeout } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 
 const PREVIEW_DEBOUNCE_MS = 500;
 
@@ -363,14 +366,19 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
   const [isActive, setIsActive] = useState(true);
 
   const [loading, setLoading] = useState(isEdit);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<{
+    error: unknown;
+    attempt: number;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<FormError | null>(null);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
+  /** A preview is on its way: the one shown answers an earlier form. */
+  const [previewing, setPreviewing] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
 
-  const [institutionsData, setInstitutionsData] = useState<
-    PickerInstitution[] | null
-  >(null);
   const [pickInst, setPickInst] = useState("");
   const [pickProd, setPickProd] = useState("");
   const [pickField, setPickField] = useState("");
@@ -385,13 +393,16 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
   useEffect(() => {
     if (monitorId == null) return;
     let cancelled = false;
-    fetch(`/api/monitors/${monitorId}`)
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((data: MonitorDetail) => {
+    getJson<MonitorDetail>(
+      `/api/monitors/${monitorId}`,
+      (body) =>
+        Array.isArray(body.thresholds) &&
+        typeof body.displayExpression === "string" &&
+        typeof body.display.chart === "string"
+    )
+      .then((data) => {
         if (cancelled) return;
+        setLoadError(null);
         setName(data.name);
         setDescription(data.description ?? "");
         setCurrency(data.currency);
@@ -420,40 +431,36 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
         setIsActive(data.isActive);
         setLoading(false);
       })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
+      .catch((error: unknown) => {
+        if (!cancelled) setLoadError({ error, attempt });
       });
     return () => {
       cancelled = true;
     };
-  }, [monitorId]);
+  }, [monitorId, attempt]);
 
   // Reference picker + currency options come from the product catalog.
-  useEffect(() => {
-    fetch("/api/institutions")
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then((data: InstitutionsResponse) => {
-        const mapped = data.institutions
-          .map((inst) => ({
-            slug: inst.slug,
-            name: inst.name,
-            products: inst.products
-              .filter((p) => p.isActive)
-              .map((p) => ({
-                slug: p.slug,
-                name: p.name,
-                kind: p.kind,
-                currency: p.currency,
-              })),
-          }))
-          .filter((inst) => inst.products.length > 0);
-        setInstitutionsData(mapped);
-      })
-      .catch(() => setInstitutionsData([]));
-  }, []);
+  const catalog = useApiData<InstitutionsResponse>("/api/institutions", (body) =>
+    isListOf(body.institutions, (inst) => Array.isArray(inst.products))
+  );
+  const institutionsData = useMemo<PickerInstitution[] | undefined>(
+    () =>
+      catalog.data?.institutions
+        .map((inst) => ({
+          slug: inst.slug,
+          name: inst.name,
+          products: inst.products
+            .filter((p) => p.isActive)
+            .map((p) => ({
+              slug: p.slug,
+              name: p.name,
+              kind: p.kind,
+              currency: p.currency,
+            })),
+        }))
+        .filter((inst) => inst.products.length > 0),
+    [catalog.data]
+  );
 
   // Cascade selections resolve to the first option when unset or stale.
   const selectedInst =
@@ -539,6 +546,7 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
       (warningDraft != null && warningExpr == null)
     ) {
       setPreview(null);
+      setPreviewFailed(false);
       setFormError(null);
       return;
     }
@@ -559,19 +567,29 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
     };
     const controller = new AbortController();
     const timer = setTimeout(async () => {
+      setPreviewing(true);
       try {
         const res = await fetch("/api/monitors/preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
-          signal: controller.signal,
+          signal: withTimeout(controller.signal),
         });
         const data = await res.json();
         if (res.ok) {
+          if (
+            !Array.isArray(data.evaluation?.thresholds) ||
+            !Array.isArray(data.monitor?.thresholds)
+          )
+            throw new Error("unexpected body");
           setPreview({ monitor: data.monitor, evaluation: data.evaluation });
           setFormError(null);
+          setPreviewFailed(false);
+        } else if (res.status !== 400) {
+          throw new Error(`HTTP ${res.status}`);
         } else {
           setPreview(null);
+          setPreviewFailed(false);
           setFormError({
             error: data.error ?? "Expresión inválida",
             field: data.field,
@@ -579,7 +597,14 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
           });
         }
       } catch {
-        // Aborted (a newer edit superseded this one) or network error.
+        // Aborted: a newer edit superseded this one.
+        if (controller.signal.aborted) return;
+        // The last preview answers another expression: do not leave it up.
+        setPreview(null);
+        setPreviewFailed(true);
+        setFormError(null);
+      } finally {
+        setPreviewing(false);
       }
     }, PREVIEW_DEBOUNCE_MS);
     return () => {
@@ -598,6 +623,7 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
     warningDraft,
     chart,
     showMargin,
+    previewAttempt,
   ]);
 
   async function handleSubmit() {
@@ -657,13 +683,16 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setFormError({
-          error: data.error ?? "No se pudo guardar el monitor",
+          error:
+            (res.status === 400 && data.error) ||
+            "No se pudo guardar el monitor",
           field: data.field,
           position: data.position,
         });
         return;
       }
-      router.push(`/monitors/${isEdit ? monitorId : data.id}`);
+      const savedId = isEdit ? monitorId : data.id;
+      router.push(savedId ? `/monitors/${savedId}` : "/monitors");
     } catch {
       setFormError({ error: "No se pudo guardar el monitor" });
     } finally {
@@ -692,7 +721,13 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
     return (
       <div className="space-y-6">
         <h2 className="text-2xl font-bold">Editar monitor</h2>
-        <p className="text-muted-foreground">No se pudo cargar el monitor.</p>
+        <LoadError
+          error={loadError.error}
+          retrying={loadError.attempt !== attempt}
+          onRetry={() => setAttempt((n) => n + 1)}
+        >
+          No se pudo cargar el monitor.
+        </LoadError>
       </div>
     );
   }
@@ -864,7 +899,11 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
           {/* Reference picker: institution -> product -> metric field. */}
           <div className="space-y-2 rounded-md border bg-muted/30 p-3">
             <p className="text-sm font-medium">Insertar referencia</p>
-            {institutionsData == null ? (
+            {catalog.error != null && !institutionsData ? (
+              <LoadError error={catalog.error} onRetry={catalog.reload}>
+                No se pudieron cargar los productos.
+              </LoadError>
+            ) : institutionsData == null ? (
               <p className="text-sm text-muted-foreground">Cargando...</p>
             ) : institutionsData.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -988,7 +1027,13 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
         </CardHeader>
         <CardContent>
           {preview ? (
-            <div className="space-y-3">
+            <div
+              aria-busy={previewing}
+              className={cn(
+                "space-y-3 transition-opacity duration-200",
+                previewing && "opacity-60"
+              )}
+            >
               <div className="flex flex-wrap items-center gap-3">
                 <StatusBadge status={preview.evaluation.status} />
                 <span className="text-2xl font-bold tabular-nums">
@@ -1039,6 +1084,13 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
                 </p>
               )}
             </div>
+          ) : previewFailed ? (
+            <LoadError
+              retrying={previewing}
+              onRetry={() => setPreviewAttempt((n) => n + 1)}
+            >
+              No se pudo calcular la vista previa.
+            </LoadError>
           ) : formError ? (
             <p className="text-sm text-destructive">{formError.error}</p>
           ) : (
@@ -1064,7 +1116,9 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
           </Link>
         </Button>
         {generalError && (
-          <p className="text-sm text-destructive">{generalError.error}</p>
+          <p role="alert" className="text-sm text-destructive">
+            {generalError.error}
+          </p>
         )}
       </div>
     </div>

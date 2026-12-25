@@ -19,6 +19,8 @@ import {
   summaryLookups,
   type AutomationOptions,
 } from "@/components/automations/shared";
+import { LoadError } from "@/components/ui/load-error";
+import { getJson, isListOf } from "@/lib/api-json";
 import type { ApiCategory } from "@/components/categories/shared";
 import {
   AUTOMATION_PRIORITY_MAX,
@@ -52,7 +54,9 @@ function AutomationsView() {
   const [automations, setAutomations] = useState<ApiAutomation[] | null>(null);
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [options, setOptions] = useState<AutomationOptions>(EMPTY_OPTIONS);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  /** The names or the editor's options could not be loaded. */
+  const [namesError, setNamesError] = useState<unknown>(null);
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   // Bumped per open so a reopened editor starts from its target again, and
   // so a save reply only closes the editor it came from.
@@ -81,29 +85,47 @@ function AutomationsView() {
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const [automationsRes, categoriesRes, optionsRes, mccRes] = await Promise.all([
-        fetch("/api/automations"),
-        fetch("/api/categories"),
-        fetch("/api/automations/options"),
-        fetch("/api/merchant-categories"),
+      const [list, cats, opts, catalog] = await Promise.allSettled([
+        getJson<ApiAutomation[]>("/api/automations", (body) =>
+          isListOf(body, (a) => typeof a.name === "string" && Number.isFinite(a.priority))
+        ),
+        getJson<ApiCategory[]>("/api/categories", (body) =>
+          isListOf(body, (c) => typeof c.name === "string")
+        ),
+        getJson<Omit<AutomationOptions, "merchantCategories" | "merchantCategoryGroups">>(
+          "/api/automations/options",
+          (body) =>
+            [
+              body.products,
+              body.institutions,
+              body.currencies,
+              body.locations.countries,
+              body.locations.cities,
+            ].every(Array.isArray)
+        ),
+        getJson<MerchantCategoryCatalog>("/api/merchant-categories", (body) =>
+          [body.codes, body.groups].every(Array.isArray)
+        ),
       ]);
-      if (!automationsRes.ok) throw new Error("failed");
-      const list: ApiAutomation[] = await automationsRes.json();
-      // Categories and options only name things; the list still shows without them.
-      const cats: ApiCategory[] = categoriesRes.ok ? await categoriesRes.json() : [];
-      const catalog: Partial<MerchantCategoryCatalog> = mccRes.ok ? await mccRes.json() : {};
-      const opts: AutomationOptions = {
-        ...(optionsRes.ok ? await optionsRes.json() : EMPTY_OPTIONS),
-        merchantCategories: catalog.codes ?? [],
-        merchantCategoryGroups: catalog.groups ?? [],
-      };
       if (seq !== loadSeq.current) return;
-      setAutomations(list);
-      setCategories(cats);
-      setOptions(opts);
-      setLoadError(false);
-    } catch {
-      if (seq === loadSeq.current) setLoadError(true);
+      // These only name things: the list still shows without them, and what
+      // an earlier load brought stays.
+      if (cats.status === "fulfilled") setCategories(cats.value);
+      setOptions((previous) => ({
+        ...previous,
+        ...(opts.status === "fulfilled" && opts.value),
+        ...(catalog.status === "fulfilled" && {
+          merchantCategories: catalog.value.codes,
+          merchantCategoryGroups: catalog.value.groups,
+        }),
+      }));
+      const failed = [cats, opts, catalog].find((r) => r.status === "rejected");
+      setNamesError(failed?.reason ?? null);
+      if (list.status === "rejected") throw list.reason;
+      setAutomations(list.value);
+      setLoadError(null);
+    } catch (error) {
+      if (seq === loadSeq.current) setLoadError(error);
     }
   }, []);
 
@@ -208,17 +230,26 @@ function AutomationsView() {
         </p>
       )}
 
-      {loadError && !automations ? (
-        <p className="text-muted-foreground">No se pudieron cargar las automatizaciones.</p>
+      {loadError != null && !automations ? (
+        <LoadError error={loadError} onRetry={load}>
+          No se pudieron cargar las automatizaciones.
+        </LoadError>
       ) : !automations ? (
         <p className="text-muted-foreground">Cargando...</p>
       ) : (
         <>
-          {loadError && (
-            <p className="text-sm text-destructive">
+          {loadError != null ? (
+            <LoadError error={loadError} onRetry={load}>
               No se pudieron actualizar las automatizaciones; lo que ves puede estar
               desactualizado.
-            </p>
+            </LoadError>
+          ) : (
+            namesError != null && (
+              <LoadError error={namesError} onRetry={load}>
+                No se pudieron cargar todos los nombres y opciones: algunas categorías,
+                productos o rubros pueden aparecer como desconocidos.
+              </LoadError>
+            )
           )}
           <AutomationsCard
             automations={automations}
@@ -242,6 +273,14 @@ function AutomationsView() {
           target={editor}
           categories={categories}
           options={options}
+          loadError={
+            namesError != null && (
+              <LoadError error={namesError} onRetry={load}>
+                No se pudieron cargar todas las categorías, productos o rubros: las
+                listas pueden estar incompletas.
+              </LoadError>
+            )
+          }
           onClose={() => setEditor(null)}
           onSaved={(message) => {
             // Each open is a new target object: a reply for an editor since

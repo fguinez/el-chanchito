@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
 import {
   Card,
   CardContent,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { ApiError } from "@/lib/api-json";
+import { useApiData } from "@/lib/use-api-data";
 import { formatCLP, cn } from "@/lib/utils";
 import {
   AlertTriangle,
@@ -21,6 +23,7 @@ import {
   INSTITUTION_KIND_LABELS,
   formatBalance,
   InstitutionProductsTable,
+  isInstitution,
   type ApiInstitution,
 } from "@/components/institutions/shared";
 import { useInstitutionRefresh } from "@/components/institutions/use-institution-refresh";
@@ -32,31 +35,16 @@ import { TRANSACTION_KINDS } from "@/components/institutions/product-graphs";
 export default function InstitutionDetailPage() {
   const { institution: slug } = useParams<{ institution: string }>();
 
-  const [institution, setInstitution] = useState<ApiInstitution | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState(false);
-
-  const loadInstitution = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/institutions/${slug}`);
-      if (res.status === 404) {
-        setNotFound(true);
-        setInstitution(null);
-        return;
-      }
-      if (!res.ok) throw new Error("failed");
-      const data: { institution: ApiInstitution } = await res.json();
-      setInstitution(data.institution);
-      setNotFound(false);
-      setError(false);
-    } catch {
-      setError(true);
-    }
-  }, [slug]);
-
-  useEffect(() => {
-    loadInstitution();
-  }, [loadInstitution]);
+  const {
+    data,
+    error,
+    reload: loadInstitution,
+  } = useApiData<{ institution: ApiInstitution }>(
+    `/api/institutions/${slug}`,
+    (body) => isInstitution(body.institution)
+  );
+  const institution = data?.institution;
+  const notFound = error instanceof ApiError && error.status === 404;
 
   const { syncing, scrapers, serviceError, notice, refresh } =
     useInstitutionRefresh(loadInstitution);
@@ -72,13 +60,13 @@ export default function InstitutionDetailPage() {
       </div>
     );
   }
-  if (error && !institution) {
+  if (error != null && !institution) {
     return (
       <div className="space-y-6">
         <h2 className="text-2xl font-bold">Institución</h2>
-        <p className="text-muted-foreground">
+        <LoadError error={error} onRetry={loadInstitution}>
           No se pudo cargar la institución.
-        </p>
+        </LoadError>
       </div>
     );
   }
@@ -153,6 +141,13 @@ export default function InstitutionDetailPage() {
           </Button>
         </div>
       </div>
+
+      {error != null && (
+        <LoadError error={error} onRetry={loadInstitution}>
+          No se pudo actualizar la institución; lo que ves puede estar
+          desactualizado.
+        </LoadError>
+      )}
 
       {serviceError && (
         <div className="flex items-start gap-3 rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950">

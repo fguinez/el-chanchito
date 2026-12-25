@@ -24,6 +24,8 @@ export function useCategoryTrends(
   trends: Map<string, CategoryTrend> | null;
   currentMonth: string;
   error: boolean;
+  refreshing: boolean;
+  retry: () => void;
 } {
   // Fixed at mount, so a page left open past midnight keeps one window.
   const [currentMonth] = useState(() => monthOf(new Date()));
@@ -31,10 +33,10 @@ export function useCategoryTrends(
   const params = new URLSearchParams({ from, to, groupBy: "month" });
   if (split) params.set("split", "1");
   const query = params.toString();
-  const { data, error } = useCategorySpend(query, refreshKey);
+  const { data, error, refreshing, retry } = useCategorySpend(query, refreshKey);
   const trends = useMemo(
     () => (data ? categoryTrends(data.groups ?? [], currentMonth, months) : null),
     [data, currentMonth, months]
   );
-  return { trends, currentMonth, error };
+  return { trends, currentMonth, error, refreshing, retry };
 }
