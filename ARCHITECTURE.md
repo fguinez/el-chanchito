@@ -548,6 +548,12 @@ rubro dimension, so the list behind a slice has every expense the slice counts.
 The list also shows what no slice counts: income, internal transfers and
 amounts without a CLP rate.
 
+The detail panels of a category (`/categories?category=`) and of a rubro
+(`/expenses/rubros?rubro=`) are one component (`SpendDetail` in
+`components/categories/CategoryDetailSheet`), scoped by `categoryId` or `rubro`.
+Both scopes keep groups with income alone, so every split adds up to the
+panel's net. The Gastos > Categorías and Rubros tabs share `SpendByMonth`.
+
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
 history is the visible categorized rows grouped by trimmed lowercase

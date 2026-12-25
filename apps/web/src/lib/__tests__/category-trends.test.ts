@@ -7,6 +7,7 @@ import {
   monthToDateWindows,
   percentChange,
   shiftMonth,
+  splitRefunds,
   topThisMonth,
   trailingMonths,
   trailingMonthsWindow,
@@ -227,5 +228,44 @@ describe("categoryMonthMatrix", () => {
     const matrix = categoryMonthMatrix([group("2025-10", [spend(FOOD, 1_000_000)])], months);
     expect(matrix.rows).toEqual([]);
     expect(matrix.totals.total).toBe(0);
+  });
+});
+
+describe("splitRefunds", () => {
+  const months = ["2025-12", "2026-01"];
+  const rowOf = (groups: ReturnType<typeof group>[], id: string) =>
+    categoryMonthMatrix(groups, months).rows.find((r) => r.categoryId === id)!;
+
+  it("is what the parts add up to over their group, per month", () => {
+    // In January the second part nets to 500.000 of income, so it has no
+    // entry of its own but lowers the group.
+    const whole = rowOf(
+      [group("2025-12", [spend(FOOD, 3_000_000)]), group("2026-01", [spend(FOOD, 500_000)])],
+      FOOD
+    );
+    const parts = categoryMonthMatrix(
+      [
+        group("2025-12", [spend("5411", 2_000_000), spend("5499", 1_000_000)]),
+        group("2026-01", [spend("5411", 1_000_000)]),
+      ],
+      months
+    ).rows;
+    expect(splitRefunds(whole, parts)).toEqual({
+      cells: [
+        { month: "2025-12", amount: 0, change: null },
+        { month: "2026-01", amount: -500_000, change: null },
+      ],
+      total: -500_000,
+      average: -250_000,
+    });
+  });
+
+  it("is null when they add up, rounding aside", () => {
+    const whole = rowOf([group("2026-01", [spend(FOOD, 1_000_000)])], FOOD);
+    const parts = categoryMonthMatrix(
+      [group("2026-01", [spend("5411", 1_000_000.1)])],
+      months
+    ).rows;
+    expect(splitRefunds(whole, parts)).toBeNull();
   });
 });

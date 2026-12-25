@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 const TABS = [
   { href: "/expenses", label: "Transacciones" },
   { href: "/expenses/categories", label: "Categorías" },
+  { href: "/expenses/rubros", label: "Rubros" },
 ];
 
 /** Gastos' sections; the sidebar keeps Gastos active on every one. */

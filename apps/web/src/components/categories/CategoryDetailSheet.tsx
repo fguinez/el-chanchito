@@ -18,8 +18,14 @@
 // the period is listed at $0, so a new one is reachable from here too. The
 // parent's transaction list tags each subcategory row with its name. A subcategory's panel is the
 // same one scoped to its rows, with a "Padre › Sub" breadcrumb back.
+//
+// SpendDetailSheet and SpendDetail are the parts that do not depend on what
+// the panel is about: components/expenses/RubroDetailSheet uses them for a
+// rubro, whose codes take the place of the subcategories. Both panels cross
+// the other dimension ("Rubros en esta categoría", "Categorías en este
+// rubro").
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -46,13 +52,16 @@ import {
   CATEGORY_PARAM,
   PERIOD_PARAM,
   categoryDetailHref,
-  categoryExpensesHref,
   monthWindow,
+  rubroDetailHref,
+  spendExpensesHref,
+  spendKey,
   UNCATEGORIZED_COLOR,
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
   type CategorySpendGroup,
   type CategorySpendResponse,
+  type SpendDimension,
   type SpendFlows,
 } from "@/lib/category-spend";
 import { monthOf, shiftMonth, trailingMonthsWindow } from "@/lib/category-trends";
@@ -196,8 +205,7 @@ function measureValue(flows: SpendFlows, measure: Measure): number {
 function measureGroups(
   groups: readonly CategorySpendGroup[],
   measure: Measure,
-  categoryId: string | null,
-  name: string,
+  subjectKey: string | null,
   color: string
 ): CategorySpendGroup[] {
   return groups.map((group) => {
@@ -205,7 +213,7 @@ function measureGroups(
     const spending = measure === "expenses" || (measure === "net" && value > 0);
     const flows = { expenses: group.expenses, income: group.income, net: group.net };
     const series = {
-      key: spending ? categoryId : INCOME_SERIES,
+      key: spending ? subjectKey : INCOME_SERIES,
       name:
         measure === "expenses"
           ? "Gastos"
@@ -262,15 +270,40 @@ export function CategoryDetailSheet({
    *  panel's figures refetch. */
   refreshKey: number;
 }) {
+  return (
+    <SpendDetailSheet paramName={CATEGORY_PARAM}>
+      {(param, rowProps) => (
+        <CategoryDetailBody
+          param={param}
+          categories={categories}
+          refreshKey={refreshKey}
+          rowProps={rowProps}
+        />
+      )}
+    </SpendDetailSheet>
+  );
+}
+
+type RowProps = ReturnType<typeof useSelectedTransaction>["rowProps"];
+
+/** The panel, open while the URL carries `paramName`; `children` renders the
+ *  param's value and is remounted for each one. */
+export function SpendDetailSheet({
+  paramName,
+  children,
+}: {
+  paramName: string;
+  children: (param: string, rowProps: RowProps) => ReactNode;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const param = searchParams.get(CATEGORY_PARAM);
+  const param = searchParams.get(paramName);
   // The page's own TransactionDetailSheet handles `?txn=`; one here too would
   // open a second, stacked sheet for the same transaction.
   const { rowProps } = useSelectedTransaction();
 
-  // While closing, keep the last category so the exit animation does not
+  // While closing, keep the last value so the exit animation does not
   // flash an empty panel.
   const [shown, setShown] = useState(param);
   if (param !== null && param !== shown) setShown(param);
@@ -280,7 +313,7 @@ export function CategoryDetailSheet({
       hrefWithSearchParam(
         pathname,
         hrefWithSearchParam("", searchParams.toString(), PERIOD_PARAM, null).slice(1),
-        CATEGORY_PARAM,
+        paramName,
         null
       ),
       { scroll: false }
@@ -294,15 +327,7 @@ export function CategoryDetailSheet({
       }}
     >
       <SheetContent className="gap-0 sm:max-w-xl">
-        {shown !== null && (
-          <CategoryDetailBody
-            key={shown}
-            param={shown}
-            categories={categories}
-            refreshKey={refreshKey}
-            rowProps={rowProps}
-          />
-        )}
+        {shown !== null && <Fragment key={shown}>{children(shown, rowProps)}</Fragment>}
       </SheetContent>
     </Sheet>
   );
@@ -317,7 +342,7 @@ function CategoryDetailBody({
   param: string;
   categories: ApiCategory[];
   refreshKey: number;
-  rowProps: ReturnType<typeof useSelectedTransaction>["rowProps"];
+  rowProps: RowProps;
 }) {
   const uncategorized = param === UNCATEGORIZED_PARAM;
   const category = uncategorized
@@ -349,43 +374,72 @@ function CategoryDetailBody({
         .map((c) => ({ id: c.id, name: c.name, color: c.color ?? color }))
     : [];
   return (
-    <CategoryDetail
-      categoryId={category?.id ?? null}
+    <SpendDetail
+      dimension="category"
+      subjectKey={category?.id ?? null}
       name={category?.name ?? UNCATEGORIZED_NAME}
       color={color}
       icon={category?.icon ?? null}
       parent={parent ? { id: parent.id, name: parent.name } : null}
-      subcategories={subcategories}
+      description={`En CLP, sin transferencias internas${
+        subcategories.length > 0 ? ", con sus subcategorías" : ""
+      }.`}
+      split={subcategories.length > 0 ? { title: "Por subcategoría", subcategories } : null}
       refreshKey={refreshKey}
       rowProps={rowProps}
     />
   );
 }
 
-function CategoryDetail({
-  categoryId,
+/** What a panel about each dimension asks for and links to. */
+const DIMENSIONS = {
+  category: {
+    scopeParam: "categoryId",
+    detailHref: categoryDetailHref,
+    cross: "rubro",
+    crossTitle: "Rubros en esta categoría",
+  },
+  rubro: {
+    scopeParam: "rubro",
+    detailHref: rubroDetailHref,
+    cross: "category",
+    crossTitle: "Categorías en este rubro",
+  },
+} as const satisfies Record<SpendDimension, unknown>;
+
+/** The panel's content for one category or rubro. */
+export function SpendDetail({
+  dimension,
+  subjectKey,
   name,
   color,
   icon,
   parent,
-  subcategories,
+  description,
+  split,
   refreshKey,
   rowProps,
 }: {
-  categoryId: string | null;
+  dimension: SpendDimension;
+  /** A category id, or a rubro group slug or code; null for "Sin categoría"
+   *  or "Sin rubro". */
+  subjectKey: string | null;
   name: string;
   color: string;
   icon: string | null;
-  /** The parent of a subcategory, for the breadcrumb. */
+  /** The parent of a subcategory (a code's rubro group), for the breadcrumb. */
   parent: { id: string; name: string } | null;
-  /** A parent's subcategories, by name: the "Por subcategoría" split and
-   *  the tags on the transaction list. Empty for any other category. */
-  subcategories: PanelSubcategory[];
+  description: string;
+  /** Splits a parent by subcategory (a rubro group by code). The
+   *  `subcategories` given, by name, are listed even at zero and tag the
+   *  transaction list. Null when there is nothing to split. */
+  split: { title: string; subcategories: PanelSubcategory[] } | null;
   refreshKey: number;
-  rowProps: ReturnType<typeof useSelectedTransaction>["rowProps"];
+  rowProps: RowProps;
 }) {
-  const categoryParam = categoryId ?? UNCATEGORIZED_PARAM;
-  const hasChildren = subcategories.length > 0;
+  const { scopeParam, detailHref, cross, crossTitle } = DIMENSIONS[dimension];
+  const scope = { [scopeParam]: spendKey(subjectKey) };
+  const subcategories = split?.subcategories ?? [];
   const subcategoryNames = new Map(subcategories.map((s) => [s.id, s.name]));
   // Fixed at mount, so a panel left open past midnight keeps one window.
   const [currentMonth] = useState(() => monthOf(new Date()));
@@ -411,7 +465,7 @@ function CategoryDetail({
   const barsSpend = useCategorySpend(
     new URLSearchParams({
       ...bars,
-      categoryId: categoryParam,
+      ...scope,
       groupBy: "month",
     }).toString(),
     refreshKey
@@ -422,29 +476,36 @@ function CategoryDetail({
   };
   // Totals over the period itself (the bars may reach further back).
   const totals = useCategorySpend(
-    new URLSearchParams({ ...period, categoryId: categoryParam }).toString(),
+    new URLSearchParams({ ...period, ...scope }).toString(),
     refreshKey
   );
   const splitQuery = (groupBy: string) =>
-    new URLSearchParams({ ...period, categoryId: categoryParam, groupBy }).toString();
+    new URLSearchParams({ ...period, ...scope, groupBy }).toString();
   const byProduct = useCategorySpend(splitQuery("product"), refreshKey);
   const byInstitution = useCategorySpend(splitQuery("institution"), refreshKey);
-  // Asked for (and shown) only for a parent with subcategories.
+  const byDimension = (d: SpendDimension) =>
+    splitQuery("category") + (d === "rubro" ? "&dimension=rubro" : "");
   const bySubcategory = useCategorySpend(
-    hasChildren ? `${splitQuery("category")}&split=1` : "",
+    split ? `${byDimension(dimension)}&split=1` : "",
     refreshKey
   );
-  // The list's search: local to this category (the panel remounts per
-  // category), queried once typing pauses.
+  const byCross = useCategorySpend(byDimension(cross), refreshKey);
+  // A category without rubros has nothing to cross.
+  const showCross =
+    cross === "category" ||
+    byCross.error ||
+    (byCross.data?.groups ?? []).some((g) => g.key !== UNCATEGORIZED_PARAM);
+  // The list's search: local to this panel (it remounts per category or
+  // rubro), queried once typing pauses.
   const [search, setSearch] = useState("");
   const q = useDebouncedValue(search.trim());
   const txnsQuery = new URLSearchParams({
     ...period,
-    categoryId: categoryParam,
+    ...scope,
     limit: String(TXN_CAP + 1),
   });
   if (q) txnsQuery.set("q", q);
-  const txns = useCategoryTransactions(txnsQuery.toString(), refreshKey);
+  const txns = usePanelTransactions(txnsQuery.toString(), refreshKey);
 
   // Income anywhere in the bars turns on the toggle; without it the
   // panel shows expenses alone. If the bars fail, the splits' income decides,
@@ -463,7 +524,8 @@ function CategoryDetail({
   const currency = barsSpend.data?.currency ?? "CLP";
   const periodNet = totals.data?.net ?? 0;
   const monthHrefFor = (_: string | null, month: string) =>
-    categoryExpensesHref({ categoryId, ...monthWindow(month) });
+    spendExpensesHref(dimension, subjectKey, monthWindow(month));
+  const detailPeriod = serializePeriod(chosenPeriod);
 
   return (
     <>
@@ -474,7 +536,7 @@ function CategoryDetail({
           {parent ? (
             <span className="flex min-w-0 items-center gap-1">
               <Link
-                href={categoryDetailHref(parent.id, serializePeriod(chosenPeriod))}
+                href={detailHref(parent.id, detailPeriod)}
                 replace
                 scroll={false}
                 className="truncate font-normal text-muted-foreground hover:text-foreground hover:underline"
@@ -492,10 +554,7 @@ function CategoryDetail({
             name
           )}
         </SheetTitle>
-        <SheetDescription>
-          En CLP, sin transferencias internas
-          {hasChildren && ", con sus subcategorías"}.
-        </SheetDescription>
+        <SheetDescription>{description}</SheetDescription>
       </SheetHeader>
 
       <div className="flex-1 space-y-6 overflow-y-auto p-4">
@@ -598,8 +657,7 @@ function CategoryDetail({
               groups={measureGroups(
                 barsSpend.data.groups ?? [],
                 measure,
-                categoryId,
-                name,
+                subjectKey,
                 color
               )}
               currency={currency}
@@ -620,14 +678,14 @@ function CategoryDetail({
 
         <h3 className="text-sm font-semibold">Detalle · {rangeLabel(range)}</h3>
 
-        {hasChildren && (
+        {split && (
           <SpendSplit
-            title="Por subcategoría"
+            title={split.title}
             spend={bySubcategory}
             color={color}
             measure={measure}
             ready={measureKnown}
-            hrefFor={(key) => (key !== categoryId ? categoryDetailHref(key, serializePeriod(chosenPeriod)) : null)}
+            hrefFor={(key) => (key !== subjectKey ? detailHref(key, detailPeriod) : null)}
             emptyGroups={subcategories.map((s) => ({
               key: s.id,
               label: s.name,
@@ -649,6 +707,17 @@ function CategoryDetail({
           measure={measure}
           ready={measureKnown}
         />
+        {showCross && (
+          <SpendSplit
+            title={crossTitle}
+            spend={byCross}
+            color={color}
+            measure={measure}
+            ready={measureKnown}
+            hrefFor={(key) => DIMENSIONS[cross].detailHref(key, detailPeriod)}
+            samePage={false}
+          />
+        )}
 
         <section className="space-y-2">
           <h3 className="text-sm font-semibold">Transacciones</h3>
@@ -716,7 +785,7 @@ function CategoryDetail({
           )}
           {txns.rows && txns.rows.length > 0 && (
             <Button asChild variant="outline" size="sm">
-              <Link href={categoryExpensesHref({ categoryId, ...period, q })}>
+              <Link href={spendExpensesHref(dimension, subjectKey, { ...period, q })}>
                 {txns.rows.length > TXN_CAP ? "Ver todas en Gastos" : "Ver en Gastos"}
               </Link>
             </Button>
@@ -727,7 +796,7 @@ function CategoryDetail({
   );
 }
 
-/** The category's flows split by product, institution or subcategory in the
+/** The panel's flows split by product, institution or subcategory in the
  *  measure: share and amount per group for Gastos and Ingresos; for Neto,
  *  signed amounts (net income as a green "+X") with bars sized by magnitude.
  *  Groups that carry a color (subcategories) draw their spending in it,
@@ -740,6 +809,7 @@ function SpendSplit({
   measure,
   ready,
   hrefFor,
+  samePage = true,
   emptyGroups,
 }: {
   title: string;
@@ -749,6 +819,8 @@ function SpendSplit({
   /** False while the measure still depends on data in flight. */
   ready: boolean;
   hrefFor?: (key: string) => string | null;
+  /** False when the links leave this page, so Back returns to this panel. */
+  samePage?: boolean;
   emptyGroups?: { key: string; label: string; color: string }[];
 }) {
   const listed: { key: string; label: string; color?: string; value: number }[] =
@@ -791,8 +863,8 @@ function SpendSplit({
                   {href ? (
                     <Link
                       href={href}
-                      replace
-                      scroll={false}
+                      replace={samePage}
+                      scroll={!samePage}
                       className="min-w-0 flex-1 truncate hover:underline"
                     >
                       {g.label}
@@ -848,7 +920,7 @@ function ErrorNote() {
  *  answers (like useCategorySpend); `rows` is null while the first one loads.
  *  A new query (a search, another window) keeps the last rows, `stale`, until
  *  its own arrive; `q` is the search the shown rows answer. */
-function useCategoryTransactions(
+function usePanelTransactions(
   query: string,
   refreshKey: number
 ): {

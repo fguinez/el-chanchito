@@ -1,13 +1,14 @@
 "use client";
 
-// Gastos > Categorías: monthly spending by category over a trailing window,
-// as stacked bars and as a category x month table with the month-over-month
-// change.
-// One GET /api/categories/spend?groupBy=month feeds both.
+// Gastos > Categorías and Gastos > Rubros: monthly spending by category (or by
+// rubro) over a trailing window, as stacked bars and as a category x month
+// table with the month-over-month change.
+// One GET /api/categories/spend?groupBy=month feeds both. A rubro group's row
+// expands to its codes, which a second request loads the first time.
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
 import {
   Card,
   CardAction,
@@ -30,15 +31,20 @@ import {
   CategoryStackedBars,
   formatSpendMonth,
 } from "@/components/charts/category-stacked-bars";
+import { RubroCoverageNote } from "@/components/charts/spend-dimension";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
   categoryDetailHref,
-  categoryExpensesHref,
   monthWindow,
+  rubroCoverageOfGroups,
+  rubroDetailHref,
+  spendExpensesHref,
+  type SpendDimension,
 } from "@/lib/category-spend";
 import {
   categoryMonthMatrix,
   monthOf,
+  splitRefunds,
   trailingMonths,
   trailingMonthsWindow,
   trendKey,
@@ -50,7 +56,24 @@ import { cn, formatCLP, formatPercent } from "@/lib/utils";
 const RANGE_OPTIONS = [6, 12, 24] as const;
 type RangeMonths = (typeof RANGE_OPTIONS)[number];
 
-export function SpendByMonth() {
+const TEXTS = {
+  category: { noun: "categoría", column: "Categoría", plural: "Categorías" },
+  rubro: { noun: "rubro", column: "Rubro", plural: "Rubros" },
+} as const;
+
+export function SpendByMonth({
+  dimension = "category",
+  groupOfCode,
+  refreshKey = 0,
+}: {
+  dimension?: SpendDimension;
+  /** The rubro group slug of a code; the rubro rows expand once it is known. */
+  groupOfCode?: (code: string) => string | null;
+  /** Bumped to reload the figures after an edit. */
+  refreshKey?: number;
+}) {
+  const rubro = dimension === "rubro";
+  const texts = TEXTS[dimension];
   // Fixed at mount, so a page left open past midnight keeps one window.
   const [currentMonth] = useState(() => monthOf(new Date()));
   const [range, setRange] = useState<RangeMonths>(12);
@@ -63,8 +86,11 @@ export function SpendByMonth() {
   const query = new URLSearchParams({
     ...trailingMonthsWindow(currentMonth, range + 1),
     groupBy: "month",
+    ...(rubro && { dimension }),
   }).toString();
-  const spend = useCategorySpend(query, 0, { keepPrevious: true });
+  const spend = useCategorySpend(query, refreshKey, { keepPrevious: true });
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const codes = useCategorySpend(expanded.size > 0 ? `${query}&split=1` : "", refreshKey);
 
   const groups = spend.data?.groups;
   const shownGroups = useMemo(
@@ -78,19 +104,38 @@ export function SpendByMonth() {
       groups && !spend.stale ? categoryMonthMatrix(groups, months, currentMonth) : null,
     [groups, spend.stale, months, currentMonth]
   );
-  const expensesHref = (categoryId: string | null, month: string) =>
-    categoryExpensesHref({ categoryId, ...monthWindow(month) });
+  const codeRows = useMemo(
+    () =>
+      codes.data?.groups
+        ? categoryMonthMatrix(codes.data.groups, months, currentMonth).rows
+        : null,
+    [codes.data, months, currentMonth]
+  );
+  const expensesHref = (key: string | null, month: string) =>
+    spendExpensesHref(dimension, key, monthWindow(month));
+  const toggle = (group: string) =>
+    setExpanded((open) => {
+      const next = new Set(open);
+      if (!next.delete(group)) next.add(group);
+      return next;
+    });
 
   return (
     <div className="space-y-6">
-      <p className="max-w-2xl text-sm text-muted-foreground">
-        Gasto mensual por categoría en CLP, sin transferencias internas. Elige
-        una barra o un monto para ver sus transacciones.
-      </p>
+      <div className="max-w-2xl">
+        <p className="text-sm text-muted-foreground">
+          Gasto mensual por {texts.noun} en CLP, sin transferencias internas. Elige
+          una barra o un monto para ver sus transacciones.
+          {rubro && " Los rubros son una clasificación estándar de la red de tarjetas."}
+        </p>
+        {rubro && groups && (
+          <RubroCoverageNote data={{ coverage: rubroCoverageOfGroups(shownGroups) }} />
+        )}
+      </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Gasto mensual por categoría</CardTitle>
+          <CardTitle>Gasto mensual por {texts.noun}</CardTitle>
           <CardDescription>
             Últimos {range} meses, incluido el mes en curso.
           </CardDescription>
@@ -115,7 +160,7 @@ export function SpendByMonth() {
           className={cn("transition-opacity duration-200", spend.stale && "opacity-60")}
         >
           {spend.error ? (
-            <ErrorNote />
+            <ErrorNote noun={texts.noun} />
           ) : !spend.data ? (
             <Loading />
           ) : (
@@ -141,7 +186,7 @@ export function SpendByMonth() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Categorías por mes</CardTitle>
+          <CardTitle>{texts.plural} por mes</CardTitle>
           <CardDescription>
             Cada monto con su cambio respecto al mes anterior (rojo si gastaste
             más). El promedio deja fuera el mes en curso.
@@ -149,7 +194,7 @@ export function SpendByMonth() {
         </CardHeader>
         <CardContent>
           {spend.error ? (
-            <ErrorNote />
+            <ErrorNote noun={texts.noun} />
           ) : !matrix ? (
             <Loading />
           ) : matrix.rows.length === 0 ? (
@@ -160,7 +205,7 @@ export function SpendByMonth() {
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className={STICKY}>Categoría</TableHead>
+                  <TableHead className={STICKY}>{texts.column}</TableHead>
                   {matrix.months.map((month) => (
                     <TableHead key={month} className="text-right">
                       {formatSpendMonth(month)}
@@ -176,13 +221,37 @@ export function SpendByMonth() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {matrix.rows.map((row) => (
-                  <MatrixRow
-                    key={trendKey(row.categoryId)}
-                    row={row}
-                    expensesHref={expensesHref}
-                  />
-                ))}
+                {matrix.rows.map((row) => {
+                  const group = groupOfCode ? row.categoryId : null;
+                  const open = group !== null && expanded.has(group);
+                  return (
+                    <Fragment key={trendKey(row.categoryId)}>
+                      <MatrixRow
+                        row={row}
+                        dimension={dimension}
+                        expensesHref={expensesHref}
+                        indent={rubro ? "group" : undefined}
+                        toggle={
+                          group !== null
+                            ? { open, onToggle: () => toggle(group) }
+                            : undefined
+                        }
+                      />
+                      {open && (
+                        <CodeRows
+                          row={row}
+                          codes={
+                            codeRows?.filter(
+                              (c) => c.categoryId && groupOfCode?.(c.categoryId) === group
+                            ) ?? null
+                          }
+                          error={codes.error}
+                          expensesHref={expensesHref}
+                        />
+                      )}
+                    </Fragment>
+                  );
+                })}
               </TableBody>
               <TableFooter className="bg-muted">
                 <TableRow className="hover:bg-transparent">
@@ -208,30 +277,59 @@ export function SpendByMonth() {
 /** The category column stays in view while the months scroll sideways. */
 const STICKY = "sticky left-0 z-10 bg-card";
 
+type HrefFor = (key: string | null, month: string) => string;
+
 function MatrixRow({
   row,
+  dimension,
   expensesHref,
+  indent,
+  toggle,
 }: {
   row: SpendMatrixRow;
-  expensesHref: (categoryId: string | null, month: string) => string;
+  dimension: SpendDimension;
+  expensesHref: HrefFor;
+  /** Where the name starts in a table with expandable rows. */
+  indent?: "group" | "code";
+  /** Shows the row's codes; without it the row does not expand. */
+  toggle?: { open: boolean; onToggle: () => void };
 }) {
+  const detailHref = dimension === "rubro" ? rubroDetailHref : categoryDetailHref;
   return (
     <TableRow className="hover:bg-transparent">
       <TableCell className={cn(STICKY, "max-w-48 font-medium")}>
-        <Link
-          href={categoryDetailHref(row.categoryId)}
-          className={cn(
-            "inline-flex min-w-0 items-center gap-2 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring",
-            row.categoryId === null && "text-muted-foreground"
+        <div className={cn(indent && "flex items-center", indent === "code" && "pl-7")}>
+          {toggle ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="mr-1 text-muted-foreground"
+              aria-expanded={toggle.open}
+              aria-label={`Códigos de ${row.name}`}
+              onClick={toggle.onToggle}
+            >
+              {toggle.open ? <ChevronDown /> : <ChevronRight />}
+            </Button>
+          ) : (
+            indent === "group" && <span aria-hidden className="mr-1 size-6 shrink-0" />
           )}
-        >
-          <span
-            aria-hidden
-            className="size-2.5 shrink-0 rounded-sm"
-            style={{ backgroundColor: row.color }}
-          />
-          <span className="truncate">{row.name}</span>
-        </Link>
+          <Link
+            href={detailHref(row.categoryId)}
+            scroll={dimension === "category"}
+            className={cn(
+              "inline-flex min-w-0 items-center gap-2 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+              row.categoryId === null && "text-muted-foreground",
+              indent === "code" && "font-normal"
+            )}
+          >
+            <span
+              aria-hidden
+              className="size-2.5 shrink-0 rounded-sm"
+              style={{ backgroundColor: row.color }}
+            />
+            <span className="truncate">{row.name}</span>
+          </Link>
+        </div>
       </TableCell>
       {row.cells.map((cell) => (
         <TableCell key={cell.month} className="text-right align-top">
@@ -249,6 +347,62 @@ function MatrixRow({
       ))}
       <Summary total={row.total} average={row.average} />
     </TableRow>
+  );
+}
+
+/** An expanded group's codes, and what refunds took off them, so the lines add
+ *  up to the group's row. */
+function CodeRows({
+  row,
+  codes,
+  error,
+  expensesHref,
+}: {
+  row: SpendMatrixRow;
+  codes: SpendMatrixRow[] | null;
+  error: boolean;
+  expensesHref: HrefFor;
+}) {
+  if (!codes) {
+    return (
+      <TableRow className="hover:bg-transparent">
+        <TableCell colSpan={row.cells.length + 3} className="pl-9 text-muted-foreground">
+          {error ? "No se pudieron cargar los códigos." : "Cargando..."}
+        </TableCell>
+      </TableRow>
+    );
+  }
+  const refunds = splitRefunds(row, codes);
+  const refund = (amount: number) =>
+    amount < 0 ? `-${formatCLP(Math.round(-amount))}` : "-";
+  return (
+    <>
+      {codes.map((code) => (
+        <MatrixRow
+          key={code.categoryId}
+          row={code}
+          dimension="rubro"
+          expensesHref={expensesHref}
+          indent="code"
+        />
+      ))}
+      {refunds && (
+        <TableRow className="text-muted-foreground hover:bg-transparent">
+          <TableCell className={cn(STICKY, "pl-9")}>Devoluciones e ingresos</TableCell>
+          {refunds.cells.map((cell) => (
+            <TableCell key={cell.month} className="text-right align-top tabular-nums">
+              {refund(cell.amount)}
+            </TableCell>
+          ))}
+          <TableCell className="text-right align-top tabular-nums">
+            {refund(refunds.total)}
+          </TableCell>
+          <TableCell className="text-right align-top tabular-nums">
+            {refunds.average === null ? "-" : refund(refunds.average)}
+          </TableCell>
+        </TableRow>
+      )}
+    </>
   );
 }
 
@@ -310,10 +464,10 @@ function Loading() {
   return <p className="text-sm text-muted-foreground">Cargando...</p>;
 }
 
-function ErrorNote() {
+function ErrorNote({ noun }: { noun: string }) {
   return (
     <p className="text-sm text-muted-foreground">
-      No se pudieron cargar los gastos por categoría.
+      No se pudieron cargar los gastos por {noun}.
     </p>
   );
 }

@@ -45,7 +45,11 @@ export function SpendDimensionToggle({
 }
 
 /** How much of the spend has a rubro, when only part of it does. */
-export function RubroCoverageNote({ data }: { data: CategorySpendResponse }) {
+export function RubroCoverageNote({
+  data,
+}: {
+  data: Pick<CategorySpendResponse, "coverage">;
+}) {
   const percent = data.coverage?.percent;
   if (percent == null || percent >= 100) return null;
   return (

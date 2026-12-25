@@ -17,8 +17,8 @@
 // from `categories` but still in its part's flows: a request scoped to one
 // `categoryId` reads that category's flows there, whatever their sign.
 // Product and institution groups with no spend are left out unless
-// `keepIncomeGroups` is set (the route sets it for a `categoryId` scope), in
-// which case a group with income alone stays.
+// `keepIncomeGroups` is set (the route sets it for a `categoryId` or `rubro`
+// scope), in which case a group with income alone stays.
 //
 // Subcategories (V046): a subcategory's rows count toward its parent, so the
 // route rolls them up (rollUpToParents) before summarizing and every chart
@@ -228,6 +228,14 @@ export interface RubroCoverage {
   percent: number | null;
 }
 
+function coverageOf(expenses: number, withRubro: number): RubroCoverage {
+  return {
+    expenses,
+    withRubro,
+    percent: expenses > 0 ? (withRubro / expenses) * 100 : null,
+  };
+}
+
 /** Coverage of `rows` keyed by rubro (a null key has none). */
 export function rubroCoverage(rows: readonly SpendRow[]): RubroCoverage {
   let expenses = 0;
@@ -237,11 +245,21 @@ export function rubroCoverage(rows: readonly SpendRow[]): RubroCoverage {
     expenses -= row.amount;
     if (row.key != null) withRubro -= row.amount;
   }
-  return {
-    expenses,
-    withRubro,
-    percent: expenses > 0 ? (withRubro / expenses) * 100 : null,
-  };
+  return coverageOf(expenses, withRubro);
+}
+
+/** Coverage of some groups of a rubro response, such as the months shown out
+ *  of a longer window. */
+export function rubroCoverageOfGroups(
+  groups: readonly CategorySpendGroup[]
+): RubroCoverage {
+  let expenses = 0;
+  let without = 0;
+  for (const group of groups) {
+    expenses += group.expenses;
+    without += group.categories.find((c) => c.key === null)?.expenses ?? 0;
+  }
+  return coverageOf(expenses, expenses - without);
 }
 
 /** Gross flows of a set of counted rows, in the scope's currency. */
@@ -460,17 +478,9 @@ interface ExpensesScope {
   q?: string;
 }
 
-/** The Gastos page filtered to one category (null = "Sin categoría") over a
- *  scope (see lib/expenses-filters for how the page reads it). */
-export function categoryExpensesHref({
-  categoryId,
-  ...scope
-}: ExpensesScope & { categoryId: string | null }): string {
-  return spendExpensesHref("category", categoryId, scope);
-}
-
-/** The Gastos page filtered to one entry of a spend chart, by its `key`, and
- *  charting the same dimension. */
+/** The Gastos page filtered to one entry of a spend chart, by its `key` (null =
+ *  "Sin categoría" or "Sin rubro"), over a scope, and charting the same
+ *  dimension (see lib/expenses-filters for how the page reads it). */
 export function spendExpensesHref(
   dimension: SpendDimension,
   key: string | null,
@@ -499,4 +509,16 @@ export function categoryDetailHref(categoryId: string | null, period?: string): 
   });
   if (period) params.set(PERIOD_PARAM, period);
   return `/categories?${params}`;
+}
+
+/** Query param holding the rubro open in the Rubros detail panel: a group
+ *  slug, a merchant category code, or UNCATEGORIZED_PARAM for "Sin rubro". */
+export const RUBRO_PARAM = "rubro";
+
+/** The Gastos > Rubros page with one rubro's detail panel open, optionally
+ *  over a given period. */
+export function rubroDetailHref(rubro: string | null, period?: string): string {
+  const params = new URLSearchParams({ [RUBRO_PARAM]: spendKey(rubro) });
+  if (period) params.set(PERIOD_PARAM, period);
+  return `/expenses/rubros?${params}`;
 }

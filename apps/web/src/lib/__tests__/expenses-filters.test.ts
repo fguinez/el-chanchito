@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseExpensesFilters } from "@/lib/expenses-filters";
-import { categoryExpensesHref, spendExpensesHref } from "@/lib/category-spend";
+import { spendExpensesHref } from "@/lib/category-spend";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/transaction-search";
 
 // Synthetic ids (see the repo's personal data policy).
@@ -63,8 +63,7 @@ describe("parseExpensesFilters", () => {
   });
 
   it("round-trips a chart link", () => {
-    const href = categoryExpensesHref({
-      categoryId: null,
+    const href = spendExpensesHref("category", null, {
       from: "2026-01-01",
       to: "2026-01-31",
       productId: PRODUCT,
