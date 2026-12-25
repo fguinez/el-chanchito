@@ -985,9 +985,19 @@ Identical rows within one file are all kept.
 
 Imports made before migration V061 could store only one of several same-day rows
 whose descriptions start alike. Import those files again to add the missing
-rows. Two kinds of row come back as a second copy, which you can delete: rows
-whose amount you had changed, and rows whose quoted description contained the
-separator (`"COMERCIO, SINTETICO"`), which used to be stored cut at it.
+rows.
+
+Some rows the old importer had misread come back as a second copy, next to the
+old one. After importing an old file again, look for these and delete the row
+in the last column (a deleted CSV row stays deleted on later imports):
+
+| Case | How to recognize the pair | Delete |
+|------|---------------------------|--------|
+| The header was `Descripción` (with accent) and you did not map the columns by hand | The old row has a date as its description: `05/03/2026` instead of `COMERCIO SINTETICO` | The one described by a date |
+| A comma-separated file with quoted decimals (`"-1.234,56"`) | Same date and description, amounts one peso apart: -1234 and -1235 | The -1234 one (decimals used to be cut, now they round) |
+| The same kind of file, with the description after the amount | The old row has the decimals as its description: `56` or `00` | The one described by two digits |
+| A quoted description containing the separator (`"COMERCIO, SINTETICO"`) | The old description stops at the separator: `COMERCIO` | The cut one |
+| You had changed the amount of an imported row | Same date and description; the new row has the amount in the file | The new one |
 
 ## Categories
 
