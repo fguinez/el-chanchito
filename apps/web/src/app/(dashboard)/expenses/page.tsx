@@ -38,6 +38,7 @@ import { OriginalAmountNote } from "@/components/transactions/original-amount-no
 import { clpTotals } from "@/lib/transactions";
 import { CsvImport } from "@/components/dashboard/CsvImport";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
+import { useTransactionPages } from "@/components/transactions/use-transaction-pages";
 import { useSelectedTransaction } from "@/components/transactions/use-selected-transaction";
 import {
   onlyCurrency,
@@ -69,6 +70,7 @@ interface Transaction {
   description: string;
   amount: number;
   transactionDate: string;
+  createdAt: string;
   scheduledMonth: string | null;
   source: string;
   /** Currency of the transaction's product; `amount` is in it. */
@@ -97,9 +99,6 @@ function currentMonthInput(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
-
-/** How many rows a "Cargar más" click adds (and the first page size). */
-const PAGE_SIZE = 50;
 
 /** `query` without its search, to tell a new search from a new scope. */
 function withoutSearch(query: string): string {
@@ -197,17 +196,10 @@ function ExpensesView() {
   );
   const hasWindow = filters.from != null || filters.to != null;
 
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [month, setMonth] = useState(currentMonthInput());
   // Bumped after an edit so the list and the donut refetch.
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
-  const [hasMore, setHasMore] = useState(false);
-  // The filter set the shown rows answer (null before the first response or
-  // failure): rows from another filter set are stale and read as loading.
-  const [loadedFilterQuery, setLoadedFilterQuery] = useState<string | null>(
-    null
-  );
   const [description, setDescription] = useState("");
   const [place, setPlace] = useState("");
   const [amount, setAmount] = useState("");
@@ -264,16 +256,17 @@ function ExpensesView() {
     if (filters.q) params.set("q", filters.q);
     return params.toString();
   }, [scopeQuery, filters.category, filters.q]);
-  // "Cargar más" pages within one filter set; new filters start over on the
-  // first page in the same render, so the list fetches once. Resetting the
-  // stored paging (not only reading past it) keeps a filter set seen before
-  // from coming back with its old, expanded limit.
-  const [paging, setPaging] = useState({ filterQuery, limit: PAGE_SIZE });
-  if (paging.filterQuery !== filterQuery) {
-    setPaging({ filterQuery, limit: PAGE_SIZE });
-  }
-  const limit = paging.filterQuery === filterQuery ? paging.limit : PAGE_SIZE;
-  const listQuery = `${filterQuery}${filterQuery ? "&" : ""}limit=${limit}`;
+  const {
+    rows: transactions,
+    hasMore,
+    loadedFilterQuery,
+    failed: loadFailed,
+    loading: listLoading,
+    reload,
+    loadingMore,
+    canLoadMore,
+    loadMore,
+  } = useTransactionPages<Transaction>(filterQuery, refreshKey);
   const spend = useCategorySpend(scopeQuery.toString(), refreshKey, {
     keepPrevious: true,
   });
@@ -291,32 +284,6 @@ function ExpensesView() {
     loadedFilterQuery === null
       ? null
       : new URLSearchParams(loadedFilterQuery).get("q");
-
-  // The AbortSignal drops a slower older response (e.g. after a rapid filter
-  // switch) so it cannot overwrite a newer one.
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    fetch(`/api/transactions?${listQuery}`, { signal })
-      .then((res) => {
-        // A 4xx/5xx body is { error, ... }, not an array: throw so it never
-        // reaches the list state, which would otherwise break the page.
-        if (!res.ok) throw new Error(`GET /api/transactions ${res.status}`);
-        return res.json();
-      })
-      .then((rows: Transaction[]) => {
-        if (signal.aborted) return;
-        setTransactions(rows);
-        setHasMore(rows.length >= limit);
-        setLoadedFilterQuery(filterQuery);
-      })
-      .catch((error) => {
-        if (signal.aborted) return;
-        console.error(error);
-        setLoadedFilterQuery(filterQuery);
-      });
-    return () => controller.abort();
-  }, [listQuery, filterQuery, limit, refreshKey]);
 
   /** Sets (or, with null, removes) URL filters, keeping every other param
    *  (`?txn=` included). */
@@ -494,6 +461,7 @@ function ExpensesView() {
     [categoryName]
   );
 
+  const listEmpty = transactions.length === 0;
   const { sorted, sort, toggleSort } = useSortableData(transactions, getValue);
   // Bridge the generic header's string key to our typed key union.
   const handleSort = (key: string) => toggleSort(key as TransactionSortKey);
@@ -770,7 +738,7 @@ function ExpensesView() {
         >
           {!rowsShown ? (
             <p className="text-muted-foreground">Cargando...</p>
-          ) : transactions.length === 0 ? (
+          ) : listEmpty && loadFailed ? null : listEmpty ? (
             <p className="text-muted-foreground">
               {shownSearch
                 ? `Sin resultados para «${shownSearch}» ${
@@ -889,15 +857,31 @@ function ExpensesView() {
               </TableBody>
             </Table>
           )}
-          {hasMore && (
+          {listLoaded && loadFailed && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+              <p role="alert" className="text-sm text-destructive">
+                {loadFailed === "page"
+                  ? "No se pudieron cargar más transacciones."
+                  : "No se pudieron cargar las transacciones."}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={loadFailed === "page" ? loadMore : reload}
+                disabled={listLoading || loadingMore}
+              >
+                Reintentar
+              </Button>
+            </div>
+          )}
+          {hasMore && !(listLoaded && loadFailed) && (
             <div className="mt-4 flex justify-center">
               <Button
                 variant="outline"
-                onClick={() =>
-                  setPaging({ filterQuery, limit: limit + PAGE_SIZE })
-                }
+                onClick={loadMore}
+                disabled={!canLoadMore}
               >
-                Cargar más
+                {loadingMore ? "Cargando..." : "Cargar más"}
               </Button>
             </div>
           )}
