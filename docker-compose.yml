@@ -17,8 +17,8 @@ services:
       timeout: 5s
       retries: 5
 
-  # Throwaway server for the scraper DB tests (`make test-db`): data lives in
-  # tmpfs and is gone when the container stops, so it never holds real data.
+  # Throwaway server for the DB tests (`make test-db`): data lives in tmpfs
+  # and is gone when the container stops, so it never holds real data.
   # The `test` profile keeps `make up` / `make db-up` from starting it.
   postgres-test:
     image: postgres:16-alpine

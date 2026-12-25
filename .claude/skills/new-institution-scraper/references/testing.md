@@ -119,7 +119,8 @@ gitignored `local/` directory.
 ```bash
 make install-py     # once: uv sync (runtime deps + pytest, ruff, ty in .venv)
 make test-py        # scrapers + product-model suites; DB tests skip locally
-make test-db        # same, against a throwaway tmpfs Postgres (port 5436)
+make test-db        # same plus vitest (needs `make install-deps`), DB tests
+                    # included, on a throwaway tmpfs Postgres (port 5436)
 cd apps/scrapers && ../../.venv/bin/python -m pytest tests/test_<slug>.py -v
 ```
 
