@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import DashboardLayout from "@/app/(dashboard)/layout";
 import { Sidebar } from "@/components/layout/sidebar";
 
 // The dashboard navigation below `md`. jsdom applies no CSS, so both layouts
@@ -28,7 +29,10 @@ beforeEach(() => {
   nav.replace.mockClear();
   const media = new EventTarget();
   crossBreakpoint = () => media.dispatchEvent(new Event("change"));
-  vi.stubGlobal("matchMedia", () => media);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => media)
+  );
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ enabled: true, authenticated: true }))
@@ -81,6 +85,7 @@ describe("Sidebar on small screens", () => {
     expect(hrefs(menu)).toEqual(hrefs(container.querySelector("aside")!));
     expect(hrefs(menu)).toHaveLength(10);
     expect(document.activeElement).toBe(menu);
+    expect(menu.querySelector("nav")!.parentElement!.classList).toContain("overflow-y-auto");
   });
 
   it("closes on Escape and returns the focus to the button", async () => {
@@ -129,6 +134,7 @@ describe("Sidebar on small screens", () => {
     await renderSidebar();
     openMenu();
 
+    expect(matchMedia).toHaveBeenCalledWith("(min-width: 48rem)");
     act(() => crossBreakpoint());
 
     await expectClosed();
@@ -142,5 +148,14 @@ describe("Sidebar on small screens", () => {
 
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/login"));
     expect(fetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+  });
+
+  it("keeps the page content from scrolling the top bar away", async () => {
+    render(<DashboardLayout>Contenido</DashboardLayout>);
+    await screen.findByRole("button", { name: "Cerrar sesión", hidden: true });
+
+    const main = screen.getByRole("main").classList;
+    expect(main).toContain("relative");
+    expect(main).toContain("overflow-y-auto");
   });
 });
