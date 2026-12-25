@@ -14,6 +14,7 @@ import { Upload } from "lucide-react";
 import {
   DEFAULT_MAPPING,
   detectColumns,
+  importSummary,
   splitCsvRows,
   toParsedRows,
   type ColumnMapping,
@@ -69,10 +70,8 @@ export function CsvImport({ onImported }: { onImported: () => void }) {
         }),
       });
 
-      const data = await res.json();
-      setResult(
-        `Importados: ${data.imported}, Omitidos: ${data.skipped}, Total: ${data.total}`
-      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setResult(importSummary(await res.json()));
       onImported();
     } catch {
       setResult("Error al importar");
