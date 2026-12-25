@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PendingBadge } from "@/components/transactions/pending-badge";
 import { useSortableData } from "@/lib/use-sortable-data";
+import { formatLocalDate } from "@/lib/monitors/dates";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/use-debounced-value";
 import {
   cn,
@@ -218,7 +219,7 @@ function ExpensesView() {
   const [isExpense, setIsExpense] = useState(true);
   const [productId, setProductId] = useState("");
   const [transactionDate, setTransactionDate] = useState(
-    new Date().toISOString().split("T")[0]
+    formatLocalDate(new Date())
   );
   const [saving, setSaving] = useState(false);
 
