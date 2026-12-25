@@ -31,6 +31,7 @@ from db.writer import (
     VanishedProductsResult,
     delete_superseded_transactions,
     finish_scraper_run,
+    last_successful_run_at,
     mark_billed_statements,
     retire_vanished_products,
     soft_delete_vanished_transactions,
@@ -3082,6 +3083,33 @@ class TestScraperRuns:
             message,
         )
         assert run["finished_at"] > run["started_at"]
+
+    def test_the_last_success_is_that_scrapers_newest_success(self, db_conn):
+        """Later runs that did not succeed, other scrapers' and other methods'
+        don't count."""
+        runs = [
+            ("web", "banchile", "2026-01-01", "success"),
+            ("web", "banchile", "2026-01-02", "success"),
+            ("web", "banchile", "2026-01-03", "partial"),
+            ("web", "banchile", "2026-01-04", "error"),
+            ("web", "banchile", "2026-01-05", "skipped"),
+            ("web", "banchile", "2026-01-06", "running"),
+            ("fintself", "banchile", "2026-01-07", "success"),
+            ("web", "santander", "2026-01-08", "success"),
+        ]
+        for method, institution, day, status in runs:
+            db_conn.execute(
+                "INSERT INTO scraper_runs (method, institution, started_at, status) "
+                "VALUES (%s, %s, %s, %s)",
+                (method, institution, f"{day}T00:00:00Z", status),
+            )
+
+        assert last_successful_run_at("web", "banchile") == datetime(2026, 1, 2, tzinfo=UTC)
+
+    def test_no_success_yet_is_none(self, db_conn):
+        start_scraper_run("web", "banchile")
+
+        assert last_successful_run_at("web", "banchile") is None
 
 
 def _usd_card(external_ref=None):

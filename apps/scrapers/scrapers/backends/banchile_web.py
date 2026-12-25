@@ -1888,6 +1888,12 @@ def _load_session_state(path: Path) -> tuple[dict | None, str]:
     return state, ""
 
 
+def cached_session_matches(rut: str) -> bool:
+    """False when the cached session is not known to be `rut`'s; True when it
+    is, or when nothing is cached."""
+    return session_account.belongs_to(_session_file(), rut)
+
+
 def _write_private(path: Path, payload: str) -> None:
     """Replace `path` with `payload`, or raise and leave it as it was.
 

@@ -114,6 +114,9 @@ services:
       # Minimum minutes between full Banco de Chile logins, which also gates
       # manual refreshes (empty = default 10).
       BANCHILE_LOGIN_COOLDOWN_MINUTES: ${BANCHILE_LOGIN_COOLDOWN_MINUTES:-}
+      # Skip its startup run when the last success is newer than this many
+      # hours (empty = default 12, 0 = never skip).
+      BANCHILE_STARTUP_MIN_AGE_HOURS: ${BANCHILE_STARTUP_MIN_AGE_HOURS:-}
       # Card statements per currency each Banco de Chile run reads (empty =
       # default 2, at most 12); raise it only for a one-off backfill.
       BANCHILE_BILLED_STATEMENTS: ${BANCHILE_BILLED_STATEMENTS:-}
