@@ -103,8 +103,8 @@ export default function InstitutionDetailPage() {
         </Link>
       </div>
 
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 basis-36 items-center gap-3">
           <InstitutionLogo slug={institution.slug} />
           <div>
             <h2 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
@@ -120,7 +120,7 @@ export default function InstitutionDetailPage() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {institution.url && (
             <a
               href={institution.url}

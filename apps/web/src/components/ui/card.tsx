@@ -28,6 +28,11 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** For a header whose `CardAction` is too wide for a phone: one column there,
+ *  with the action under the title and description. */
+const CARD_HEADER_STACKED_ON_PHONES =
+  "max-sm:has-data-[slot=card-action]:grid-cols-1 max-sm:*:data-[slot=card-action]:col-start-1 max-sm:*:data-[slot=card-action]:row-auto max-sm:*:data-[slot=card-action]:justify-self-start"
+
 function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -82,6 +87,7 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 export {
+  CARD_HEADER_STACKED_ON_PHONES,
   Card,
   CardHeader,
   CardFooter,

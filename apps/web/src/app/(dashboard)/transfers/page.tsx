@@ -463,8 +463,8 @@ export default function TransfersPage() {
               institutions={institutions}
             />
           </div>
-          <div className="flex items-end gap-3">
-            <div className="flex-1">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-48 flex-1">
               <label className="mb-1 block text-sm text-muted-foreground">
                 Descripcion
               </label>
@@ -545,7 +545,7 @@ export default function TransfersPage() {
           ) : pendingShown.length === 0 ? (
             noResults
           ) : (
-            <Table>
+            <Table aria-label="Movimientos pendientes">
               <TableHeader>
                 <TableRow>
                   <SortableTableHead
@@ -686,7 +686,7 @@ export default function TransfersPage() {
             {resolvedShown.length === 0 ? (
               noResults
             ) : (
-              <Table>
+              <Table aria-label="Movimientos resueltos">
                 <TableHeader>
                   <TableRow>
                     <SortableTableHead

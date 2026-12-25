@@ -268,7 +268,7 @@ export function TransferSuggestionsCard({
             Sin resultados para «{search.trim()}».
           </p>
         ) : (
-          <Table>
+          <Table aria-label="Movimientos sugeridos">
             <TableHeader>
               <TableRow>
                 <TableHead>Desde</TableHead>

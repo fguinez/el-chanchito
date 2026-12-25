@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Plus, Trash2 } from "lucide-react";
 import {
+  CARD_HEADER_STACKED_ON_PHONES,
   Card,
   CardAction,
   CardContent,
@@ -489,7 +490,7 @@ export function AdjustmentsCard({
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className={CARD_HEADER_STACKED_ON_PHONES}>
         <CardTitle>Variaciones</CardTitle>
         <CardDescription>
           Transacciones que este monitor ignora, como un gasto reembolsado o
