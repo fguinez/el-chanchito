@@ -46,7 +46,7 @@ describe("hasRunDetails", () => {
     ["error", "products: login failed", true],
     ["needs_sign_in", "Stub needs sign-in: run `make stub-login`.", true],
     ["partial", "transactions: 1 of 2 not written", true],
-    ["skipped", "full login skipped (allowed again in 540s)", true],
+    ["skipped", "full login skipped (wait 9 min, then refresh manually)", true],
     ["partial", null, false],
     ["success", null, false],
     ["success", "retired: 1 mercadopago savings CLP product(s) no longer listed", true],

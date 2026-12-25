@@ -772,7 +772,7 @@ class TestLoginCooldownSkip:
     Both legs raise it (a `RunSkipped`), so a run it stopped is `skipped`.
     """
 
-    SKIP = "full login skipped to avoid the bank's login throttling (allowed again in 540s)"
+    SKIP = "full login skipped to avoid the bank's login throttling (wait 9 min, then refresh manually)"
 
     def setup_method(self):
         self.scraper = BanChileScraper()

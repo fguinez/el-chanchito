@@ -1313,7 +1313,7 @@ class TestSharedSession:
         monkeypatch.setenv("BANCHILE_SESSION_FILE", str(tmp_path / ".banchile_session.json"))
         monkeypatch.delenv("BANCHILE_LOGIN_COOLDOWN_MINUTES", raising=False)
         monkeypatch.setattr(banchile_web_mod, "_last_login_attempt", time.monotonic())
-        sync_playwright = MagicMock()
+        sync_playwright = MagicMock(side_effect=AssertionError("Chromium was launched"))
         monkeypatch.setattr("playwright.sync_api.sync_playwright", sync_playwright)
 
         with pytest.raises(LoginCooldownError):

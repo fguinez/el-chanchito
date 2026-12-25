@@ -1890,7 +1890,9 @@ def _load_session_state(path: Path) -> tuple[dict | None, str]:
 
 def cached_session_matches(rut: str) -> bool:
     """False when the cached session is not known to be `rut`'s; True when it
-    is, or when nothing is cached."""
+    is, or when nothing was ever cached. The marker outlives a deleted session
+    until the next login succeeds, so a RUT change still shows after a run the
+    cooldown refused."""
     return session_account.belongs_to(_session_file(), rut)
 
 
@@ -2054,7 +2056,7 @@ def _cooldown_error(remaining: float) -> LoginCooldownError:
     # No `;`: callers join run warnings with it.
     return LoginCooldownError(
         "full login skipped to avoid the bank's login throttling "
-        f"(allowed again in {math.ceil(remaining)}s)"
+        f"(wait {math.ceil(remaining / 60)} min, then refresh manually)"
     )
 
 
@@ -2145,12 +2147,14 @@ def _authenticated_session(browser, rut: str, password: str) -> Generator:
             logger.info("BanChile session cache miss (%s)", reason)
             stage = "login"
             _discard_session(path)
-            session_account.discard(path)
             context = _new_context(browser)
             page = context.new_page()
             page.set_default_timeout(DEFAULT_TIMEOUT)
             _claim_login_attempt()
             _login(page, rut, password)
+            # Only now: until a login succeeds, the marker is what tells the
+            # startup check that the last success was another account's.
+            session_account.discard(path)
         _save_session(context, path, rut)
         reads_deadline = _read_deadline()  # the callers' read budget starts here too
         stage = "session"

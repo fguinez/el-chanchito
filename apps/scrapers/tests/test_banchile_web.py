@@ -2227,7 +2227,7 @@ class TestLoginCooldown:
         message = str(raised.value)
         assert re.fullmatch(
             r"full login skipped to avoid the bank's login throttling "
-            r"\(allowed again in 5\d\ds\)",
+            r"\(wait 9 min, then refresh manually\)",
             message,
         )
         # No `;`, which would split the message when run warnings are joined.
@@ -2358,6 +2358,28 @@ class TestStoredLoginAttempt:
 
         login.assert_called_once()
 
+    @pytest.mark.parametrize("end", ["refused", "killed-mid-login"])
+    def test_a_rut_change_still_shows_until_a_login_succeeds(self, session_file, login, end):
+        """The old session goes, but the startup check must still see that the
+        last success was another account's; a refused or killed run leaves no
+        failed run to tell it."""
+        other = "00.000.000-0"
+        _authenticate(_fake_browser(_fake_context()))
+        if end == "killed-mid-login":
+            banchile_web_mod._last_login_attempt = None
+            _attempt_file(session_file).unlink()
+            login.side_effect = KeyboardInterrupt
+
+        with (
+            pytest.raises((LoginCooldownError, KeyboardInterrupt)),
+            _authenticated_session(_fake_browser(_fake_context()), other, PASSWORD),
+        ):
+            pass
+
+        assert not session_file.exists()
+        assert not banchile_web_mod.cached_session_matches(other)
+        assert banchile_web_mod.cached_session_matches(RUT)
+
     def test_a_failed_login_blocks_a_retry_after_a_restart(self, session_file, login, monkeypatch):
         login.side_effect = BanChileWebError("Login did not reach the post-login page")
         with pytest.raises(BanChileWebError):
@@ -2387,7 +2409,7 @@ class TestStoredLoginAttempt:
         """What gates `make scrapers-once` against the service, and manual
         triggers after a restart."""
         stored_ago(60)
-        sync_playwright = MagicMock()
+        sync_playwright = MagicMock(side_effect=AssertionError("Chromium was launched"))
         monkeypatch.setattr("playwright.sync_api.sync_playwright", sync_playwright)
 
         with pytest.raises(LoginCooldownError):
@@ -2553,7 +2575,7 @@ class TestScrapeSyncSession:
         self, session_file, login, attempted_ago, monkeypatch
     ):
         attempted_ago(60)
-        sync_playwright = MagicMock()
+        sync_playwright = MagicMock(side_effect=AssertionError("Chromium was launched"))
         monkeypatch.setattr("playwright.sync_api.sync_playwright", sync_playwright)
 
         with pytest.raises(LoginCooldownError):

@@ -697,7 +697,10 @@ cache miss inside the window deletes the file and raises `LoginCooldownError`
 instead of calling `_login`, and a run that would certainly need that login (an
 attempt in the window and no session file, `login_cooldown_retry_after`) raises
 it before launching Chromium. A failed attempt counts too, since a quick retry
-is exactly what gets throttled. `LoginCooldownError` is a `RunSkipped`: the
+is exactly what gets throttled, and nothing retries by itself when the window
+ends: after a failed login and a restart inside it, the next automatic run is the
+daily job, about 24 h after that start. The message gives the minutes to wait and
+says to refresh manually. `LoginCooldownError` is a `RunSkipped`: the
 cooldown working as intended, not a bug. `BanChileScraper` logs it as one
 warning and both legs raise it, so a run it stopped is recorded as `skipped`.
 When the transactions leg was refused, the products leg raises that same
@@ -719,8 +722,9 @@ startup run skips BanChile when its last `success` run started less than
 `BANCHILE_STARTUP_MIN_AGE_HOURS` ago (default 12, `0` disables;
 `_startup_skip_reason` in `main.py`). The skip is recorded as a `skipped` run
 with its reason. A `partial` or failed run after that success makes it run (a
-skip would hide it on the dashboard), and so do a cached session of another RUT,
-an invalid value and any failure of the check. Manual refreshes, the daily job and
+skip would hide it on the dashboard), and so do an account marker of another RUT
+(it outlives its session until a login succeeds, so a RUT change shows even
+after a run the cooldown refused), an invalid value and any failure of the check. Manual refreshes, the daily job and
 `SCRAPER_MODE=once` are not affected. The daily job still counts from the process
 start, so after a skipped startup the data can reach 24 h plus that setting
 before the next scheduled run.

@@ -915,7 +915,9 @@ throttles logins. A refresh its cached session can serve goes through; one that
 would need a second login inside that window is refused, and the dashboard
 shows the minutes left instead. The window survives a restart of the service and
 also applies to `make scrapers-once`: the last login's time is kept next to the
-session file.
+session file. Failed logins count too. After correcting a wrong password, wait
+the minutes the `omitido` run shows and then press **Actualizar**: restarting
+sooner is refused, and nothing retries before the next daily run.
 
 Each Banco de Chile run reads the newest two card statements per currency. To
 backfill older billed history (and its billing status) once, run a single

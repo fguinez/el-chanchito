@@ -149,6 +149,18 @@ def test_another_accounts_success_does_not_count(writer, cached_by, runs):
     assert scraper.runs == runs
 
 
+def test_a_rut_change_the_cooldown_refused_still_runs(writer):
+    """That run was `skipped`, so the old account's success is still the last
+    outcome; its marker outlives its deleted session."""
+    writer.last.return_value = _success(1)
+    session_account.write_account(banchile_web._session_file(), OTHER_RUT)
+    scraper = _Scraper()
+
+    _start(scraper)
+
+    assert scraper.runs == 1
+
+
 def test_only_banchile_is_gated(writer):
     writer.last.return_value = _success(1)
     scraper = _Scraper("santander")
