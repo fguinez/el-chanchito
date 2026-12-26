@@ -110,10 +110,15 @@ function withCurrency(
     const literal = amountLiteral(draft[field], from);
     if (literal === null) continue;
     const value = Number(literal);
-    next[field] =
-      to === "CLP" && Number.isInteger(value)
-        ? formatClpInput(value)
-        : String(value);
+    if (to !== "CLP") {
+      next[field] = String(value);
+    } else if (Number.isInteger(value)) {
+      next[field] = formatClpInput(value);
+    } else {
+      // "1.234" dollars would read as 1234 pesos; a fourth decimal keeps the
+      // figure and makes the peso box refuse it.
+      next[field] = parsePesos(String(value)).ok ? `${value}0` : String(value);
+    }
   }
   return next;
 }
@@ -642,10 +647,12 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
   // /api/monitors/preview; 400s land on the offending field.
   useEffect(() => {
     if (loading) return;
+    // Cleared here, not when the preview answers: by then it may be the error
+    // of a save clicked meanwhile.
+    setFormError(null);
     const amountIssue = findAmountIssue(alertDraft, warningDraft, currency);
     if (amountIssue) {
       setPreview(null);
-      setFormError(null);
       // Held back like the preview: "45.00" may be on its way to "45.000".
       const timer = setTimeout(
         () => setFormError(amountIssue),
@@ -663,7 +670,6 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
       (warningDraft != null && warningExpr == null)
     ) {
       setPreview(null);
-      setFormError(null);
       return;
     }
     const body = {
@@ -693,7 +699,6 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
         const data = await res.json();
         if (res.ok) {
           setPreview({ monitor: data.monitor, evaluation: data.evaluation });
-          setFormError(null);
         } else {
           setPreview(null);
           setFormError({
