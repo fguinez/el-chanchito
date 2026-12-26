@@ -540,7 +540,44 @@ group (V058) like subcategories into their parent (`split=1` keeps codes
 apart), rows without a code form "Sin rubro" (not the "Otros" group), and the
 response adds `coverage`, the share of the expense amount with a rubro.
 Entries carry a neutral `key` (category id, group slug or code; null for the
-entry without one) in both dimensions.
+entry without one) in both dimensions. `hasRubro`, also in both, says whether
+any expense has a rubro: the "Ver por" toggle hides without it.
+
+A `rubro` filter (`lib/rubro-filter`; group slugs, codes or `none`) narrows
+this route and `GET /api/transactions` through `inRubroScope` in
+`lib/db/transactions`. It groups codes with `merchant_category_group()` like the
+rubro dimension, so the list behind a slice has every expense the slice counts.
+The list also shows what no slice counts: income, internal transfers and
+amounts without a CLP rate.
+
+The detail panels of a category (`/categories?category=`) and of a rubro
+(`/expenses/rubros?rubro=`) are one component (`SpendDetail` in
+`components/categories/CategoryDetailSheet`), scoped by `categoryId` or `rubro`.
+Both scopes keep groups with income alone, so every split adds up to the
+panel's net. Crossed entries link to Gastos with both filters, whose list and
+chart give the amount shown. The Gastos > Categorías and Rubros tabs share `SpendByMonth`.
+
+Which figure each spending view shows. All of them count pending rows and leave
+out deleted ones; all but the product page's monthly flow leave out internal
+transfers.
+
+| View | Figure | Currencies | Rows |
+|------|--------|------------|------|
+| Gastos cards | gross expenses, gross income (`clpTotals`) | CLP rows only, the others counted in a note | loaded so far, every filter, by `scheduled_month` or `from`/`to` |
+| Gastos chart | net per entry (`summarizeSpend`) | converted at the current rate | the whole scope, without the search or the filter on what it charts |
+| Product and institution card | the same; "Por mes" nets each month apart | the product's own; an institution's converted | its day window, by `transaction_date` |
+| Categorías and Rubros tabs, `/categories` | net per entry and month | converted | whole months, by `transaction_date` |
+| Inicio | net per entry | converted | month to date, by `transaction_date` |
+| Detail panels | gross expenses, gross income and their net | converted | the panel's months, by `transaction_date` |
+| Product "Flujo mensual" | gross, internal transfers included | the product's own | the newest 500 rows |
+
+A net total takes off each entry's refunds up to what that entry spent, within
+one chart or one month, and never the income of "Sin categoría" ("Sin rubro").
+So the total by category, by rubro, over a window and month by month can all
+differ, while their gross expenses agree. `spendBreakdown` in
+`lib/category-spend` is the one place that goes from a total back to its gross
+expenses; `SpendBreakdownNote` shows it on Gastos, its tabs, Inicio and the product and
+institution cards.
 
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
@@ -1804,6 +1841,43 @@ millisecond, the precision its JSON carries. On Gastos, "Cargar más" appends on
 page of 50, and an edit reloads as many rows as are on screen, in several
 requests when they are 500 or more.
 
+### Recurring charges
+
+`GET /api/recurring-charges` detects subscriptions and bills on every read;
+nothing is stored. `lib/recurring-charges-db.ts` loads about 15 months of
+transactions of cash and card products, and the pure `lib/recurring-charges.ts`
+groups them by `normalizeDescription`, product and currency.
+
+- **Series**: the whole group must be one monthly charge; else it splits into
+  clearly different amounts that explain at least 80% of it (two plans of one
+  merchant); else only an identical amount repeated four times counts (a plan
+  behind a gateway). Prices compare in `original_currency` when known. A
+  series whose amount varies also needs a steadier day, and must not be a shop,
+  restaurant, pharmacy or fuel station; beyond 10% it must look like a bill
+  (utility, telecom, insurance, rent, school or toll). Both read the rubro and
+  the name.
+- **Left out**: texts that name or count instalments, cash withdrawals, card
+  payments, and charges a refund of the same amount gave back.
+- **Missing**: claimed only when the product's data covers every day the charge
+  could have come on, up to `MISSING_MARGIN_DAYS` after the expected one.
+  Scraped rows are covered by stretches of the institution's `success` runs
+  (`partial` does not count) at most 7 days apart, because the email scrapers
+  only search the last `EMAIL_LOOKBACK_DAYS` (7 by default; a lower value would
+  leave holes this does not see, and so does a run cut at
+  `EMAIL_MAX_MESSAGES`). A stretch ends at the product's
+  `balance_as_of` when that is earlier. Rows typed or imported are covered by
+  stretches of `csv_import` rows with the same limit; a `manual` row covers
+  nothing. A charge months late leaves the list; when the product's data is also
+  over 60 days old it is `stale` and still counted. Pending, internal-transfer and hand-deleted rows are no evidence of a series
+  but do prove an arrival, and so does a movement of the same product and about
+  the same price whose name adds or drops words.
+- **Presupuesto**: items match by name, and by amount when the name matches
+  only in part. There is no stored link, so renaming an item to something
+  unrelated loses the match.
+
+`recurring-charges-accuracy.test.ts` measures precision and recall on a seeded
+set of invented histories (`RECURRING_REPORT=1` prints them per kind).
+
 ### Card billing status (V044)
 
 A credit card movement is either still "por facturar" or already billed on a
@@ -2368,7 +2442,7 @@ el-chanchito/
 │   │   │   │   │   ├── monitors/     # Monitores (list, new, [id], [id]/edit + variaciones)
 │   │   │   │   │   ├── history/      # Historial
 │   │   │   │   │   ├── institutions/ # Instituciones, [institution], [product]
-│   │   │   │   │   ├── expenses/     # Gastos + CSV import
+│   │   │   │   │   ├── expenses/     # Gastos + CSV import, by category, by rubro, recurring
 │   │   │   │   │   ├── categories/   # Categorías (categories, spend, suggestions)
 │   │   │   │   │   ├── automations/  # Automatizaciones (aliases/ redirects here)
 │   │   │   │   │   ├── budget/       # Presupuesto (fixed/ redirects here)

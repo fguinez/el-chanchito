@@ -27,6 +27,7 @@ const GETS: Record<string, unknown> = {
     ],
   },
   "/api/budget-settings": { monthlyIncome: 0 },
+  "/api/merchant-categories": { groups: [], codes: [] },
 };
 
 const posts: { url: string; amount: unknown }[] = [];

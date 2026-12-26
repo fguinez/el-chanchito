@@ -405,7 +405,8 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Monitores** | `/monitors` | Formula alerts over product values; each monitor's page (`/monitors/[id]`) charts its history and manages its monthly variaciones |
 | **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
-| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`; "Cargar más" adds 50 rows at a time until the last one), manual entry form, CSV import |
+| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`; filterable by [rubro](#transaction-rubros); "Cargar más" adds 50 rows at a time until the last one), manual entry form, CSV import |
+| **Recurrentes** | `/expenses/recurring` | Subscriptions and bills detected in your transactions, with their usual day, monthly and yearly cost, price changes and the ones that did not arrive (see [Recurring charges](#recurring-charges)) |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
 | **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location, rubro) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
@@ -1082,6 +1083,38 @@ own:
 
 Transactions whose category you cleared by hand get no suggestions.
 
+## Recurring charges
+
+**Gastos > Recurrentes** (`/expenses/recurring`) lists the subscriptions and
+bills found in the transactions of your accounts and cards. Nothing is stored
+until you add one to Presupuesto.
+
+- **What counts**: at least three charges with the same name on the same
+  product, once a month near the same day, for a steady amount. A bill whose
+  amount moves needs four (up to 10% around its usual value) or six (up to
+  about a third, only when its rubro or name shows a bill: electricity, gas,
+  water, phone, insurance, rent, school or tolls), and a steadier day. Regular shopping does not count when its
+  rubro or name shows a supermarket, restaurant, pharmacy or fuel station. It
+  prefers missing one over inventing one, so a bill that doubles in winter or
+  whose text changes every month may not appear. An instalment purchase that
+  the bank does not mark as such can.
+- **Ver los N cobros** shows the charges it was detected from; each opens its
+  transaction.
+- **Subió 12%** compares the last two prices. A service priced in another
+  currency is compared in that currency when the bank reports it.
+- **No llegó este mes** waits seven days after the usual day, and shows only if
+  complete scrapes at most a week apart (or, for an imported account, imported
+  transactions as close together) cover those days. Otherwise the row says what is not
+  known, and once the data is two months behind, the page only counts the
+  charge. A pending charge,
+  the same name on another card, or a longer or shorter version of the name for
+  about the same amount on the same product, counts as arrived. After a second month
+  without it, the charge leaves the list.
+- **Agregar a Presupuesto** opens a budget item with the name, the monthly
+  amount in pesos and the type filled in; it is saved when you press "Agregar".
+  A charge whose name matches a current item links to it instead. If only the
+  amount is the same, the row asks.
+
 ## Automations
 
 The **Automatizaciones** page (`/automations`) holds rules that fill in
@@ -1167,6 +1200,47 @@ leave it alone. If the card network reports a rubro later, that one counts and
 the assigned one shows as inactive next to it. Spend by rubro and the category
 suggestions read the same rubro, so an assigned one counts there too.
 
+On **Gastos**, the **Rubro** picker above the list keeps the transactions of
+one or more rubro groups, single codes or "Sin rubro". It combines with every
+other filter and stays in the URL (`?rubro=supermercados,5812,none`).
+
+**Ver por: Categoría | Rubro** switches the spending chart on Gastos, Inicio,
+and each product and institution page. It appears once some of the spend shown
+has a rubro; when only part of it does, a note gives the share. Clicking a rubro
+filters the Gastos list by it (on Inicio, it opens the rubro's panel). On
+Gastos, a rubro filter also narrows the category chart, and a category filter
+the rubro chart.
+
+**Gastos > Rubros** (`/expenses/rubros`) shows monthly spending by rubro group
+as stacked bars and a table, like the Categorías tab next to it. Expand a group
+to see its codes; a "Devoluciones e ingresos" line under them covers codes that
+got more back than they spent in a month. Spending without a rubro has its own
+"Sin rubro" row, last, and the header gives the share of spending that has one.
+Choosing a rubro opens its panel, the same one categories have: period, monthly
+bars, splits by code, product and institution, "Categorías en este rubro" and
+its transactions. A category's panel shows "Rubros en esta categoría" when any
+of its spending has one. Each line of those two sections opens Gastos with both
+filters and the panel's period. Rubros are a fixed list: nothing here edits them.
+
+## Why two spending totals can differ
+
+Charts and tables by category or rubro show **net** spending: a refund lowers
+its own category, down to zero at most. The Gastos and Ingresos cards are
+**gross**. When that makes a difference, a line under the charts on Inicio, Gastos
+and each product or institution says so ("Gasto neto total $130.000: $160.000 brutos menos $30.000 en devoluciones...") and
+**Ver desglose** lists gross, refunds and net per category. Also:
+
+- The cards add up the peso transactions loaded so far; the chart covers the
+  whole period and converts other currencies at the current exchange rate, not
+  the one of the purchase day.
+- Month by month, a refund only lowers the month it arrives in, down to zero. What
+  is left over is not subtracted from the total; the category's panel does
+  subtract it.
+- Income without a category (or rubro) is never subtracted, except in the panel
+  of "Sin categoría" ("Sin rubro").
+- The month picked on Gastos is the transaction's **Mes asignado**; the other
+  pages use its date.
+
 ## Transaction locations
 
 A transaction's detail panel has an **Ubicación** row. Editing it shows a place
@@ -1216,8 +1290,8 @@ days of the transfer are offered, and a row can serve one transfer at most.
 
 Linked rows are flagged as internal transfers: they stay in every list with a
 "Transferencia interna" badge but drop out of the Gastos / Ingresos / Neto
-totals on `/expenses` and the monthly Ingresos/Gastos on a product page. The
-product balance chart still counts them, since the balance really moved.
+totals on `/expenses` and every spending chart. A product page's "Flujo mensual"
+and balance chart still count them, since the balance really moved.
 Unlinking (or deleting the transfer) clears the flag.
 
 A pending transfer turns resolved by itself once every side whose product has
@@ -1346,7 +1420,7 @@ All API routes are under `/api/`:
 | PUT/DELETE | `/api/credentials/[slug]` | PUT `{ fields: { key: value } }` seals and stores some or all fields (`503` with a `reason` while the scraper service cannot confirm the active key; a retryable `409` if the key rotated twice under the request); DELETE forgets every field, or one with `?field=`. Both answer `applied` (whether the scraper service picked the change up; `null` when unreachable) |
 | GET | `/api/scrapers` | Latest run per scraper |
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
-| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents), and pages with `limit` (default 50, at most 500) and `after` (`<transactionDate>_<createdAt>_<id>` of the last row received) |
+| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId`, `rubro` (comma-separated group slugs, 4-digit codes or `none`; any of them matches) and `q` (every word in the original or the displayed description, ignoring case and accents), and pages with `limit` (default 50, at most 500) and `after` (`<transactionDate>_<createdAt>_<id>` of the last row received) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location`, `notes` (trimmed, max 2000 chars, blank or `null` clears) and `assignedMerchantCategoryCode` (a known 4-digit code, or `null` to clear; 400 when the row has a reported code or the code is unknown); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
 | POST | `/api/import` | CSV import; answers `{ imported, duplicates, skipped, total }` (rows added, already stored, invalid, received) |
@@ -1363,6 +1437,7 @@ All API routes are under `/api/`:
 | POST | `/api/categories/suggestions/apply` | `{ description, categoryId }`: categorizes (manual) the uncategorized rows with that description once; returns `{ updatedCount }` |
 | POST | `/api/categories/suggestions/dismiss` | `{ description, categoryId }`: stops suggesting that category for that normalised description |
 | GET/POST/PUT/DELETE | `/api/fixed-expenses` | Budget items CRUD (Presupuesto); `kind` is `fixed` (default), `estimated` or `savings` |
+| GET | `/api/recurring-charges` | `{ today, charges, stale }`: detected subscriptions and bills, dearest first, each with `day`, `monthly`, `yearly`, `monthlyClp`, `priceChange`, `status` (`ok`, `missing`, `unknown`), `expectedDate`, `coveredThrough`, the `occurrences` it is based on and its `budget` item; `stale` counts the ones left out because their data is months behind |
 | GET/PUT | `/api/budget-settings` | `{ monthlyIncome }`: the monthly income the budget splits (0 until saved); PUT takes a whole, non-negative CLP amount |
 | GET/POST/PUT/DELETE | `/api/transfers` | Internal transfers (POST needs distinct CLP `fromProductId` + `toProductId`); GET includes the linked `fromTransaction` / `toTransaction` (original `description` and shown `displayDescription`) |
 | PUT | `/api/transfers/[id]/links` | Set or clear the linked transactions: `{ fromTransactionId?, toTransactionId? }` (null clears, omitted keeps) |

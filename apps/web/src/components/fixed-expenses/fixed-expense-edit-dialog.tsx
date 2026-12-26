@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ClpInput } from "@/components/ui/clp-input";
@@ -25,18 +25,30 @@ import {
   type FixedExpense,
 } from "@/lib/fixed-expenses";
 
-/** Pencil button + dialog editing every field of one budget item. */
+/** A budget item not saved yet; a null amount leaves its field empty. */
+export type FixedExpenseDraft = Omit<FixedExpense, "id" | "amount"> & {
+  id?: undefined;
+  amount: number | null;
+};
+
+/** Pencil button (or `trigger`) + dialog editing every field of one budget
+ *  item. Without an id the item is new: the fields start from the draft and
+ *  nothing is stored until the form is submitted. */
 export function FixedExpenseEditDialog({
   expense,
+  trigger,
   onSaved,
 }: {
-  expense: FixedExpense;
+  expense: FixedExpense | FixedExpenseDraft;
+  trigger?: ReactNode;
   onSaved: () => void;
 }) {
+  const isNew = expense.id === undefined;
+  const initialAmount = expense.amount === null ? "" : formatClpInput(expense.amount);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(expense.name);
   const [kind, setKind] = useState<FixedExpenseKind>(expense.kind);
-  const [amount, setAmount] = useState(formatClpInput(expense.amount));
+  const [amount, setAmount] = useState(initialAmount);
   const [isShared, setIsShared] = useState(expense.isShared);
   const [sharedRatio, setSharedRatio] = useState(ratioInput(expense.sharedRatio));
   const [activeFrom, setActiveFrom] = useState(expense.activeFrom ?? "");
@@ -50,7 +62,7 @@ export function FixedExpenseEditDialog({
     // Start every opening from the expense as it is now.
     setName(expense.name);
     setKind(expense.kind);
-    setAmount(formatClpInput(expense.amount));
+    setAmount(initialAmount);
     setIsShared(expense.isShared);
     setSharedRatio(ratioInput(expense.sharedRatio));
     setActiveFrom(expense.activeFrom ?? "");
@@ -70,7 +82,7 @@ export function FixedExpenseEditDialog({
         activeFrom,
         activeTo,
       },
-      expense.amount
+      expense.amount ?? undefined
     );
     if (!parsed.ok) {
       setError(parsed.error);
@@ -81,9 +93,9 @@ export function FixedExpenseEditDialog({
     setError(null);
     try {
       const res = await fetch("/api/fixed-expenses", {
-        method: "PUT",
+        method: isNew ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: expense.id, ...parsed.body }),
+        body: JSON.stringify(isNew ? parsed.body : { id: expense.id, ...parsed.body }),
       });
       if (res.status === 404) {
         setError("Este item ya no existe; recarga la página.");
@@ -103,26 +115,30 @@ export function FixedExpenseEditDialog({
     }
   }
 
-  const idPrefix = `fixed-expense-${expense.id}`;
+  const idPrefix = `fixed-expense-${useId()}`;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <button
-          type="button"
-          aria-label="Editar"
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <Pencil className="h-4 w-4" />
-        </button>
+        {trigger ?? (
+          <button
+            type="button"
+            aria-label="Editar"
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+        )}
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Editar item del presupuesto</DialogTitle>
+          <DialogTitle>
+            {isNew ? "Agregar al presupuesto" : "Editar item del presupuesto"}
+          </DialogTitle>
           <DialogDescription>
-            Si el item dejó de existir, ponle una fecha de término en vez de
-            eliminarlo: se conserva su historia y deja de sumar al presupuesto
-            desde el día siguiente.
+            {isNew
+              ? "Revisa los datos del cobro. Nada se guarda hasta que lo agregues."
+              : "Si el item dejó de existir, ponle una fecha de término en vez de eliminarlo: se conserva su historia y deja de sumar al presupuesto desde el día siguiente."}
           </DialogDescription>
         </DialogHeader>
 
@@ -245,10 +261,14 @@ export function FixedExpenseEditDialog({
             Ambas fechas son opcionales y se incluyen en la vigencia.
           </p>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive dark:text-destructive-foreground">
+              {error}
+            </p>
+          )}
           <DialogFooter>
             <Button type="submit" disabled={saving}>
-              {saving ? "Guardando…" : "Guardar cambios"}
+              {saving ? "Guardando…" : isNew ? "Agregar" : "Guardar cambios"}
             </Button>
           </DialogFooter>
         </form>

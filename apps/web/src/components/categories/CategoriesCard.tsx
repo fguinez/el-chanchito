@@ -341,8 +341,9 @@ export function CategoriesCard({
           {plural(topLevel.length, "categoría", "categorías")}
           {subcategoryCount > 0 &&
             ` y ${plural(subcategoryCount, "subcategoría", "subcategorías")}`}
-          . Gasto en CLP sin transferencias internas; el de cada categoría
-          incluye sus subcategorías. Elige una categoría para ver su detalle.
+          . Gasto en CLP sin transferencias internas y con las devoluciones de cada
+          mes descontadas, salvo en «Sin categoría»; el de cada categoría incluye sus
+          subcategorías. Elige una categoría para ver su detalle.
           {trendsError && " No se pudieron cargar los gastos por categoría."}
         </CardDescription>
       </CardHeader>

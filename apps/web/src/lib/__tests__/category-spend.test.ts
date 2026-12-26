@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   categoryDetailHref,
-  categoryExpensesHref,
   categoryInfoFor,
   groupSpend,
   lightenColor,
@@ -13,7 +12,10 @@ import {
   NO_RUBRO_NAME,
   RUBRO_SPEND_LABELS,
   rubroCoverage,
+  rubroCoverageOfGroups,
+  rubroDetailHref,
   rubroInfoFor,
+  spendExpensesHref,
   spendKey,
   summarizeSpend,
   UNCATEGORIZED_COLOR,
@@ -331,20 +333,19 @@ describe("monthWindow", () => {
   });
 });
 
-describe("categoryExpensesHref", () => {
+describe("spendExpensesHref", () => {
   it("links a category, or none for Sin categoría", () => {
     expect(
-      categoryExpensesHref({ categoryId: FOOD, from: "2026-01-01", to: "2026-01-31" })
+      spendExpensesHref("category", FOOD, { from: "2026-01-01", to: "2026-01-31" })
     ).toBe(`/expenses?category=${FOOD}&from=2026-01-01&to=2026-01-31`);
     expect(
-      categoryExpensesHref({ categoryId: null, from: "2026-01-01", to: "2026-01-31" })
+      spendExpensesHref("category", null, { from: "2026-01-01", to: "2026-01-31" })
     ).toBe("/expenses?category=none&from=2026-01-01&to=2026-01-31");
   });
 
   it("carries a search when set", () => {
     expect(
-      categoryExpensesHref({
-        categoryId: FOOD,
+      spendExpensesHref("category", FOOD, {
         from: "2026-01-01",
         to: "2026-01-31",
         q: " café de prueba ",
@@ -353,7 +354,7 @@ describe("categoryExpensesHref", () => {
       `/expenses?category=${FOOD}&from=2026-01-01&to=2026-01-31&q=caf%C3%A9+de+prueba`
     );
     expect(
-      categoryExpensesHref({ categoryId: FOOD, from: "2026-01-01", to: "2026-01-31", q: "  " })
+      spendExpensesHref("category", FOOD, { from: "2026-01-01", to: "2026-01-31", q: "  " })
     ).toBe(`/expenses?category=${FOOD}&from=2026-01-01&to=2026-01-31`);
   });
 });
@@ -432,6 +433,37 @@ describe("categoryDetailHref", () => {
   it("opens a category, or none for uncategorized", () => {
     expect(categoryDetailHref(FOOD)).toBe(`/categories?category=${FOOD}`);
     expect(categoryDetailHref(null)).toBe("/categories?category=none");
+  });
+});
+
+describe("rubroDetailHref", () => {
+  it("opens a rubro over a period, or none for Sin rubro", () => {
+    expect(rubroDetailHref("5812", "3m")).toBe("/expenses/rubros?rubro=5812&period=3m");
+    expect(rubroDetailHref(null)).toBe("/expenses/rubros?rubro=none");
+  });
+});
+
+describe("rubroCoverageOfGroups", () => {
+  it("covers only the months given, gross of refunds", () => {
+    const months = groupSpend(
+      [
+        row({ key: "supermercados", amount: -1_000_000, month: "2026-01" }),
+        row({ key: null, amount: -1_000_000, month: "2026-02" }),
+        row({ key: null, amount: 1_000_000, month: "2026-02" }),
+        row({ key: "supermercados", amount: -3_000_000, month: "2026-02" }),
+        row({ key: "supermercados", amount: 1_000_000, month: "2026-02" }),
+      ],
+      new Map(),
+      "month",
+      undefined,
+      { labels: RUBRO_SPEND_LABELS }
+    );
+    expect(rubroCoverageOfGroups(months.slice(1))).toEqual({
+      expenses: 4_000_000,
+      withRubro: 3_000_000,
+      percent: 75,
+    });
+    expect(rubroCoverageOfGroups([]).percent).toBeNull();
   });
 });
 
