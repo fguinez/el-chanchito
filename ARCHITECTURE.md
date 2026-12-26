@@ -1804,6 +1804,43 @@ millisecond, the precision its JSON carries. On Gastos, "Cargar más" appends on
 page of 50, and an edit reloads as many rows as are on screen, in several
 requests when they are 500 or more.
 
+### Recurring charges
+
+`GET /api/recurring-charges` detects subscriptions and bills on every read;
+nothing is stored. `lib/recurring-charges-db.ts` loads about 15 months of
+transactions of cash and card products, and the pure `lib/recurring-charges.ts`
+groups them by `normalizeDescription`, product and currency.
+
+- **Series**: the whole group must be one monthly charge; else it splits into
+  clearly different amounts that explain at least 80% of it (two plans of one
+  merchant); else only an identical amount repeated four times counts (a plan
+  behind a gateway). Prices compare in `original_currency` when known. A
+  series whose amount varies also needs a steadier day, and must not be a shop,
+  restaurant, pharmacy or fuel station; beyond 10% it must look like a bill
+  (utility, telecom, insurance, rent, school or toll). Both read the rubro and
+  the name.
+- **Left out**: texts that name or count instalments, cash withdrawals, card
+  payments, and charges a refund of the same amount gave back.
+- **Missing**: claimed only when the product's data covers every day the charge
+  could have come on, up to `MISSING_MARGIN_DAYS` after the expected one.
+  Scraped rows are covered by stretches of the institution's `success` runs
+  (`partial` does not count) at most 7 days apart, because the email scrapers
+  only search the last `EMAIL_LOOKBACK_DAYS` (7 by default; a lower value would
+  leave holes this does not see, and so does a run cut at
+  `EMAIL_MAX_MESSAGES`). A stretch ends at the product's
+  `balance_as_of` when that is earlier. Rows typed or imported are covered by
+  stretches of `csv_import` rows with the same limit; a `manual` row covers
+  nothing. A charge months late leaves the list; when the product's data is also
+  over 60 days old it is `stale` and still counted. Pending, internal-transfer and hand-deleted rows are no evidence of a series
+  but do prove an arrival, and so does a movement of the same product and about
+  the same price whose name adds or drops words.
+- **Presupuesto**: items match by name, and by amount when the name matches
+  only in part. There is no stored link, so renaming an item to something
+  unrelated loses the match.
+
+`recurring-charges-accuracy.test.ts` measures precision and recall on a seeded
+set of invented histories (`RECURRING_REPORT=1` prints them per kind).
+
 ### Card billing status (V044)
 
 A credit card movement is either still "por facturar" or already billed on a
@@ -2320,7 +2357,7 @@ el-chanchito/
 │   │   │   │   │   ├── monitors/     # Monitores (list, new, [id], [id]/edit + variaciones)
 │   │   │   │   │   ├── history/      # Historial
 │   │   │   │   │   ├── institutions/ # Instituciones, [institution], [product]
-│   │   │   │   │   ├── expenses/     # Gastos + CSV import
+│   │   │   │   │   ├── expenses/     # Gastos + CSV import, by category, by rubro, recurring
 │   │   │   │   │   ├── categories/   # Categorías (categories, spend, suggestions)
 │   │   │   │   │   ├── automations/  # Automatizaciones (aliases/ redirects here)
 │   │   │   │   │   ├── budget/       # Presupuesto (fixed/ redirects here)
