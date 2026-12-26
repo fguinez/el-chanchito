@@ -413,6 +413,9 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Instituciones** | `/institutions` | Every institution and its products with balances; edit institutions, accounts and products from their detail pages |
 | **Configuracion** | `/settings` | Budget parameters, income split calculator, monthly reset |
 
+On screens narrower than 768 px the page list moves behind the menu button in the
+top bar.
+
 ## Daily Workflow
 
 1. Open the dashboard at `http://localhost:3000`
