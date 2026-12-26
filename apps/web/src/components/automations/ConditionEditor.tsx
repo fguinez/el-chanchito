@@ -4,7 +4,7 @@
 // that field takes. Edits a ConditionDraft (lib/automations/form), so a
 // half-typed number never throws; the schema checks it on save and preview.
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { MapPin, Trash2, X } from "lucide-react";
 import { KIND_INFO, PRODUCT_KINDS } from "@chanchito/product-model";
 import { Button } from "@/components/ui/button";
@@ -47,12 +47,11 @@ import {
   groupSlugOf,
   groupToken,
   merchantCategoryGroupOf,
-  rubroSplitNote,
-  wholeGroupText,
 } from "@/lib/merchant-category";
 import { cn } from "@/lib/utils";
-import { MultiSelect, type MultiOption, type MultiTree } from "./MultiSelect";
+import { MultiSelect, type MultiOption } from "./MultiSelect";
 import type { AutomationOptions } from "./shared";
+import { useRubroTree } from "./use-rubro-tree";
 
 const KIND_OPTIONS: MultiOption[] = PRODUCT_KINDS.map((kind) => ({
   value: kind,
@@ -763,38 +762,10 @@ function MerchantCategoryCondition({
   options: AutomationOptions;
 }) {
   const [code, setCode] = useState("");
-  const { merchantCategories, merchantCategoryGroups } = options;
-  const groupOf = useMemo(
-    () => new Map(merchantCategories.map((m) => [m.code, m.groupSlug])),
-    [merchantCategories]
-  );
-  const tree = useMemo(
-    (): MultiTree => ({
-      groups: merchantCategoryGroups.map((g) => ({
-        value: groupToken(g.slug),
-        label: g.name,
-        chip: wholeGroupText(g.name),
-        // Hand codes the group reaches through a fallback (viajes, otros).
-        covers: (v) => merchantCategoryGroupOf(v, groupOf) === g.slug,
-      })),
-      splitNote: (g) => rubroSplitNote(groupSlugOf(g.value) ?? "", g.label),
-    }),
-    [merchantCategoryGroups, groupOf]
-  );
-  const choices = useMemo((): MultiOption[] => {
-    const names = new Map(merchantCategoryGroups.map((g) => [g.slug, g.name]));
-    const rank = new Map(merchantCategoryGroups.map((g, i) => [g.slug, i]));
-    const byGroup = [...merchantCategories].sort(
-      (a, b) =>
-        (rank.get(a.groupSlug) ?? rank.size) - (rank.get(b.groupSlug) ?? rank.size) ||
-        a.code.localeCompare(b.code)
-    );
-    return byGroup.map((m) => ({
-      value: m.code,
-      label: `${m.code} · ${m.label}`,
-      group: names.get(m.groupSlug),
-    }));
-  }, [merchantCategories, merchantCategoryGroups]);
+  const { tree, choices, groupOf } = useRubroTree({
+    codes: options.merchantCategories,
+    groups: options.merchantCategoryGroups,
+  });
   // Codes added by hand stay listed (as their digits) so they can be unticked.
   const handCodes: MultiOption[] = draft.values
     .filter((v) => groupSlugOf(v) === null && !groupOf.has(v))

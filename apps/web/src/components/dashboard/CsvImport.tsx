@@ -135,7 +135,7 @@ export function CsvImport({ onImported }: { onImported: () => void }) {
                           [field]: parseInt(e.target.value),
                         }))
                       }
-                      className="rounded border bg-background px-2 py-1 text-sm"
+                      className="rounded border border-input bg-background px-2 py-1 text-sm"
                     >
                       {headers.map((h, i) => (
                         <option key={i} value={i}>

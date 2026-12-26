@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Card,
@@ -14,6 +14,7 @@ import {
   InteractiveChart,
   useTimeSeriesChart,
 } from "@/components/charts/interactive-chart";
+import { WealthChangesCard } from "@/components/wealth/wealth-changes-card";
 import { TimeRangeControl } from "@/components/charts/time-range-control";
 import { dayStartMs } from "@/components/charts/x-axis-range";
 import {
@@ -120,6 +121,11 @@ export default function HistoryPage() {
     Deuda: s.deuda,
     Ahorro: s.ahorro,
   }));
+
+  const computedPoints = useMemo(
+    () => snapshots.filter((s) => s.source === "computed"),
+    [snapshots]
+  );
 
   const latest = snapshots[snapshots.length - 1];
 
@@ -261,6 +267,8 @@ export default function HistoryPage() {
           </CardContent>
         </Card>
       )}
+
+      <WealthChangesCard points={computedPoints} onOutdated={loadSnapshots} />
 
       {/* Where the series comes from */}
       <Card>

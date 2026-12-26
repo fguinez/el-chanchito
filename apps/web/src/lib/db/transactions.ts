@@ -1,5 +1,6 @@
-import { and, desc, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { rubroFilterParts } from "@/lib/rubro-filter";
 import { searchTokens } from "@/lib/transaction-search";
 import type { TransactionPosition } from "@/lib/transactions-page";
 import { categories, transactions } from "./schema";
@@ -22,6 +23,23 @@ export function inCategoryScope(categoryId: string): SQL {
 export const effectiveMerchantCategoryCode = sql<
   string | null
 >`transaction_merchant_category(${transactions})`;
+
+/** The rubro group slug of the effective rubro (V058); null without one. */
+export const effectiveMerchantCategoryGroup = sql<
+  string | null
+>`merchant_category_group(${effectiveMerchantCategoryCode})`;
+
+/** The rows a `rubro` filter keeps (see lib/rubro-filter): those whose
+ *  effective rubro is one of its codes or in one of its groups, or, for
+ *  NO_RUBRO_PARAM, those without one. */
+export function inRubroScope(values: readonly string[]): SQL | undefined {
+  const { none, codes, groups } = rubroFilterParts(values);
+  return or(
+    none ? isNull(effectiveMerchantCategoryCode) : undefined,
+    codes.length > 0 ? inArray(effectiveMerchantCategoryCode, codes) : undefined,
+    groups.length > 0 ? inArray(effectiveMerchantCategoryGroup, groups) : undefined
+  );
+}
 
 /** How many of a product's newest movements its page lists. A credit card's
  *  billing cycle reads the statement dates of these same rows, so whatever

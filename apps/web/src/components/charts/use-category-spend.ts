@@ -18,6 +18,9 @@ const isSpend = (body: CategorySpendResponse) =>
  * With `keepPrevious`, a new query keeps the last figures as `data` (with
  * `stale` set) until its own arrive, so a chart can animate from the old
  * shape to the new one instead of remounting.
+ *
+ * `refreshing` says the figures are from before the last `refreshKey` bump, for
+ * a caller that compares two requests.
  */
 export function useCategorySpend(
   query: string,

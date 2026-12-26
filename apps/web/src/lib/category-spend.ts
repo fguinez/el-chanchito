@@ -16,9 +16,11 @@
 // every counted row of the part, so a category that nets to income is missing
 // from `categories` but still in its part's flows: a request scoped to one
 // `categoryId` reads that category's flows there, whatever their sign.
+// `netIncome` names those missing categories, and spendBreakdown is the one
+// place that takes a chart's total back to its gross expenses.
 // Product and institution groups with no spend are left out unless
-// `keepIncomeGroups` is set (the route sets it for a `categoryId` scope), in
-// which case a group with income alone stays.
+// `keepIncomeGroups` is set (the route sets it for a `categoryId` or `rubro`
+// scope), in which case a group with income alone stays.
 //
 // Subcategories (V046): a subcategory's rows count toward its parent, so the
 // route rolls them up (rollUpToParents) before summarizing and every chart
@@ -98,6 +100,8 @@ export interface SpendRow {
   productId: string;
   institutionSlug: string;
   isInternalTransfer?: boolean;
+  /** Converted from another currency into the scope's. */
+  converted?: boolean;
 }
 
 export interface SpendCategoryInfo {
@@ -228,6 +232,14 @@ export interface RubroCoverage {
   percent: number | null;
 }
 
+function coverageOf(expenses: number, withRubro: number): RubroCoverage {
+  return {
+    expenses,
+    withRubro,
+    percent: expenses > 0 ? (withRubro / expenses) * 100 : null,
+  };
+}
+
 /** Coverage of `rows` keyed by rubro (a null key has none). */
 export function rubroCoverage(rows: readonly SpendRow[]): RubroCoverage {
   let expenses = 0;
@@ -237,11 +249,21 @@ export function rubroCoverage(rows: readonly SpendRow[]): RubroCoverage {
     expenses -= row.amount;
     if (row.key != null) withRubro -= row.amount;
   }
-  return {
-    expenses,
-    withRubro,
-    percent: expenses > 0 ? (withRubro / expenses) * 100 : null,
-  };
+  return coverageOf(expenses, withRubro);
+}
+
+/** Coverage of some groups of a rubro response, such as the months shown out
+ *  of a longer window. */
+export function rubroCoverageOfGroups(
+  groups: readonly CategorySpendGroup[]
+): RubroCoverage {
+  let expenses = 0;
+  let without = 0;
+  for (const group of groups) {
+    expenses += group.expenses;
+    without += group.categories.find((c) => c.key === null)?.expenses ?? 0;
+  }
+  return coverageOf(expenses, expenses - without);
 }
 
 /** Gross flows of a set of counted rows, in the scope's currency. */
@@ -254,12 +276,16 @@ export interface SpendFlows {
   net: number;
 }
 
-export interface CategorySpend extends SpendFlows {
+/** One entry's flows, by category or rubro. */
+export interface SpendEntry extends SpendFlows {
   /** The dimension's key: a category id, or a rubro group slug or code; null
    *  for "Sin categoría" ("Sin rubro"). */
   key: string | null;
   name: string;
   color: string;
+}
+
+export interface CategorySpend extends SpendEntry {
   /** Positive spend in the scope's currency. */
   amount: number;
   /** Share of the scope's total, 0 to 100. */
@@ -271,6 +297,11 @@ export interface CategorySpendSummary extends SpendFlows {
   total: number;
   /** Largest first; "Sin categoría" always last. */
   categories: CategorySpend[];
+  /** The entries missing from `categories` because their income covers their
+   *  expenses, by name; never "Sin categoría". Absent when there are none. */
+  netIncome?: SpendEntry[];
+  /** The part of `expenses` converted from other currencies; absent when none. */
+  convertedExpenses?: number;
 }
 
 export interface CategorySpendGroup extends CategorySpendSummary {
@@ -295,6 +326,9 @@ export interface CategorySpendResponse extends CategorySpendSummary {
    *  dimension's entry (with its color, for "category" groups: by category,
    *  or by rubro group or code with the rubro dimension). */
   groups?: (CategorySpendGroup & { label: string; color?: string })[];
+  /** Whether any expense has a rubro, so the rubro dimension has something to
+   *  show. */
+  hasRubro: boolean;
   /** Only with the rubro dimension. */
   coverage?: RubroCoverage;
   /** Expense rows (amount < 0) left out because their currency has no CLP
@@ -319,6 +353,7 @@ export function summarizeSpend(
   const gross = new Map<string, { expenses: number; income: number }>();
   let expenses = 0;
   let income = 0;
+  let convertedExpenses = 0;
   for (const row of rows) {
     if (!countsTowardFlow(row)) continue;
     const key = row.key ?? "";
@@ -326,6 +361,7 @@ export function summarizeSpend(
     if (row.amount < 0) {
       entry.expenses -= row.amount;
       expenses -= row.amount;
+      if (row.converted) convertedExpenses -= row.amount;
     } else {
       entry.income += row.amount;
       income += row.amount;
@@ -334,6 +370,7 @@ export function summarizeSpend(
   }
 
   const ranked: Omit<CategorySpend, "percent">[] = [];
+  const netIncome: SpendEntry[] = [];
   let uncategorized: Omit<CategorySpend, "percent"> | null = null;
   for (const [key, entry] of gross) {
     const flows = flowsOf(entry.expenses, entry.income);
@@ -349,16 +386,17 @@ export function summarizeSpend(
       }
       continue;
     }
-    if (!(flows.net > 0)) continue;
     const info = categoryInfo.get(key);
-    ranked.push({
+    const named = {
       key,
       name: info?.name ?? labels.unknownName,
       color: info?.color ?? DEFAULT_CATEGORY_COLOR,
-      amount: flows.net,
       ...flows,
-    });
+    };
+    if (flows.net > 0) ranked.push({ ...named, amount: flows.net });
+    else netIncome.push(named);
   }
+  netIncome.sort((a, b) => a.name.localeCompare(b.name, "es"));
   ranked.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "es"));
   if (uncategorized) ranked.push(uncategorized);
 
@@ -370,6 +408,122 @@ export function summarizeSpend(
       ...c,
       percent: total > 0 ? (c.amount / total) * 100 : 0,
     })),
+    ...(netIncome.length > 0 && { netIncome }),
+    ...(convertedExpenses > 0 && { convertedExpenses }),
+  };
+}
+
+/** At or below this, a difference between two sums is float noise. */
+export const SPEND_NOISE = 1e-6;
+
+/** Whether a summary's total has refunds taken off its gross expenses. */
+export function isNetOfRefunds({
+  expenses,
+  total,
+}: Pick<CategorySpendSummary, "expenses" | "total">): boolean {
+  return expenses - total > SPEND_NOISE;
+}
+
+/** In place of "Sin gastos" when there were expenses and refunds cover them. */
+export const REFUNDED_MESSAGE = "Las devoluciones cubren todos los gastos de este período.";
+
+/** One entry of a breakdown: expenses - refunds = total. */
+export interface SpendBreakdownEntry {
+  key: string | null;
+  name: string;
+  color: string;
+  expenses: number;
+  refunds: number;
+  total: number;
+}
+
+export interface SpendBreakdown {
+  /** Gross expenses. */
+  expenses: number;
+  /** Income taken off those expenses, never more than its own entry (and
+   *  part) spent. */
+  refunds: number;
+  /** What the chart or table totals: expenses - refunds. */
+  total: number;
+  /** Largest total first; "Sin categoría" always last. */
+  entries: SpendBreakdownEntry[];
+  /** Income beyond its own part's expenses, of entries that spend in another
+   *  part: a refund in a later month than its purchase. Not in `refunds`. */
+  carried: number;
+  /** Income of the rows without a key, which no total subtracts. */
+  unassignedIncome: number;
+  /** The part of `expenses` converted from other currencies. */
+  convertedExpenses: number;
+}
+
+/**
+ * Why a total is lower than its gross expenses, over the summaries it adds up:
+ * one for a donut, one per month for the bars and the month table. Each entry
+ * is netted within its own part, as summarizeSpend does.
+ */
+export function spendBreakdown(
+  parts: readonly CategorySpendSummary[]
+): SpendBreakdown {
+  const entries = new Map<string, SpendBreakdownEntry & { surplus: number }>();
+  let unassignedIncome = 0;
+  let convertedExpenses = 0;
+  const add = (entry: SpendEntry, total: number, surplus: number) => {
+    const key = spendKey(entry.key);
+    const { name, color } = entry;
+    const seen = entries.get(key) ?? {
+      key: entry.key,
+      name,
+      color,
+      expenses: 0,
+      refunds: 0,
+      total: 0,
+      surplus: 0,
+    };
+    seen.expenses += entry.expenses;
+    seen.refunds += entry.expenses - total;
+    seen.total += total;
+    seen.surplus += surplus;
+    entries.set(key, seen);
+  };
+  for (const part of parts) {
+    convertedExpenses += part.convertedExpenses ?? 0;
+    let keyedIncome = 0;
+    for (const c of part.categories) {
+      add(c, c.amount, 0);
+      if (c.key !== null) keyedIncome += c.income;
+    }
+    for (const entry of part.netIncome ?? []) {
+      add(entry, 0, -entry.net);
+      keyedIncome += entry.income;
+    }
+    unassignedIncome += part.income - keyedIncome;
+  }
+  const all = [...entries.values()];
+  const sum = (field: "expenses" | "refunds" | "total") =>
+    all.reduce((s, e) => s + e[field], 0);
+  return {
+    expenses: sum("expenses"),
+    refunds: sum("refunds"),
+    total: sum("total"),
+    entries: all
+      .filter((e) => e.expenses > 0)
+      .map(({ key, name, color, expenses, refunds, total }) => ({
+        key,
+        name,
+        color,
+        expenses,
+        refunds,
+        total,
+      }))
+      .sort(
+        (a, b) =>
+          Number(a.key === null) - Number(b.key === null) ||
+          b.total - a.total ||
+          a.name.localeCompare(b.name, "es")
+      ),
+    carried: all.reduce((s, e) => s + (e.total > 0 ? e.surplus : 0), 0),
+    unassignedIncome,
+    convertedExpenses,
   };
 }
 
@@ -447,29 +601,29 @@ export function monthWindow(month: string): { from: string; to: string } {
   return { from: `${month}-01`, to: `${month}-${String(lastDay).padStart(2, "0")}` };
 }
 
-/** The Gastos page filtered to one category (null = "Sin categoría") over a
- *  day window, optionally within one product or institution and with a
- *  description search (see lib/expenses-filters for how the page reads it). */
-export function categoryExpensesHref({
-  categoryId,
-  from,
-  to,
-  productId,
-  institution,
-  q,
-}: {
-  categoryId: string | null;
+/** A Gastos link's day window, optionally within one product or institution
+ *  and with a description search. */
+interface ExpensesScope {
   from: string;
   to: string;
   productId?: string;
   institution?: string;
   q?: string;
-}): string {
-  const params = new URLSearchParams({
-    category: categoryId ?? UNCATEGORIZED_PARAM,
-    from,
-    to,
-  });
+  /** Also filters by an entry of the other dimension. */
+  within?: { dimension: SpendDimension; key: string | null };
+}
+
+/** The Gastos page filtered to one entry of a spend chart, by its `key` (null =
+ *  "Sin categoría" or "Sin rubro"), over a scope, and charting the same
+ *  dimension (see lib/expenses-filters for how the page reads it). */
+export function spendExpensesHref(
+  dimension: SpendDimension,
+  key: string | null,
+  { from, to, productId, institution, q, within }: ExpensesScope
+): string {
+  const params = new URLSearchParams({ [dimension]: spendKey(key), from, to });
+  if (within) params.set(within.dimension, spendKey(within.key));
+  if (dimension === "rubro") params.set("by", dimension);
   if (productId) params.set("product", productId);
   if (institution) params.set("institution", institution);
   if (q?.trim()) params.set("q", q.trim());
@@ -491,4 +645,16 @@ export function categoryDetailHref(categoryId: string | null, period?: string): 
   });
   if (period) params.set(PERIOD_PARAM, period);
   return `/categories?${params}`;
+}
+
+/** Query param holding the rubro open in the Rubros detail panel: a group
+ *  slug, a merchant category code, or UNCATEGORIZED_PARAM for "Sin rubro". */
+export const RUBRO_PARAM = "rubro";
+
+/** The Gastos > Rubros page with one rubro's detail panel open, optionally
+ *  over a given period. */
+export function rubroDetailHref(rubro: string | null, period?: string): string {
+  const params = new URLSearchParams({ [RUBRO_PARAM]: spendKey(rubro) });
+  if (period) params.set(PERIOD_PARAM, period);
+  return `/expenses/rubros?${params}`;
 }

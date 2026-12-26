@@ -540,7 +540,44 @@ group (V058) like subcategories into their parent (`split=1` keeps codes
 apart), rows without a code form "Sin rubro" (not the "Otros" group), and the
 response adds `coverage`, the share of the expense amount with a rubro.
 Entries carry a neutral `key` (category id, group slug or code; null for the
-entry without one) in both dimensions.
+entry without one) in both dimensions. `hasRubro`, also in both, says whether
+any expense has a rubro: the "Ver por" toggle hides without it.
+
+A `rubro` filter (`lib/rubro-filter`; group slugs, codes or `none`) narrows
+this route and `GET /api/transactions` through `inRubroScope` in
+`lib/db/transactions`. It groups codes with `merchant_category_group()` like the
+rubro dimension, so the list behind a slice has every expense the slice counts.
+The list also shows what no slice counts: income, internal transfers and
+amounts without a CLP rate.
+
+The detail panels of a category (`/categories?category=`) and of a rubro
+(`/expenses/rubros?rubro=`) are one component (`SpendDetail` in
+`components/categories/CategoryDetailSheet`), scoped by `categoryId` or `rubro`.
+Both scopes keep groups with income alone, so every split adds up to the
+panel's net. Crossed entries link to Gastos with both filters, whose list and
+chart give the amount shown. The Gastos > Categorías and Rubros tabs share `SpendByMonth`.
+
+Which figure each spending view shows. All of them count pending rows and leave
+out deleted ones; all but the product page's monthly flow leave out internal
+transfers.
+
+| View | Figure | Currencies | Rows |
+|------|--------|------------|------|
+| Gastos cards | gross expenses, gross income (`clpTotals`) | CLP rows only, the others counted in a note | loaded so far, every filter, by `scheduled_month` or `from`/`to` |
+| Gastos chart | net per entry (`summarizeSpend`) | converted at the current rate | the whole scope, without the search or the filter on what it charts |
+| Product and institution card | the same; "Por mes" nets each month apart | the product's own; an institution's converted | its day window, by `transaction_date` |
+| Categorías and Rubros tabs, `/categories` | net per entry and month | converted | whole months, by `transaction_date` |
+| Inicio | net per entry | converted | month to date, by `transaction_date` |
+| Detail panels | gross expenses, gross income and their net | converted | the panel's months, by `transaction_date` |
+| Product "Flujo mensual" | gross, internal transfers included | the product's own | the newest 500 rows |
+
+A net total takes off each entry's refunds up to what that entry spent, within
+one chart or one month, and never the income of "Sin categoría" ("Sin rubro").
+So the total by category, by rubro, over a window and month by month can all
+differ, while their gross expenses agree. `spendBreakdown` in
+`lib/category-spend` is the one place that goes from a total back to its gross
+expenses; `SpendBreakdownNote` shows it on Gastos, its tabs, Inicio and the product and
+institution cards.
 
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
@@ -1397,6 +1434,41 @@ dates) never count as observations, so deleting the last legacy row and
 posting it again still works. The informational Fintual column sums the CLP
 goals only; Fintual's USD stock products count in patrimonio alone.
 
+**Wealth changes** (`web/src/lib/wealth-changes.ts`, served by
+`/api/wealth/changes?from&to`): what moved net worth between two dates, one row
+per product. It walks the same days (`computedDays`) and values each product
+with the same function (`productClp`) as the series, and `apportion` rounds the
+rows so they add up exactly to the difference between the two points. A date
+without a point reads the latest one before it.
+
+- **Sign:** a row is its effect on net worth, so paying a debt is positive.
+- **Range:** it starts at the first computed point. Legacy totals have no
+  products behind them, so an earlier `from` answers `400` with a `reason`
+  (`legacy_totals`, `before_first_record`, `no_history`) and `supportedFrom`.
+- **`started`:** a product first observed inside the period. Its whole value
+  enters the total, but the first balance (`startedWith`) is neither a gain nor a
+  loss; the card shows what it moved after that apart. `debt_reported` and
+  `debt_unreported` are the same idea for a card whose debt the institution
+  reported on only one of the dates (the series counts an unreported debt as 0).
+- **`split`:** contributions and returns of an `investment` or `stock`. It is
+  null unless every observation in the period reports `deposited` and a `profit`
+  equal to value minus `deposited`. An `investment` is split only for
+  `NET_DEPOSIT_INSTITUTIONS` (Fintual), and never once `deposited` goes down:
+  other sources may lower it by a withdrawal's share of the cost instead of the
+  amount, which a later deposit would hide. A stock is not split when units and
+  money do not move together, or when the price paid is over 10% outside the
+  share prices observed around it (shares transferred, a merger). Two limits: a
+  transfer small enough to stay within that 10% counts as a return, and an
+  institution that does not update the value and `deposited` together, but
+  reports a matching `profit`, turns a deposit into a return or a loss in a
+  period that starts or ends between the two updates.
+- **Closed and stale:** snapshots are only stored on change, so
+  `products.balance_as_of` tells a balance that stopped being read
+  (`lastCheckedOn`) from one that did not move. It only holds the last check, so
+  a gap in the past that later scrapes covered does not show.
+- **Rates:** both dates use today's rates, like the series, so currency moves do
+  not show, and neither do crypto prices (a coin's balance is its units).
+
 Each institution scraper implements:
 
 ```python
@@ -1803,6 +1875,43 @@ own fields by `lib/transactions-page.ts`; `created_at` is compared cut to the
 millisecond, the precision its JSON carries. On Gastos, "Cargar más" appends one
 page of 50, and an edit reloads as many rows as are on screen, in several
 requests when they are 500 or more.
+
+### Recurring charges
+
+`GET /api/recurring-charges` detects subscriptions and bills on every read;
+nothing is stored. `lib/recurring-charges-db.ts` loads about 15 months of
+transactions of cash and card products, and the pure `lib/recurring-charges.ts`
+groups them by `normalizeDescription`, product and currency.
+
+- **Series**: the whole group must be one monthly charge; else it splits into
+  clearly different amounts that explain at least 80% of it (two plans of one
+  merchant); else only an identical amount repeated four times counts (a plan
+  behind a gateway). Prices compare in `original_currency` when known. A
+  series whose amount varies also needs a steadier day, and must not be a shop,
+  restaurant, pharmacy or fuel station; beyond 10% it must look like a bill
+  (utility, telecom, insurance, rent, school or toll). Both read the rubro and
+  the name.
+- **Left out**: texts that name or count instalments, cash withdrawals, card
+  payments, and charges a refund of the same amount gave back.
+- **Missing**: claimed only when the product's data covers every day the charge
+  could have come on, up to `MISSING_MARGIN_DAYS` after the expected one.
+  Scraped rows are covered by stretches of the institution's `success` runs
+  (`partial` does not count) at most 7 days apart, because the email scrapers
+  only search the last `EMAIL_LOOKBACK_DAYS` (7 by default; a lower value would
+  leave holes this does not see, and so does a run cut at
+  `EMAIL_MAX_MESSAGES`). A stretch ends at the product's
+  `balance_as_of` when that is earlier. Rows typed or imported are covered by
+  stretches of `csv_import` rows with the same limit; a `manual` row covers
+  nothing. A charge months late leaves the list; when the product's data is also
+  over 60 days old it is `stale` and still counted. Pending, internal-transfer and hand-deleted rows are no evidence of a series
+  but do prove an arrival, and so does a movement of the same product and about
+  the same price whose name adds or drops words.
+- **Presupuesto**: items match by name, and by amount when the name matches
+  only in part. There is no stored link, so renaming an item to something
+  unrelated loses the match.
+
+`recurring-charges-accuracy.test.ts` measures precision and recall on a seeded
+set of invented histories (`RECURRING_REPORT=1` prints them per kind).
 
 ### Card billing status (V044)
 
@@ -2275,6 +2384,34 @@ their complexity once a second person actually uses an instance. Until then the
 shared secret is the whole model, and the `users` table stays unused by the web
 app.
 
+## Dashboard theme
+
+`lib/theme.ts` owns the theme. `themeScript` runs inline in `<head>`, before the
+first paint, so no page shows the wrong theme while loading. It reads the choice
+(`light`, `dark` or `system`) from `localStorage` and sets `data-theme` and the
+`dark` class on `<html>` plus the browser's `theme-color`. It then follows the
+system, other tabs and the switch in the sidebar. With nothing stored the theme
+is `DEFAULT_THEME`.
+
+The colors live in `app/globals.css`, and `theme-contrast.test.ts` fails when a
+pair it lists drops below WCAG AA: 4.5:1 for text, 3:1 for focus rings, icons and
+the light theme's field borders (dark's are fainter). It does not know a chart's
+series colors, nor pairs that only a component makes. Besides the tokens, it:
+
+- keeps the Tailwind text shades red-600, green-600, green-700, amber-600,
+  violet-600 and blue-600 readable in each theme, so they need no `dark:`
+  variant. Any other shade from 600 up needs one. A solid fill that must
+  keep its exact color, such as a chart's legend, uses the hex value.
+- restyles the text of recharts' legend and default tooltip, plus its axes, grid
+  and tooltip box in dark, so a chart needs no theme code of its own. A series
+  color needs 3:1 against both backgrounds.
+
+Fading gray text with `opacity` breaks that contrast in light, where the grays
+have no margin left. An inactive or resolved row or card uses
+`text-muted-foreground`. An inactive one also puts `grayscale` on its text and
+badges; a monitor's small chart keeps its colors. Gray text fades only in passing
+states, such as a list that is reloading.
+
 ## Testing and CI
 
 The web app is tested with vitest (`make test-ts`); each Python package runs
@@ -2368,7 +2505,7 @@ el-chanchito/
 │   │   │   │   │   ├── monitors/     # Monitores (list, new, [id], [id]/edit + variaciones)
 │   │   │   │   │   ├── history/      # Historial
 │   │   │   │   │   ├── institutions/ # Instituciones, [institution], [product]
-│   │   │   │   │   ├── expenses/     # Gastos + CSV import
+│   │   │   │   │   ├── expenses/     # Gastos + CSV import, by category, by rubro, recurring
 │   │   │   │   │   ├── categories/   # Categorías (categories, spend, suggestions)
 │   │   │   │   │   ├── automations/  # Automatizaciones (aliases/ redirects here)
 │   │   │   │   │   ├── budget/       # Presupuesto (fixed/ redirects here)
@@ -2380,7 +2517,7 @@ el-chanchito/
 │   │   │   │   ├── dashboard/        # ScraperStatus, UpcomingPaymentsCard, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
 │   │   │   │   ├── monitors/         # MonitorCard, MonitorForm
-│   │   │   │   ├── layout/           # Sidebar
+│   │   │   │   ├── layout/           # Sidebar, theme switch
 │   │   │   │   └── ui/               # shadcn components
 │   │   │   ├── lib/
 │   │   │   │   ├── api/              # zod request schemas + 400 helpers

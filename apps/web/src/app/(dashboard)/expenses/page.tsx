@@ -52,13 +52,24 @@ import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import { categoryPath } from "@/lib/category-tree";
 import { LOCATION_TEXT_MAX_LENGTH } from "@/lib/transaction-location";
 import { CategoryDonut } from "@/components/charts/category-donut";
+import {
+  RubroCoverageNote,
+  SpendDimensionToggle,
+} from "@/components/charts/spend-dimension";
+import {
+  RubroFilter,
+  useMerchantCategoryCatalog,
+} from "@/components/transactions/rubro-filter";
+import { SpendBreakdownNote } from "@/components/charts/spend-breakdown";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
+  isNetOfRefunds,
   spendKey,
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
 } from "@/lib/category-spend";
 import { CLP_INPUT_ERRORS, parseClpInput } from "@/lib/clp-input";
+import { rubroFilterText } from "@/lib/rubro-filter";
 import {
   parseExpensesFilters,
   type ExpensesFilters,
@@ -66,6 +77,8 @@ import {
 
 /** The currency the CLP-only manual form and totals work in. */
 const CLP = "CLP";
+const NO_RUBROS: readonly string[] = [];
+const REASONS = new Intl.ListFormat("es", { type: "conjunction" });
 
 interface Transaction {
   id: string;
@@ -152,6 +165,35 @@ function useUrlSearchText(urlQ: string, writeQ: (q: string | null) => void) {
   return { text, onChange, pending: text.trim() !== urlQ };
 }
 
+/**
+ * Sets (or, with null, removes) URL filters, keeping every other param
+ * (`?txn=` included). It builds on the last query written: `search`, the URL's,
+ * lags behind it while a navigation loads.
+ */
+function useSetFilters(search: string) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const written = useRef(search);
+  useEffect(() => {
+    written.current = search;
+  }, [search]);
+  return useCallback(
+    (updates: Partial<Record<keyof ExpensesFilters, string | null>>) => {
+      const params = new URLSearchParams(written.current);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value) params.set(key, value);
+        else params.delete(key);
+      }
+      const query = params.toString();
+      written.current = query;
+      router.replace(query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
+    },
+    [router, pathname]
+  );
+}
+
 // useSearchParams needs a Suspense boundary for the static prerender.
 export default function ExpensesPage() {
   return (
@@ -189,8 +231,6 @@ function ExpensesSkeleton() {
 function ExpensesView() {
   const { selectedTxnId, selectTransaction, rowProps } =
     useSelectedTransaction();
-  const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
   // A from/to day window (transaction date) replaces the month picker's
@@ -230,6 +270,8 @@ function ExpensesView() {
     },
     [categoriesById]
   );
+  const { catalog: rubroCatalog, error: rubroCatalogError } =
+    useMerchantCategoryCatalog();
   // Every active product, to name the product and institution filters; the
   // manual form picks among the CLP ones, like the transfers picker.
   const { institutions: allInstitutions, ...productsLoad } = useActiveProducts();
@@ -254,14 +296,27 @@ function ExpensesView() {
     return params;
   }, [hasWindow, filters, month]);
 
-  // The list also narrows to the selected category and the search; the donut
-  // does not, so it keeps every slice and highlights the selected one.
+  // The list also narrows to the selected category and rubros and the search.
   const filterQuery = useMemo(() => {
     const params = new URLSearchParams(scopeQuery);
     if (filters.category) params.set("categoryId", filters.category);
+    if (filters.rubro) params.set("rubro", filters.rubro.join(","));
     if (filters.q) params.set("q", filters.q);
     return params.toString();
-  }, [scopeQuery, filters.category, filters.q]);
+  }, [scopeQuery, filters]);
+  // The donut leaves out the search and the filter on what it charts, so it
+  // keeps every slice and highlights the selected ones.
+  const dimension = filters.by ?? "category";
+  const spendQuery = useMemo(() => {
+    const params = new URLSearchParams(scopeQuery);
+    if (dimension === "rubro") {
+      params.set("dimension", dimension);
+      if (filters.category) params.set("categoryId", filters.category);
+    } else if (filters.rubro) {
+      params.set("rubro", filters.rubro.join(","));
+    }
+    return params.toString();
+  }, [scopeQuery, dimension, filters]);
   const {
     rows: transactions,
     hasMore,
@@ -274,7 +329,7 @@ function ExpensesView() {
     canLoadMore,
     loadMore,
   } = useTransactionPages(filterQuery, refreshKey, isTransaction);
-  const spend = useCategorySpend(scopeQuery.toString(), refreshKey, {
+  const spend = useCategorySpend(spendQuery, refreshKey, {
     keepPrevious: true,
   });
   // "Cargar más" and a refresh keep the current rows on screen meanwhile.
@@ -298,22 +353,7 @@ function ExpensesView() {
   const loadFailed = listLoaded && failed === "load";
   const noRows = loadFailed && transactions.length === 0;
 
-  /** Sets (or, with null, removes) URL filters, keeping every other param
-   *  (`?txn=` included). */
-  const setFilters = useCallback(
-    (updates: Partial<Record<keyof ExpensesFilters, string | null>>) => {
-      const params = new URLSearchParams(search);
-      for (const [key, value] of Object.entries(updates)) {
-        if (value) params.set(key, value);
-        else params.delete(key);
-      }
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, {
-        scroll: false,
-      });
-    },
-    [router, pathname, search]
-  );
+  const setFilters = useSetFilters(search);
   const searchBox = useUrlSearchText(filters.q ?? "", (q) => setFilters({ q }));
 
   /** null = "Sin categoría"; undefined = no category filter. */
@@ -323,11 +363,20 @@ function ExpensesView() {
       : filters.category === UNCATEGORIZED_PARAM
         ? null
         : filters.category;
-  // A slice click filters to its category, or clears the filter when it is
-  // the one already selected.
-  const toggleCategory = (categoryId: string | null) =>
+  // While another dimension loads, the donut still shows the last one.
+  const shownDimension = spend.data?.dimension ?? dimension;
+  // Several rubros, or a code inside a slice, highlight none.
+  const selectedKey =
+    shownDimension === "category"
+      ? filters.category
+      : filters.rubro?.length === 1
+        ? filters.rubro[0]
+        : undefined;
+  // A slice click filters to it, or clears the filter when it is the one
+  // already selected.
+  const toggleSlice = (key: string | null) =>
     setFilters({
-      category: selectedCategoryId === categoryId ? null : spendKey(categoryId),
+      [shownDimension]: selectedKey === spendKey(key) ? null : spendKey(key),
     });
 
   const productName = (id: string) =>
@@ -344,6 +393,13 @@ function ExpensesView() {
           : (categoryName(filters.category) ?? "Categoría")
       }`,
       clear: () => setFilters({ category: null }),
+    });
+  }
+  if (filters.rubro) {
+    filterChips.push({
+      key: "rubro",
+      label: `Rubro: ${rubroFilterText(filters.rubro, rubroCatalog)}`,
+      clear: () => setFilters({ rubro: null }),
     });
   }
   if (hasWindow) {
@@ -480,6 +536,21 @@ function ExpensesView() {
     [categoryName]
   );
 
+  // The chart is net, whole-period and converted; the cards are none of those.
+  const chart = spend.stale ? null : spend.data;
+  const chartDiffers = [
+    chart && isNetOfRefunds(chart) && "descuenta las devoluciones",
+    filters[shownDimension] &&
+      (shownDimension === "rubro"
+        ? "muestra todos los rubros"
+        : "muestra todas las categorías"),
+    hasMore && "suma también las transacciones que faltan por cargar",
+    chart?.convertedExpenses && chart.currency === CLP
+      ? "convierte a pesos los gastos en otras monedas"
+      : otherCurrencyCount > 0 && chart?.currency !== CLP && `está en ${chart?.currency}`,
+    shownSearch && "no aplica la búsqueda",
+  ].filter((reason): reason is string => Boolean(reason));
+
   const { sorted, sort, toggleSort } = useSortableData(transactions, getValue);
   // Bridge the generic header's string key to our typed key union.
   const handleSort = (key: string) => toggleSort(key as TransactionSortKey);
@@ -525,6 +596,13 @@ function ExpensesView() {
           {internalTransferCount === 1
             ? "1 transferencia interna no se suma a estos totales."
             : `${internalTransferCount} transferencias internas no se suman a estos totales.`}
+        </p>
+      )}
+      {rowsShown && !noRows && chart && chartDiffers.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Gastos e Ingresos son montos brutos de la lista. El gráfico por{" "}
+          {shownDimension === "rubro" ? "rubro" : "categoría"}, en cambio,{" "}
+          {REASONS.format(chartDiffers)}.
         </p>
       )}
 
@@ -665,6 +743,7 @@ function ExpensesView() {
               onClick={() =>
                 setFilters({
                   category: null,
+                  rubro: null,
                   from: null,
                   to: null,
                   product: null,
@@ -678,23 +757,37 @@ function ExpensesView() {
         </div>
       )}
 
-      {/* Spending per category over the list's scope (category aside) */}
+      {/* Spending per category or rubro over the list's scope */}
       <Card>
         <CardHeader>
-          <CardTitle>Gastos por categoría</CardTitle>
+          <CardTitle>
+            Gastos por {dimension === "rubro" ? "rubro" : "categoría"}
+          </CardTitle>
           <CardDescription>
-            Lo gastado {periodLabel} en cada categoría, en{" "}
-            {spend.data?.currency ?? CLP} y sin transferencias internas. Elige
-            una categoría para filtrar la lista.
+            Lo gastado {periodLabel} en cada{" "}
+            {dimension === "rubro"
+              ? `rubro${filters.category ? " dentro de la categoría elegida" : ""}`
+              : `categoría${filters.rubro ? " dentro de los rubros elegidos" : ""}`}
+            , en {spend.data?.currency ?? CLP} y sin transferencias internas
+            {!hasWindow && ", según el mes asignado a cada transacción"}.
+            Elige {dimension === "rubro" ? "un rubro" : "una categoría"} para
+            filtrar la lista.
           </CardDescription>
         </CardHeader>
         <CardContent
           aria-busy={spend.stale}
           className={cn("transition-opacity duration-200", spend.stale && "opacity-60")}
         >
+          <SpendDimensionToggle
+            value={dimension}
+            onChange={(next) =>
+              setFilters({ by: next === "rubro" ? next : null })
+            }
+            available={spend.data?.hasRubro || filters.rubro != null}
+          />
           {spend.error ? (
             <LoadError retrying={spend.refreshing} onRetry={refresh}>
-              No se pudieron cargar los gastos por categoría.
+              No se pudieron cargar los gastos.
             </LoadError>
           ) : !spend.data ? (
             <p className="text-sm text-muted-foreground">Cargando...</p>
@@ -704,9 +797,18 @@ function ExpensesView() {
                 categories={spend.data.categories}
                 total={spend.data.total}
                 currency={spend.data.currency}
-                onSelect={toggleCategory}
-                selectedId={selectedCategoryId}
+                onSelect={toggleSlice}
+                selectedId={
+                  selectedKey === UNCATEGORIZED_PARAM ? null : selectedKey
+                }
+                net={isNetOfRefunds(spend.data)}
               />
+              <SpendBreakdownNote
+                parts={[spend.data]}
+                dimension={shownDimension}
+                currency={spend.data.currency}
+              />
+              <RubroCoverageNote data={spend.data} />
               {spend.data.unconvertedCount > 0 && (
                 <p className="mt-3 text-xs text-muted-foreground">
                   {spend.data.unconvertedCount === 1
@@ -740,6 +842,30 @@ function ExpensesView() {
                 onValueChange={searchBox.onChange}
                 loading={searchBox.pending || listSearching}
               />
+              <div className="w-full sm:w-64">
+                <span
+                  aria-hidden
+                  className="mb-1 block text-sm text-muted-foreground"
+                >
+                  Rubro
+                </span>
+                {rubroCatalog ? (
+                  <RubroFilter
+                    className="max-h-24 items-center-safe overflow-y-auto"
+                    catalog={rubroCatalog}
+                    value={filters.rubro ?? NO_RUBROS}
+                    onChange={(values) =>
+                      setFilters({ rubro: values.join(",") })
+                    }
+                  />
+                ) : (
+                  <p className="flex h-9 items-center text-sm text-muted-foreground">
+                    {rubroCatalogError
+                      ? "No se pudo cargar la lista de rubros."
+                      : "Cargando rubros..."}
+                  </p>
+                )}
+              </div>
               <div>
                 <label className="mb-1 block text-sm text-muted-foreground">
                   Mes

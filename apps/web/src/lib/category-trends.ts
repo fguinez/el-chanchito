@@ -215,6 +215,37 @@ export interface SpendMatrix {
 }
 
 /**
+ * What `row` is short of the sum of its `parts` (a rubro group and its codes,
+ * from two tables over the same months): an entry that nets to income in a
+ * month drops out of it, but still lowers its group. Amounts are zero or
+ * negative; null when the parts add up to the row in every month.
+ */
+export function splitRefunds(
+  row: SpendMatrixRow,
+  parts: readonly SpendMatrixRow[]
+): Pick<SpendMatrixRow, "cells" | "total" | "average"> | null {
+  // Amounts are shown in whole pesos; less than half of one is rounding.
+  const short = (whole: number, amounts: number[]) => {
+    const rest = whole - amounts.reduce((sum, a) => sum + a, 0);
+    return rest <= -0.5 ? rest : 0;
+  };
+  const cells = row.cells.map(({ month, amount }, i) => ({
+    month,
+    amount: short(amount, parts.map((p) => p.cells[i].amount)),
+    change: null,
+  }));
+  if (cells.every((c) => c.amount === 0)) return null;
+  return {
+    cells,
+    total: short(row.total, parts.map((p) => p.total)),
+    average:
+      row.average === null
+        ? null
+        : short(row.average, parts.map((p) => p.average ?? 0)),
+  };
+}
+
+/**
  * The category x month table of the Gastos > Categorías tab, from the month
  * groups of GET /api/categories/spend?groupBy=month. `months` are the
  * columns, oldest first; a group for the month before the first one, when
