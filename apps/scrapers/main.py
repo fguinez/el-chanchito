@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -631,6 +632,11 @@ class Heartbeat:
 # The largest request body the control server reads (a sign-in code).
 _MAX_CONTROL_BODY = 1024
 
+# How much of a body nobody read the control server discards before closing,
+# and for how long in total. The body is never kept, only read past.
+_MAX_DISCARDED_BODY = 1024 * 1024
+_DISCARD_SECONDS = 2.0
+
 
 def _trigger_job(scheduler: AsyncIOScheduler, slug: str) -> bool:
     """Run `slug`'s scheduled job now; False when it has none."""
@@ -696,6 +702,10 @@ def _make_control_handler(
     re-entry (booleans only, never a value), and POST /credentials/reload
     re-reads the stored credentials and adds, drops or rebuilds scrapers to
     match, without touching a run in flight.
+
+    An answer may go out before the request's body was read, or even sent. The
+    body is then discarded before closing, within limits
+    (`_discard_unread_body`), so the client gets the answer and not a reset.
     """
     cooldowns = cooldowns or {}
     current_keys = _keys_reader(scraper_keys)
@@ -709,6 +719,50 @@ def _make_control_handler(
         return _trigger_job(scheduler, slug)
 
     class ControlHandler(BaseHTTPRequestHandler):
+        _body_read = False
+
+        def handle(self) -> None:
+            super().handle()
+            self._discard_unread_body()
+
+        def _unread_body_length(self) -> int | None:
+            """Bytes of body still to come; None when the request doesn't say."""
+            headers = getattr(self, "headers", None)  # Unset if the request line was invalid.
+            if headers is None or self._body_read:
+                return 0
+            if headers.get("Transfer-Encoding"):
+                return None
+            try:
+                length = int(headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            return length if length >= 0 else None
+
+        def _discard_unread_body(self) -> None:
+            """Read past a body no route read, once the answer is out.
+
+            Closing a socket with unread data, or while the client still
+            sends, resets the connection, and the client can lose the answer
+            (seen on Windows). Past `_MAX_DISCARDED_BODY` or
+            `_DISCARD_SECONDS` it closes anyway: a huge or slow body must not
+            hold this thread.
+            """
+            length = self._unread_body_length()
+            if length == 0:
+                return
+            left = _MAX_DISCARDED_BODY if length is None else min(length, _MAX_DISCARDED_BODY)
+            deadline = time.monotonic() + _DISCARD_SECONDS
+            try:
+                self.connection.shutdown(socket.SHUT_WR)
+                while left > 0 and (seconds := deadline - time.monotonic()) > 0:
+                    self.connection.settimeout(seconds)
+                    chunk = self.rfile.read1(min(left, 65536))
+                    if not chunk:
+                        return
+                    left -= len(chunk)
+            except OSError:
+                return  # Timed out, or the client is gone.
+
         def _send(self, code: int, payload: dict, headers: dict[str, str] | None = None) -> None:
             body = json.dumps(payload).encode()
             self.send_response(code)
@@ -733,12 +787,15 @@ def _make_control_handler(
             return False
 
         def _read_json(self) -> dict | None:
+            if self.headers.get("Transfer-Encoding"):
+                return None  # http.server doesn't decode chunked bodies.
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 return None
             if not 0 <= length <= _MAX_CONTROL_BODY:
                 return None
+            self._body_read = True
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except (json.JSONDecodeError, UnicodeDecodeError):
