@@ -822,7 +822,7 @@ function ExpensesView() {
                 </span>
                 {rubroCatalog ? (
                   <RubroFilter
-                    className="max-h-24 overflow-y-auto"
+                    className="max-h-24 items-center-safe overflow-y-auto"
                     catalog={rubroCatalog}
                     value={filters.rubro ?? NO_RUBROS}
                     onChange={(values) =>
