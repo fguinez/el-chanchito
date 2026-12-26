@@ -2215,14 +2215,24 @@ first paint, so no page shows the wrong theme while loading. It reads the choice
 system, other tabs and the switch in the sidebar. With nothing stored the theme
 is `DEFAULT_THEME`.
 
-The colors live in `app/globals.css`. In dark it also:
+The colors live in `app/globals.css`, and `theme-contrast.test.ts` fails when a
+pair it lists drops below WCAG AA: 4.5:1 for text, 3:1 for focus rings, icons and
+the light theme's field borders (dark's are fainter). It does not know a chart's
+series colors, nor pairs that only a component makes. Besides the tokens, it:
 
-- raises the Tailwind text shades red-600, green-600, green-700, amber-600,
-  violet-600 and blue-600, so they need no `dark:` variant to be readable. Any
-  other shade from 600 up needs one, and so does a solid fill that must keep its
-  exact color, such as a chart's legend.
-- restyles recharts' axes, grid, legend and default tooltip, so a chart needs no
-  theme code of its own. A series color needs 3:1 against both backgrounds.
+- keeps the Tailwind text shades red-600, green-600, green-700, amber-600,
+  violet-600 and blue-600 readable in each theme, so they need no `dark:`
+  variant. Any other shade from 600 up needs one. A solid fill that must
+  keep its exact color, such as a chart's legend, uses the hex value.
+- restyles the text of recharts' legend and default tooltip, plus its axes, grid
+  and tooltip box in dark, so a chart needs no theme code of its own. A series
+  color needs 3:1 against both backgrounds.
+
+Fading gray text with `opacity` breaks that contrast in light, where the grays
+have no margin left. An inactive or resolved row or card uses
+`text-muted-foreground`. An inactive one also puts `grayscale` on its text and
+badges; a monitor's small chart keeps its colors. Gray text fades only in passing
+states, such as a list that is reloading.
 
 ## Testing and CI
 

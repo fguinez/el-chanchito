@@ -54,26 +54,30 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.54 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.56 0.235 27.325);
+  --destructive-foreground: oklch(0.56 0.235 27.325);
   --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --input: oklch(0.64 0 0);
+  --ring: oklch(0.25 0 0);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-ring: oklch(0.25 0 0);
   /* Presupuesto: one hue per budget item kind, a neutral for "Sobra"; each
      at least 3:1 against the card in both themes (non-text contrast). */
   --budget-fixed: oklch(0.58 0.16 257);
   --budget-estimated: oklch(0.66 0.16 62);
   --budget-savings: oklch(0.6 0.13 160);
   --budget-remaining: oklch(0.66 0 0);
+  /* The text shades that Tailwind ships too light for this background. */
+  --color-red-600: var(--destructive);
+  --color-green-600: var(--color-green-700);
+  --color-amber-600: var(--color-amber-700);
 }
 
 .dark {
@@ -117,6 +121,15 @@
   --color-blue-600: var(--color-blue-400);
 }
 
+/* recharts writes each name in its series' color, which is picked to be seen as
+   a line, not read as text. The tooltip keeps half of it. */
+.recharts-legend-item-text {
+  color: var(--foreground) !important;
+}
+.recharts-tooltip-item > span {
+  color: color-mix(in oklab, currentColor 50%, var(--popover-foreground));
+}
+
 /* recharts paints its own light theme in attributes and inline styles, which
    only !important overrides. */
 .dark {
@@ -140,16 +153,9 @@
   .recharts-line-dot {
     fill: var(--card);
   }
-  .recharts-legend-item-text {
-    color: var(--foreground) !important;
-  }
   .recharts-default-tooltip {
     background-color: var(--popover) !important;
     border-color: var(--border) !important;
-  }
-  /* The series' color, set inline on the item, lightened to be readable. */
-  .recharts-tooltip-item > span {
-    color: color-mix(in oklab, currentColor 50%, var(--popover-foreground));
   }
 }
 

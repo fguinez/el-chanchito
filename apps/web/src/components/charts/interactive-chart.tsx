@@ -433,7 +433,7 @@ function YAxisOverlay({
           onDoubleClick={(event) => event.stopPropagation()}
           onKeyDown={onGripKeyDown(bound)}
         >
-          <span className="h-1 w-5 rounded-full bg-muted-foreground/50" />
+          <span className="h-1 w-5 rounded-full bg-muted-foreground/80" />
         </button>
       ))}
 
@@ -786,7 +786,7 @@ function XAxisOverlay({
           onDoubleClick={(event) => event.stopPropagation()}
           onKeyDown={onGripKeyDown(bound)}
         >
-          <span className="h-5 w-1 rounded-full bg-muted-foreground/50" />
+          <span className="h-5 w-1 rounded-full bg-muted-foreground/80" />
         </button>
       ))}
 

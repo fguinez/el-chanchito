@@ -471,13 +471,13 @@ export function TransactionWaterfallCard({
             </InteractiveChart>
             <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-red-600 dark:bg-[#dc2626]" /> Gasto
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#dc2626]" /> Gasto
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-green-600 dark:bg-[#16a34a]" /> Ingreso
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#16a34a]" /> Ingreso
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-0.5 w-4 rounded bg-blue-600 dark:bg-[#2563eb]" /> {balanceLabel}
+                <span className="h-0.5 w-4 rounded bg-[#2563eb]" /> {balanceLabel}
               </span>
               <span className="ml-auto">
                 {truncated
@@ -1067,7 +1067,7 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
               dataKey="market"
               name="Mercado"
               stroke={COLORS.deposited}
-              strokeOpacity={0.6}
+              strokeOpacity={0.85}
               strokeWidth={1.5}
               dot={false}
               connectNulls
@@ -1088,7 +1088,7 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
       {hasMarket && market && (
         <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
           <span
-            className="h-0.5 w-4 rounded opacity-60"
+            className="h-0.5 w-4 rounded opacity-85"
             style={{ backgroundColor: COLORS.deposited }}
           />
           Tipo de cambio de mercado ({market.source})
@@ -1231,7 +1231,7 @@ export function ExchangeRateHistoryCard({
                 dataKey="market"
                 name="Mercado"
                 stroke={COLORS.deposited}
-                strokeOpacity={0.6}
+                strokeOpacity={0.85}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls
@@ -1252,7 +1252,7 @@ export function ExchangeRateHistoryCard({
         {hasMarket && market && (
           <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
             <span
-              className="h-0.5 w-4 rounded opacity-60"
+              className="h-0.5 w-4 rounded opacity-85"
               style={{ backgroundColor: COLORS.deposited }}
             />
             Tipo de cambio de mercado ({market.source})
