@@ -471,13 +471,13 @@ export function TransactionWaterfallCard({
             </InteractiveChart>
             <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-red-600" /> Gasto
+                <span className="h-2.5 w-2.5 rounded-sm bg-red-600 dark:bg-[#dc2626]" /> Gasto
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-green-600" /> Ingreso
+                <span className="h-2.5 w-2.5 rounded-sm bg-green-600 dark:bg-[#16a34a]" /> Ingreso
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-0.5 w-4 rounded bg-blue-600" /> {balanceLabel}
+                <span className="h-0.5 w-4 rounded bg-blue-600 dark:bg-[#2563eb]" /> {balanceLabel}
               </span>
               <span className="ml-auto">
                 {truncated

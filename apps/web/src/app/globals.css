@@ -41,6 +41,7 @@
 }
 
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -76,6 +77,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.145 0 0);
@@ -90,21 +92,65 @@
   --muted-foreground: oklch(0.708 0 0);
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.396 0.141 25.723);
+  --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.637 0.237 25.331);
   --border: oklch(0.269 0 0);
   --input: oklch(0.269 0 0);
-  --ring: oklch(0.439 0 0);
+  --ring: oklch(0.78 0 0);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(0.269 0 0);
-  --sidebar-ring: oklch(0.439 0 0);
+  --sidebar-ring: oklch(0.78 0 0);
   --budget-fixed: oklch(0.68 0.15 257);
   --budget-estimated: oklch(0.78 0.15 70);
   --budget-savings: oklch(0.7 0.14 160);
   --budget-remaining: oklch(0.5 0 0);
+  /* The text shades that the pages use without a dark: variant, too dark on
+     this background as Tailwind ships them. */
+  --color-red-600: var(--color-red-400);
+  --color-green-600: var(--color-green-400);
+  --color-green-700: var(--color-green-400);
+  --color-amber-600: var(--color-amber-400);
+  --color-violet-600: var(--color-violet-400);
+  --color-blue-600: var(--color-blue-400);
+}
+
+/* recharts paints its own light theme in attributes and inline styles, which
+   only !important overrides. */
+.dark {
+  .recharts-cartesian-axis-tick-labels text,
+  .recharts-label {
+    fill: var(--muted-foreground);
+  }
+  .recharts-cartesian-grid line {
+    stroke: var(--border);
+  }
+  .recharts-tooltip-cursor {
+    stroke: var(--ring);
+  }
+  .recharts-tooltip-cursor.recharts-rectangle {
+    fill: var(--muted);
+    stroke: none;
+  }
+  .recharts-sector {
+    stroke: var(--card);
+  }
+  .recharts-line-dot {
+    fill: var(--card);
+  }
+  .recharts-legend-item-text {
+    color: var(--foreground) !important;
+  }
+  .recharts-default-tooltip {
+    background-color: var(--popover) !important;
+    border-color: var(--border) !important;
+  }
+  /* The series' color, set inline on the item, lightened to be readable. */
+  .recharts-tooltip-item > span {
+    color: color-mix(in oklab, currentColor 50%, var(--popover-foreground));
+  }
 }
 
 @layer base {

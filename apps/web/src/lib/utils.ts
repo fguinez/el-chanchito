@@ -14,6 +14,12 @@ export function formatCLP(amount: number): string {
   }).format(amount);
 }
 
+/** A CLP difference with its sign first: "+$10.000", "-$10.000", "$0". */
+export function formatSignedCLP(amount: number): string {
+  const sign = amount > 0 ? "+" : amount < 0 ? "-" : "";
+  return `${sign}${formatCLP(Math.abs(amount))}`;
+}
+
 /** An exchange rate in pesos with two decimals (999.99 -> "$999,99"): the
  *  CLP price of one unit of another currency. */
 export function formatClpRate(rate: number): string {

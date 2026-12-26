@@ -1,13 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import {
-  wealthSnapshots,
-  products,
-  productSnapshots,
-  accounts,
-  institutions,
-} from "@/lib/db/schema";
-import { eq, asc, max } from "drizzle-orm";
+import { wealthSnapshots, productSnapshots } from "@/lib/db/schema";
+import { eq, max } from "drizzle-orm";
 import { getRateBook } from "@/lib/rate-book";
 import {
   buildWealthSeries,
@@ -15,6 +9,7 @@ import {
   legacyDateError,
   legacyEntryCutoff,
 } from "@/lib/wealth";
+import { loadWealthRows } from "@/lib/wealth-db";
 import { withJsonBody } from "@/lib/api/validation";
 import {
   createWealthSnapshotSchema,
@@ -23,30 +18,10 @@ import {
 
 /** GET /api/wealth: the wealth series with derived metrics (see lib/wealth). */
 export async function GET() {
-  const book = await getRateBook();
-
-  const legacy = await db
-    .select()
-    .from(wealthSnapshots)
-    .orderBy(asc(wealthSnapshots.snapshotDate));
-
-  const snapshots = await db
-    .select({
-      productId: productSnapshots.productId,
-      balance: productSnapshots.balance,
-      metrics: productSnapshots.metrics,
-      asOf: productSnapshots.asOf,
-      source: productSnapshots.source,
-      kind: products.kind,
-      currency: products.currency,
-      slug: institutions.slug,
-    })
-    .from(productSnapshots)
-    .innerJoin(products, eq(productSnapshots.productId, products.id))
-    .innerJoin(accounts, eq(products.accountId, accounts.id))
-    .innerJoin(institutions, eq(accounts.institutionId, institutions.id))
-    .orderBy(asc(productSnapshots.asOf));
-
+  const [book, { legacy, snapshots }] = await Promise.all([
+    getRateBook(),
+    loadWealthRows(),
+  ]);
   return NextResponse.json(buildWealthSeries(legacy, snapshots, book));
 }
 

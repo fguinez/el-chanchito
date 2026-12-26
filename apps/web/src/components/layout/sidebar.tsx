@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
 } from "lucide-react";
+import { ThemeSwitch } from "@/components/layout/theme-switch";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -129,8 +130,8 @@ export function Sidebar() {
         </Sheet>
         <h1 className="text-lg font-semibold">Finanzas</h1>
       </header>
-      <aside className="hidden h-full w-64 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">
-        <div className="flex h-14 items-center border-b px-4">
+      <aside className="hidden h-full w-64 flex-col overflow-y-auto border-r bg-sidebar text-sidebar-foreground md:flex">
+        <div className="flex h-14 shrink-0 items-center border-b px-4">
           <h1 className="text-lg font-semibold">Finanzas</h1>
         </div>
         {links}
@@ -174,6 +175,7 @@ function SidebarLinks({
           );
         })}
       </nav>
+      <ThemeSwitch />
       {onLogout && (
         <div className="border-t p-2">
           <button

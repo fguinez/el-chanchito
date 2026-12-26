@@ -155,6 +155,13 @@ describe("Sidebar on small screens", () => {
     expect(fetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
   });
 
+  it("has the theme switch in the column and in the menu", async () => {
+    await renderSidebar();
+    expect(screen.getAllByRole("group", { name: "Tema", hidden: true })).toHaveLength(1);
+
+    expect(within(openMenu()).getByRole("group", { name: "Tema" })).toBeTruthy();
+  });
+
   it("keeps the page content from scrolling the top bar away", async () => {
     render(<DashboardLayout>Contenido</DashboardLayout>);
     await screen.findByRole("button", { name: "Cerrar sesión", hidden: true });

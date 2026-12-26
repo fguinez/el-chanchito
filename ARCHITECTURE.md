@@ -1434,6 +1434,41 @@ dates) never count as observations, so deleting the last legacy row and
 posting it again still works. The informational Fintual column sums the CLP
 goals only; Fintual's USD stock products count in patrimonio alone.
 
+**Wealth changes** (`web/src/lib/wealth-changes.ts`, served by
+`/api/wealth/changes?from&to`): what moved net worth between two dates, one row
+per product. It walks the same days (`computedDays`) and values each product
+with the same function (`productClp`) as the series, and `apportion` rounds the
+rows so they add up exactly to the difference between the two points. A date
+without a point reads the latest one before it.
+
+- **Sign:** a row is its effect on net worth, so paying a debt is positive.
+- **Range:** it starts at the first computed point. Legacy totals have no
+  products behind them, so an earlier `from` answers `400` with a `reason`
+  (`legacy_totals`, `before_first_record`, `no_history`) and `supportedFrom`.
+- **`started`:** a product first observed inside the period. Its whole value
+  enters the total, but the first balance (`startedWith`) is neither a gain nor a
+  loss; the card shows what it moved after that apart. `debt_reported` and
+  `debt_unreported` are the same idea for a card whose debt the institution
+  reported on only one of the dates (the series counts an unreported debt as 0).
+- **`split`:** contributions and returns of an `investment` or `stock`. It is
+  null unless every observation in the period reports `deposited` and a `profit`
+  equal to value minus `deposited`. An `investment` is split only for
+  `NET_DEPOSIT_INSTITUTIONS` (Fintual), and never once `deposited` goes down:
+  other sources may lower it by a withdrawal's share of the cost instead of the
+  amount, which a later deposit would hide. A stock is not split when units and
+  money do not move together, or when the price paid is over 10% outside the
+  share prices observed around it (shares transferred, a merger). Two limits: a
+  transfer small enough to stay within that 10% counts as a return, and an
+  institution that does not update the value and `deposited` together, but
+  reports a matching `profit`, turns a deposit into a return or a loss in a
+  period that starts or ends between the two updates.
+- **Closed and stale:** snapshots are only stored on change, so
+  `products.balance_as_of` tells a balance that stopped being read
+  (`lastCheckedOn`) from one that did not move. It only holds the last check, so
+  a gap in the past that later scrapes covered does not show.
+- **Rates:** both dates use today's rates, like the series, so currency moves do
+  not show, and neither do crypto prices (a coin's balance is its units).
+
 Each institution scraper implements:
 
 ```python
@@ -2349,6 +2384,24 @@ their complexity once a second person actually uses an instance. Until then the
 shared secret is the whole model, and the `users` table stays unused by the web
 app.
 
+## Dashboard theme
+
+`lib/theme.ts` owns the theme. `themeScript` runs inline in `<head>`, before the
+first paint, so no page shows the wrong theme while loading. It reads the choice
+(`light`, `dark` or `system`) from `localStorage` and sets `data-theme` and the
+`dark` class on `<html>` plus the browser's `theme-color`. It then follows the
+system, other tabs and the switch in the sidebar. With nothing stored the theme
+is `DEFAULT_THEME`.
+
+The colors live in `app/globals.css`. In dark it also:
+
+- raises the Tailwind text shades red-600, green-600, green-700, amber-600,
+  violet-600 and blue-600, so they need no `dark:` variant to be readable. Any
+  other shade from 600 up needs one, and so does a solid fill that must keep its
+  exact color, such as a chart's legend.
+- restyles recharts' axes, grid, legend and default tooltip, so a chart needs no
+  theme code of its own. A series color needs 3:1 against both backgrounds.
+
 ## Testing and CI
 
 The web app is tested with vitest (`make test-ts`); each Python package runs
@@ -2454,7 +2507,7 @@ el-chanchito/
 │   │   │   │   ├── dashboard/        # ScraperStatus, UpcomingPaymentsCard, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
 │   │   │   │   ├── monitors/         # MonitorCard, MonitorForm
-│   │   │   │   ├── layout/           # Sidebar
+│   │   │   │   ├── layout/           # Sidebar, theme switch
 │   │   │   │   └── ui/               # shadcn components
 │   │   │   ├── lib/
 │   │   │   │   ├── api/              # zod request schemas + 400 helpers
