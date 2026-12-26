@@ -119,21 +119,26 @@ export function ScraperStatus() {
   // Institution -> when its sign-in went through (ms since epoch).
   const [watching, setWatching] = useState<Record<string, number>>({});
 
-  // The latest load wins; an earlier, slower one is dropped.
+  // A reply older than the one shown is dropped. Not every reply but the
+  // latest: the polling below may ask again before a slow one arrives.
   const loadSeq = useRef(0);
+  const shownSeq = useRef(0);
   const loadRuns = useCallback((): Promise<ScraperRun[] | null> => {
     const seq = ++loadSeq.current;
     return getJson<ScraperRun[]>("/api/scrapers", (body) =>
       isListOf(body, (run) => typeof run.status === "string")
     ).then(
       (data) => {
-        if (seq !== loadSeq.current) return null;
+        if (seq < shownSeq.current) return null;
+        shownSeq.current = seq;
         setRuns(data);
         setError(null);
         return data;
       },
       (reason: unknown) => {
-        if (seq === loadSeq.current) setError(reason);
+        if (seq < shownSeq.current) return null;
+        shownSeq.current = seq;
+        setError(reason);
         return null;
       }
     );

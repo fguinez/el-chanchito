@@ -164,6 +164,7 @@ export function TransactionDetailSheet({
         {current?.status === "ok" ? (
           <TransactionDetailBody
             txn={current.data}
+            reloading={retrying}
             loadError={
               current.stale != null && (
                 <LoadError error={current.stale} retrying={retrying} onRetry={retry}>
@@ -232,12 +233,14 @@ function showOriginalDescription(txn: TransactionDetail): boolean {
 
 function TransactionDetailBody({
   txn,
+  reloading,
   loadError,
   onLocationSaved,
   onChanged,
   onDeleted,
 }: {
   txn: TransactionDetail;
+  reloading: boolean;
   loadError: ReactNode;
   onLocationSaved: (
     savedId: string,
@@ -295,6 +298,9 @@ function TransactionDetailBody({
               <Button
                 variant="outline"
                 size="xs"
+                // The form sends what differs from this row, so an outdated
+                // row could drop a change.
+                disabled={reloading || Boolean(loadError)}
                 onClick={() => {
                   setEditing(true);
                   setNotice(null);

@@ -88,7 +88,13 @@ function compileThreshold(draft: ThresholdDraft): string | null {
   }
 }
 
-type FormError = { error: string; field?: string; position?: number };
+type FormError = {
+  error: string;
+  field?: string;
+  position?: number;
+  /** From a save, not from the preview. */
+  unsaved?: true;
+};
 
 type ErrorTarget =
   | "name"
@@ -602,7 +608,7 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
         // The last preview answers another expression: do not leave it up.
         setPreview(null);
         setPreviewFailed(true);
-        setFormError(null);
+        setFormError((current) => (current?.unsaved ? current : null));
       } finally {
         setPreviewing(false);
       }
@@ -688,13 +694,14 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
             "No se pudo guardar el monitor",
           field: data.field,
           position: data.position,
+          unsaved: true,
         });
         return;
       }
       const savedId = isEdit ? monitorId : data.id;
       router.push(savedId ? `/monitors/${savedId}` : "/monitors");
     } catch {
-      setFormError({ error: "No se pudo guardar el monitor" });
+      setFormError({ error: "No se pudo guardar el monitor", unsaved: true });
     } finally {
       setSaving(false);
     }

@@ -20,7 +20,7 @@ import DashboardError from "@/app/(dashboard)/error";
 import { AutomationPreview } from "@/components/automations/AutomationPreview";
 import { MonitorForm } from "@/components/monitors/MonitorForm";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
-import { API_TIMEOUT_MS } from "@/lib/api-json";
+import { API_TIMEOUT_MS, withTimeout } from "@/lib/api-json";
 import { formatLocalDate } from "@/lib/monitors/dates";
 
 // Every page against an API that fails in every way it can. A page must say
@@ -803,6 +803,30 @@ describe("the transaction panel", () => {
     expect(screen.getByDisplayValue("Almuerzo")).toBe(description);
   });
 
+  it("does not edit an outdated row after a save whose reload failed", async () => {
+    render(<Panel />);
+    fireEvent.click(await screen.findByText("Editar"));
+    fireEvent.change(screen.getByDisplayValue("Supermercado"), {
+      target: { value: "Almuerzo" },
+    });
+    let answer = () => {};
+    broken["GET /api/transactions/x1"] = () =>
+      new Promise((resolve) => {
+        answer = () => void FAILURES["HTTP 500 with JSON"]().then(resolve);
+      });
+    fireEvent.click(screen.getByText("Guardar"));
+
+    const edit = (await screen.findByText("Editar")) as HTMLButtonElement;
+    expect(edit.disabled).toBe(true);
+    answer();
+    const alert = await alertWith("No se pudo actualizar la transacción");
+    expect(edit.disabled).toBe(true);
+
+    delete broken["GET /api/transactions/x1"];
+    fireEvent.click(retryOf(alert));
+    await waitFor(() => expect(edit.disabled).toBe(false));
+  });
+
   it("names the product it has when the list of products is unknown", async () => {
     broken["GET /api/institutions"] = FAILURES["a network failure"];
     render(<Panel />);
@@ -850,6 +874,70 @@ describe("a preview that fails", () => {
       HEALTHY["/api/monitors/m1"] = MONITOR;
     }
   });
+});
+
+it("still says a monitor was not saved once its preview fails too", async () => {
+  HEALTHY["/api/monitors/m1"] = {
+    ...MONITOR,
+    thresholds: [
+      { severity: "alert", comparator: "<", expression: "1235", displayExpression: "1235" },
+    ],
+  };
+  try {
+    render(<EditMonitor />);
+    const expression = await screen.findByDisplayValue("1000000");
+    broken["PUT /api/monitors/m1"] = FAILURES["a network failure"];
+    broken["POST /api/monitors/preview"] = FAILURES["a network failure"];
+    // Saved before the preview of the same edit is asked for.
+    fireEvent.change(expression, { target: { value: "999999" } });
+    fireEvent.click(screen.getByText("Guardar cambios"));
+
+    await alertWith("No se pudo calcular la vista previa.");
+    await alertWith("No se pudo guardar el monitor");
+  } finally {
+    HEALTHY["/api/monitors/m1"] = MONITOR;
+  }
+});
+
+it("cuts a preview short on either its own signal or the timeout", () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const superseded = withTimeout(controller.signal);
+  const slow = withTimeout(new AbortController().signal);
+  controller.abort();
+  expect([superseded.aborted, slow.aborted]).toEqual([true, false]);
+  vi.advanceTimersByTime(API_TIMEOUT_MS);
+  expect(slow.aborted).toBe(true);
+});
+
+it("shows the runs after a sign-in even when each reply outlasts the polling", async () => {
+  const [run] = HEALTHY["/api/scrapers"] as object[];
+  broken["GET /api/scrapers"] = json([{ ...run, status: "needs_sign_in" }]);
+  broken["GET /api/scrapers/login"] = json({
+    logins: [{ institution: "banco", method: "browser" }],
+  });
+  broken["GET /api/scrapers/login/banco"] = json(null);
+  broken["POST /api/scrapers/login/banco"] = json({
+    institution: "banco",
+    method: "browser",
+    state: "succeeded",
+  });
+  vi.useFakeTimers();
+  render(<HomePage />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(pageText()).toContain("necesita que inicies sesión");
+
+  broken["GET /api/scrapers"] = () =>
+    new Promise((resolve) =>
+      setTimeout(() => void json([{ ...run, finished_at: null }])().then(resolve), 5000)
+    );
+  fireEvent.click(screen.getByText("Iniciar sesión"));
+  // In steps, so that each state change takes effect before the next second.
+  for (let second = 0; second < 20; second++) {
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+  }
+
+  expect(pageText()).not.toContain("necesita que inicies sesión");
 });
 
 it("falls back to a page that says so and retries when rendering breaks", () => {

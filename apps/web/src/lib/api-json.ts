@@ -49,8 +49,15 @@ export async function getJson<T>(
 
 /** `signal`, also aborted once a request has taken too long: for the previews,
  *  which are POSTs but save nothing. */
-export const withTimeout = (signal: AbortSignal) =>
-  AbortSignal.any([signal, AbortSignal.timeout(API_TIMEOUT_MS)]);
+export function withTimeout(signal: AbortSignal): AbortSignal {
+  // Not AbortSignal.any: Safari 16.4 to 17.3, which the build targets, lacks it.
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal.aborted) abort();
+  signal.addEventListener("abort", abort);
+  setTimeout(abort, API_TIMEOUT_MS);
+  return controller.signal;
+}
 
 /** A `check` helper: `value` is a list whose rows all pass `row`. */
 export function isListOf<T>(value: T[], row: (item: T) => boolean): boolean {
