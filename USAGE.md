@@ -824,7 +824,10 @@ Schedule per scraper:
 - **MACH, Tenpo** (e-mail): every 30 minutes
 
 `make scrapers-start` (like `make dev` and the Compose service) also runs every
-enabled scraper once at startup, then follows the schedule.
+enabled scraper once at startup, then follows the schedule. Banco de Chile is the
+exception: its startup run is skipped (`omitido`) when its last successful run is
+less than `BANCHILE_STARTUP_MIN_AGE_HOURS` old (default 12, `0` always runs it)
+and no later run failed, was partial or was cut short, so restarts don't log in to the bank each time. **Actualizar** still refreshes it.
 
 ### Checking scraper status
 
@@ -835,7 +838,7 @@ scraper (one row per method and institution):
   `inicia sesión` (`needs_sign_in`: the session is gone and the message names
   the `make <institution>-login` command to run), `omitido` (`skipped`: the
   scraper chose not to read this time, e.g. BanChile's login cooldown refused a
-  full login; nothing is broken and the previous data stands), or `running`.
+  full login, or its data was still fresh when the service started; nothing is broken and the previous data stands), or `running`.
   Runs that need a sign-in also get a violet banner of their own, apart from
   the red error one; skipped runs get no banner.
 - An **Iniciar sesión** button in that violet banner, for institutions whose
@@ -910,7 +913,11 @@ Banco de Chile allows at most one full RUT + password login per
 `BANCHILE_LOGIN_COOLDOWN_MINUTES` (default 10, `0` disables), since the bank
 throttles logins. A refresh its cached session can serve goes through; one that
 would need a second login inside that window is refused, and the dashboard
-shows the minutes left instead.
+shows the minutes left instead. The window survives a restart of the service and
+also applies to `make scrapers-once`: the last login's time is kept next to the
+session file. Failed logins count too. After correcting a wrong password, wait
+the minutes the `omitido` run shows and then press **Actualizar**: restarting
+sooner is refused, and nothing retries before the next daily run.
 
 Each Banco de Chile run reads the newest two card statements per currency. To
 backfill older billed history (and its billing status) once, run a single

@@ -1885,6 +1885,11 @@ def _authenticate(browser):
         return page
 
 
+def _attempt_file(session):
+    """Where the last login attempt is stored for `session`."""
+    return session.with_name(session.name + ".last-login")
+
+
 def _cache_session(path):
     """A session cached by the configured RUT (marker included)."""
     path.write_text(json.dumps(CACHED_STATE))
@@ -2060,8 +2065,9 @@ class TestSessionCache:
         finally:
             os.umask(old_umask)
 
-        # After authenticating and after the reads, each with its account marker.
-        assert len(swapped_in) == 4
+        # The login attempt, then the session after authenticating and after
+        # the reads, each with its account marker.
+        assert len(swapped_in) == 5
         for tmp, mode in swapped_in:
             assert mode == 0o600
             # Same directory, and still matched by the `.banchile_session.json*`
@@ -2071,7 +2077,9 @@ class TestSessionCache:
         assert stat.S_IMODE(session_file.stat().st_mode) == 0o600
         assert json.loads(session_file.read_text()) == FRESH_STATE
         marker = session_file.with_name(session_file.name + ".account")
-        assert sorted(session_file.parent.iterdir()) == sorted([session_file, marker])
+        assert sorted(session_file.parent.iterdir()) == sorted(
+            [session_file, marker, _attempt_file(session_file)]
+        )
         assert stat.S_IMODE(marker.stat().st_mode) == 0o600
 
     @pytest.mark.parametrize("failure", ["storage_state", "replace"])
@@ -2094,7 +2102,9 @@ class TestSessionCache:
         assert page is fresh.new_page.return_value
         login.assert_called_once()
         assert not session_file.exists()
-        assert list(session_file.parent.iterdir()) == []  # no temp file left behind
+        # No temp file left behind.
+        stored = [_attempt_file(session_file)] if failure == "storage_state" else []
+        assert list(session_file.parent.iterdir()) == stored
         assert "could not save the session cache" in caplog.text
 
     def test_empty_env_var_uses_the_default_path(self, tmp_path, monkeypatch, login):
@@ -2117,7 +2127,9 @@ class TestSessionCache:
         login.assert_called_once_with(page, RUT, PASSWORD)
         assert "cache miss (unreadable session file)" in caplog.text
         assert "could not save the session cache" in caplog.text
-        assert list(session_file.parent.iterdir()) == [session_file]
+        assert sorted(session_file.parent.iterdir()) == sorted(
+            [session_file, _attempt_file(session_file)]
+        )
 
     @pytest.mark.skipif(
         os.name == "nt" or os.geteuid() == 0,
@@ -2215,7 +2227,7 @@ class TestLoginCooldown:
         message = str(raised.value)
         assert re.fullmatch(
             r"full login skipped to avoid the bank's login throttling "
-            r"\(allowed again in 5\d\ds\)",
+            r"\(wait 9 min, then refresh manually\)",
             message,
         )
         # No `;`, which would split the message when run warnings are joined.
@@ -2309,6 +2321,177 @@ class TestLoginCooldown:
         assert sorted(outcomes) == ["claimed", "refused"]
 
 
+@pytest.fixture
+def stored_ago(session_file):
+    """Store a login attempt `seconds` before now, as another process would
+    have; negative is in the future."""
+
+    def store(seconds):
+        path = _attempt_file(session_file)
+        path.write_text(f"{time.time() - seconds}\n")
+        return path
+
+    return store
+
+
+class TestStoredLoginAttempt:
+    """The cooldown across processes: `_last_login_attempt` is None here (the
+    `login` fixture), as in a process that has just started."""
+
+    def _restart(self, monkeypatch):
+        monkeypatch.setattr(banchile_web_mod, "_last_login_attempt", None)
+
+    @pytest.mark.parametrize("cache", ["none", "dead"])
+    def test_a_restart_inside_the_window_does_not_log_in_again(
+        self, session_file, login, monkeypatch, cache
+    ):
+        _authenticate(_fake_browser(_fake_context()))
+        self._restart(monkeypatch)
+        contexts = [_fake_context()]
+        if cache == "none":
+            session_file.unlink()
+        else:
+            contexts.insert(0, _dead_on_login_page()[0])
+
+        with pytest.raises(LoginCooldownError):
+            _authenticate(_fake_browser(*contexts))
+
+        login.assert_called_once()
+
+    @pytest.mark.parametrize("end", ["refused", "killed-mid-login"])
+    def test_a_rut_change_still_shows_until_a_login_succeeds(self, session_file, login, end):
+        """The old session goes, but the startup check must still see that the
+        last success was another account's; a refused or killed run leaves no
+        failed run to tell it."""
+        other = "00.000.000-0"
+        _authenticate(_fake_browser(_fake_context()))
+        if end == "killed-mid-login":
+            banchile_web_mod._last_login_attempt = None
+            _attempt_file(session_file).unlink()
+            login.side_effect = KeyboardInterrupt
+
+        with (
+            pytest.raises((LoginCooldownError, KeyboardInterrupt)),
+            _authenticated_session(_fake_browser(_fake_context()), other, PASSWORD),
+        ):
+            pass
+
+        assert not session_file.exists()
+        assert not banchile_web_mod.cached_session_matches(other)
+        assert banchile_web_mod.cached_session_matches(RUT)
+
+    def test_a_failed_login_blocks_a_retry_after_a_restart(self, session_file, login, monkeypatch):
+        login.side_effect = BanChileWebError("Login did not reach the post-login page")
+        with pytest.raises(BanChileWebError):
+            _authenticate(_fake_browser(_fake_context()))
+        self._restart(monkeypatch)
+
+        with pytest.raises(LoginCooldownError):
+            _authenticate(_fake_browser(_fake_context()))
+
+        login.assert_called_once()
+
+    def test_the_attempt_is_stored_before_logging_in(self, session_file, login):
+        """A process killed during the login still leaves its attempt behind."""
+        stored = []
+        login.side_effect = lambda *args: stored.append(
+            float(_attempt_file(session_file).read_text())
+        )
+        before = time.time()
+
+        _authenticate(_fake_browser(_fake_context()))
+
+        assert before <= stored[0] <= time.time()
+
+    def test_another_processs_attempt_refuses_before_launching_chromium(
+        self, session_file, login, stored_ago, monkeypatch
+    ):
+        """What gates `make scrapers-once` against the service, and manual
+        triggers after a restart."""
+        stored_ago(60)
+        sync_playwright = MagicMock(side_effect=AssertionError("Chromium was launched"))
+        monkeypatch.setattr("playwright.sync_api.sync_playwright", sync_playwright)
+
+        with pytest.raises(LoginCooldownError):
+            _scrape_sync(RUT, PASSWORD, headless=True)
+
+        assert 500 < present(login_cooldown_retry_after()) <= 540
+        sync_playwright.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("in_memory", "on_disk"), [(60, 500), (500, 60)], ids=["memory-newer", "disk-newer"]
+    )
+    def test_the_newer_attempt_counts(
+        self, session_file, login, attempted_ago, stored_ago, in_memory, on_disk
+    ):
+        attempted_ago(in_memory)
+        stored_ago(on_disk)
+
+        assert 500 < present(login_cooldown_retry_after()) <= 540
+
+    def test_an_attempt_past_the_window_logs_in(self, session_file, login, stored_ago):
+        path = stored_ago(601)
+        old = path.read_text()
+
+        _authenticate(_fake_browser(_fake_context()))
+
+        login.assert_called_once()
+        assert float(path.read_text()) > float(old)
+
+    def test_zero_disables_the_stored_attempt_too(
+        self, session_file, login, stored_ago, monkeypatch
+    ):
+        monkeypatch.setenv("BANCHILE_LOGIN_COOLDOWN_MINUTES", "0")
+        stored_ago(1)
+
+        _authenticate(_fake_browser(_fake_context()))
+
+        login.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "content",
+        [b"", b"not a number", b"nan", b"inf", b"-inf", b"\xff\xfe\x00", b"{}"],
+        ids=["empty", "text", "nan", "inf", "minus-inf", "bad-encoding", "json"],
+    )
+    def test_a_corrupt_file_is_no_recent_login(self, session_file, login, content):
+        path = _attempt_file(session_file)
+        path.write_bytes(content)
+
+        _authenticate(_fake_browser(_fake_context()))
+
+        login.assert_called_once()
+        assert time.time() - float(path.read_text()) < 600  # and it heals
+
+    def test_a_future_date_is_no_recent_login(self, session_file, login, stored_ago):
+        stored_ago(-3600)
+
+        _authenticate(_fake_browser(_fake_context()))
+
+        login.assert_called_once()
+
+    def test_a_directory_at_its_path_never_fails_the_run(self, session_file, login, caplog):
+        _attempt_file(session_file).mkdir()
+
+        _authenticate(_fake_browser(_fake_context()))
+
+        login.assert_called_once()
+        assert "could not store the login attempt" in caplog.text
+        assert _last_attempt() is not None  # this process is still gated
+
+    def test_a_nameless_session_path_never_fails_the_gate(self, login, monkeypatch):
+        monkeypatch.setenv("BANCHILE_SESSION_FILE", ".")
+
+        _claim_login_attempt()
+
+        assert _last_attempt() is not None
+
+    def test_the_suite_never_uses_the_checkouts_state(self):
+        """The conftest isolation: with no fixture asked for, the path is a temp one."""
+        path = banchile_web_mod._login_attempt_file()
+
+        assert banchile_web_mod._APP_DIR not in path.parents
+
+
 class TestLoginCooldownRetryAfter:
     """Refused only when a new run would certainly need a full login inside the
     window; the monotonic values are arbitrary (no wall clock)."""
@@ -2392,7 +2575,7 @@ class TestScrapeSyncSession:
         self, session_file, login, attempted_ago, monkeypatch
     ):
         attempted_ago(60)
-        sync_playwright = MagicMock()
+        sync_playwright = MagicMock(side_effect=AssertionError("Chromium was launched"))
         monkeypatch.setattr("playwright.sync_api.sync_playwright", sync_playwright)
 
         with pytest.raises(LoginCooldownError):
@@ -2422,6 +2605,8 @@ class _Clock:
 
     def monotonic(self):
         return self.now
+
+    time = monotonic
 
 
 class TestReadBudget:

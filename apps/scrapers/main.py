@@ -30,6 +30,7 @@ from db.writer import (
     UnresolvedRateScope,
     delete_superseded_transactions,
     finish_scraper_run,
+    last_run_outcome,
     mark_billed_statements,
     retire_vanished_products,
     soft_delete_vanished_transactions,
@@ -482,14 +483,95 @@ def build_scrapers() -> dict[str, BaseScraper]:
     return scrapers
 
 
-async def run_all_once(scrapers: dict[str, BaseScraper]) -> None:
-    """Run all configured scrapers once."""
+_STARTUP_MIN_AGE_ENV = "BANCHILE_STARTUP_MIN_AGE_HOURS"
+_DEFAULT_STARTUP_MIN_AGE_HOURS = 12.0
+
+
+def _startup_min_age_hours() -> float:
+    """`BANCHILE_STARTUP_MIN_AGE_HOURS` (default 12). 0 disables the startup
+    skip, and so does an invalid value: when in doubt, the scrape runs."""
+    raw = os.environ.get(_STARTUP_MIN_AGE_ENV, "").strip()
+    try:
+        hours = float(raw) if raw else _DEFAULT_STARTUP_MIN_AGE_HOURS
+    except ValueError:
+        hours = math.nan
+    if not (math.isfinite(hours) and hours >= 0):
+        logger.warning(
+            "Ignoring %s=%r (expected hours >= 0); the startup run is not skipped",
+            _STARTUP_MIN_AGE_ENV,
+            raw,
+        )
+        return 0.0
+    return hours
+
+
+def _startup_skip_reason(slug: str, scraper: BaseScraper) -> str | None:
+    """Why the service's startup run of `slug` is not needed, or None to run it.
+
+    Only BanChile (issue #173): its bank scores and throttles logins, and
+    restarts, not the daily job, caused most of them. A RUT other than the
+    cached session's runs: the last success was another account's. So does a
+    failed or partial run after the last success, which a skip would hide from
+    the dashboard, and one cut short, which may have logged in to another
+    account (and saved its marker) before reading anything.
+    """
+    if slug != "banchile":
+        return None
+    min_age = _startup_min_age_hours()
+    if min_age == 0 or not banchile_web.cached_session_matches(
+        cast("BanChileScraper", scraper).rut
+    ):
+        return None
+    last_run = last_run_outcome(scraper.method, scraper.institution)
+    if last_run is None or last_run[0] != "success":
+        return None
+    age = (datetime.now(UTC) - last_run[1]).total_seconds() / 3600
+    if not 0 <= age < min_age:
+        return None
+    return (
+        f"startup run skipped: the last successful run is {age:.1f} h old "
+        f"({_STARTUP_MIN_AGE_ENV}={min_age:g})"
+    )
+
+
+def _skip_startup_run(slug: str, scraper: BaseScraper) -> bool:
+    """Record `slug`'s startup run as `skipped` when its data is fresh.
+
+    False means run it, which is also the answer to any failure here. It never
+    awaits, so no manual trigger can slip in between the check and the record.
+    """
+    try:
+        if _RUN_GUARD.holder(scraper.institution) is not None:
+            return False
+        reason = _startup_skip_reason(slug, scraper)
+        if reason is None:
+            return False
+        run_id = start_scraper_run(scraper.method, scraper.institution)
+        finish_scraper_run(run_id, "skipped", error_message=reason)
+    except Exception as e:
+        logger.warning(
+            "Scraper %s: startup freshness check failed, running it (%s)",
+            scraper.name,
+            safe_exception_summary(e),
+        )
+        return False
+    logger.info("Scraper %s: %s", scraper.name, reason)
+    return True
+
+
+async def run_all_once(scrapers: dict[str, BaseScraper], *, startup: bool = False) -> None:
+    """Run all configured scrapers once. `startup` marks the service's own
+    start, which skips a scraper whose data is still fresh
+    (`_startup_skip_reason`); a one-off `SCRAPER_MODE=once` run is a request to
+    read now, so it never does."""
     if not scrapers:
         logger.warning("No scrapers configured. Set env vars to enable them.")
         return
 
     logger.info("Running %d scrapers", len(scrapers))
-    for scraper in scrapers.values():
+    for slug, scraper in scrapers.items():
+        if startup and _skip_startup_run(slug, scraper):
+            continue
         await run_scraper(scraper)
 
 
@@ -1089,7 +1171,8 @@ async def _first_scrape(
     manager: CredentialManager, scraper_set: "ScraperSet", control_port: str | None
 ) -> None:
     """Wait until the stored credentials are applied (or known to be
-    unusable), then build the scrapers and run each once. A scraper must
+    unusable), then build the scrapers and run each once, except one whose
+    data is still fresh (`_startup_skip_reason`). A scraper must
     never log in with credentials the dashboard replaced, so with the
     database down this waits; the control server answers meanwhile."""
     waited = False
@@ -1108,7 +1191,7 @@ async def _first_scrape(
         # the control server, so it stays up waiting for them.
         logger.warning("No scrapers configured yet; add credentials in the dashboard")
         return
-    await run_all_once(scrapers)
+    await run_all_once(scrapers, startup=True)
 
 
 def _require_database_url() -> None:

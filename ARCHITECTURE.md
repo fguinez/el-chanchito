@@ -687,7 +687,10 @@ surface read, movements included, so it's a real authenticated hit even though
 minutes, where validation reports a miss and the full login runs. So hits are
 realistic only shortly after the previous run: a manual refresh shortly after
 one, a service restart shortly after one, and the products-leg fallback within
-a run.
+a run. There is deliberately no keepalive between runs (issue #173): bridging a
+daily gap would take authenticated traffic around the clock on a portal that
+scores bots, to save one login a day. The portal's page also has an idle
+countdown of its own, reset only by clicks, that ends in a server-side logout.
 
 The bank throttles full logins, so there's at most one per
 `BANCHILE_LOGIN_COOLDOWN_MINUTES` window (default 10, `0` disables) whatever
@@ -696,15 +699,38 @@ cache miss inside the window deletes the file and raises `LoginCooldownError`
 instead of calling `_login`, and a run that would certainly need that login (an
 attempt in the window and no session file, `login_cooldown_retry_after`) raises
 it before launching Chromium. A failed attempt counts too, since a quick retry
-is exactly what gets throttled. `LoginCooldownError` is a `RunSkipped`: the
+is exactly what gets throttled, and nothing retries by itself when the window
+ends: after a failed login and a restart inside it, the next automatic run is the
+daily job, about 24 h after that start. The message gives the minutes to wait and
+says to refresh manually. `LoginCooldownError` is a `RunSkipped`: the
 cooldown working as intended, not a bug. `BanChileScraper` logs it as one
 warning and both legs raise it, so a run it stopped is recorded as `skipped`.
 When the transactions leg was refused, the products leg raises that same
 refusal again instead of a balance-only fallback the cooldown would refuse too,
-so the run stores one message. The last attempt is claimed atomically but lives
-in process memory, so a service restart resets the window, and a
-`SCRAPER_MODE=once` / `make scrapers-once` run alongside the service isn't
-gated against it.
+so the run stores one message.
+
+The last attempt is claimed atomically within the process and stored, before the
+login starts, as a wall-clock time in `<session file>.last-login` (written like
+the session file, 0600), and the newer of the two counts. So the window survives
+a service restart, and a `SCRAPER_MODE=once` / `make scrapers-once` run is gated
+against the service and the other way around, as long as both use the same
+session path (host-dev and Compose don't). There is no lock between processes:
+two that claim at the same instant can both log in. A missing, corrupt or
+future-dated file means no recent login, and one that can't be written only
+costs a warning, so this file never fails a run.
+
+Restarts, not the daily job, caused most BanChile logins, so the service's
+startup run skips BanChile when its last `success` run started less than
+`BANCHILE_STARTUP_MIN_AGE_HOURS` ago (default 12, `0` disables;
+`_startup_skip_reason` in `main.py`). The skip is recorded as a `skipped` run
+with its reason. A `partial` or failed run after that success makes it run (a
+skip would hide it on the dashboard), and so do a run cut short after it (still
+`running`: it may have logged in to a new account without reading it), an account marker of another RUT
+(it outlives its session until a login succeeds, so a RUT change shows even
+after a run the cooldown refused), an invalid value and any failure of the check. Manual refreshes, the daily job and
+`SCRAPER_MODE=once` are not affected. The daily job still counts from the process
+start, so after a skipped startup the data can reach 24 h plus that setting
+before the next scheduled run.
 
 Five surfaces feed BanChile's typed products: the dashboard (CLP + USD
 `checking` — the card row there is a static placeholder, so it's skipped), the
@@ -1405,7 +1431,9 @@ Both `method` and `institution` are stored per `scraper_runs` row, and
   or `partial` when something landed).
 - `skipped`: nothing landed and the only failures were legs that raised
   `RunSkipped` (`scrapers/base.py`): the scraper chose not to read this time
-  and nothing is broken, e.g. BanChile's `LoginCooldownError`. Logged and
+  and nothing is broken, e.g. BanChile's `LoginCooldownError`. BanChile's
+  startup run is also recorded as `skipped`, without running any leg, when its
+  data is fresh (`_skip_startup_run`). Logged and
   deduplicated like `SignInRequired`, after which its message follows; a
   sign-in need wins over it, and alongside another failure it counts as an
   error the same way.
@@ -1867,6 +1895,7 @@ Browser → web POST /api/institutions/refresh {institution?}
 | `SCRAPER_CONTROL_HOST` | scrapers | Address the control server binds (default `127.0.0.1`; Compose sets `0.0.0.0`) |
 | `SCRAPER_CONTROL_URL` | web | Base URL the refresh proxy calls (e.g. `http://scrapers:8080`) |
 | `BANCHILE_LOGIN_COOLDOWN_MINUTES` | scrapers | Minimum minutes between full BanChile logins, which also gates manual refreshes (default `10`; `0` disables) |
+| `BANCHILE_STARTUP_MIN_AGE_HOURS` | scrapers | The service's startup run skips BanChile when its last successful run is newer than this many hours (default `12`; `0` disables) |
 | `BANCHILE_BILLED_STATEMENTS` | scrapers | Card statements per currency each BanChile run reads, newest first (default `2`, at most `12`); raise it for a one-off backfill of older billed history |
 
 ### Sealed credentials (V048 to V051)
