@@ -106,8 +106,8 @@ export interface ProductTransaction {
   /** The merchant's own amount and currency (V054); null when not reported. */
   originalAmount: number | null;
   originalCurrency: string | null;
-  /** Linked to an internal transfer: left out of Ingresos/Gastos, still part
-   *  of the balance walk. */
+  /** Linked to an internal transfer: no spending or income in the category
+   *  charts, but part of this product's monthly flow and balance walk. */
   isInternalTransfer: boolean;
   /** A card authorization the merchant has not settled yet (V055). */
   isPending?: boolean;
@@ -471,13 +471,13 @@ export function TransactionWaterfallCard({
             </InteractiveChart>
             <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-red-600" /> Gasto
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#dc2626]" /> Gasto
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-green-600" /> Ingreso
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#16a34a]" /> Ingreso
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-0.5 w-4 rounded bg-blue-600" /> {balanceLabel}
+                <span className="h-0.5 w-4 rounded bg-[#2563eb]" /> {balanceLabel}
               </span>
               <span className="ml-auto">
                 {truncated
@@ -538,7 +538,8 @@ export function MonthlyFlowCard({
       <CardHeader>
         <CardTitle>Flujo mensual</CardTitle>
         <CardDescription>
-          Ingresos y gastos por mes, con el flujo neto resultante
+          Lo que entró y salió por mes, incluidas las transferencias internas,
+          con el flujo neto resultante
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -1067,7 +1068,7 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
               dataKey="market"
               name="Mercado"
               stroke={COLORS.deposited}
-              strokeOpacity={0.6}
+              strokeOpacity={0.85}
               strokeWidth={1.5}
               dot={false}
               connectNulls
@@ -1088,7 +1089,7 @@ function FxRateChart({ series }: { series: FxRateSeries }) {
       {hasMarket && market && (
         <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
           <span
-            className="h-0.5 w-4 rounded opacity-60"
+            className="h-0.5 w-4 rounded opacity-85"
             style={{ backgroundColor: COLORS.deposited }}
           />
           Tipo de cambio de mercado ({market.source})
@@ -1231,7 +1232,7 @@ export function ExchangeRateHistoryCard({
                 dataKey="market"
                 name="Mercado"
                 stroke={COLORS.deposited}
-                strokeOpacity={0.6}
+                strokeOpacity={0.85}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls
@@ -1252,7 +1253,7 @@ export function ExchangeRateHistoryCard({
         {hasMarket && market && (
           <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
             <span
-              className="h-0.5 w-4 rounded opacity-60"
+              className="h-0.5 w-4 rounded opacity-85"
               style={{ backgroundColor: COLORS.deposited }}
             />
             Tipo de cambio de mercado ({market.source})

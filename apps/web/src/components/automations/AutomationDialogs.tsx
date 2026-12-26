@@ -54,7 +54,7 @@ export function NewAutomationMenu({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full rounded-sm px-3 py-2 text-left hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
+                className="w-full rounded-sm px-3 py-2 text-left hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={() => {
                   setOpen(false);
                   onPick(preset);

@@ -76,11 +76,11 @@ export function MonitorCard({ monitor }: { monitor: ApiMonitor }) {
       <Card
         className={cn(
           "transition-colors hover:border-ring/60",
-          !monitor.isActive && "opacity-60"
+          !monitor.isActive && "text-muted-foreground"
         )}
       >
         <CardContent className="flex items-center justify-between gap-4">
-          <div className="min-w-0 space-y-1">
+          <div className={cn("min-w-0 space-y-1", !monitor.isActive && "grayscale")}>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">{monitor.name}</span>
               <StatusBadge status={evaluation.status} />

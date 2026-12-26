@@ -8,6 +8,7 @@ import BudgetPage from "@/app/(dashboard)/budget/page";
 import TransfersPage from "@/app/(dashboard)/transfers/page";
 import ExpensesPage from "@/app/(dashboard)/expenses/page";
 import MonthlyCategoriesPage from "@/app/(dashboard)/expenses/categories/page";
+import MonthlyRubrosPage from "@/app/(dashboard)/expenses/rubros/page";
 import MonitorsPage from "@/app/(dashboard)/monitors/page";
 import MonitorDetailPage from "@/app/(dashboard)/monitors/[id]/page";
 import InstitutionsPage from "@/app/(dashboard)/institutions/page";
@@ -340,7 +341,7 @@ const CASES: Case[] = [
     page: "Inicio",
     Page: HomePage,
     url: "/api/categories/spend",
-    says: "No se pudieron cargar los gastos por categoría.",
+    says: "No se pudieron cargar los gastos.",
     never: /Todavía no hay gastos/,
     keeps: "Todo en orden",
     shows: "Todavía no hay gastos este mes.",
@@ -416,7 +417,7 @@ const CASES: Case[] = [
     page: "Gastos",
     Page: ExpensesPage,
     url: "/api/categories/spend",
-    says: "No se pudieron cargar los gastos por categoría.",
+    says: "No se pudieron cargar los gastos.",
     keeps: "Supermercado",
   },
   {
@@ -511,6 +512,14 @@ const CASES: Case[] = [
     Page: MonthlyCategoriesPage,
     url: "/api/categories/spend",
     says: "No se pudieron cargar los gastos por categoría.",
+    never: /Sin gastos/,
+    shows: "Sin gastos en los últimos 12 meses.",
+  },
+  {
+    page: "Gastos por rubro",
+    Page: MonthlyRubrosPage,
+    url: "/api/categories/spend",
+    says: "No se pudieron cargar los gastos por rubro.",
     never: /Sin gastos/,
     shows: "Sin gastos en los últimos 12 meses.",
   },

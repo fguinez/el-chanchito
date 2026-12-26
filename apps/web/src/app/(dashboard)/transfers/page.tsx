@@ -825,8 +825,8 @@ export default function TransfersPage() {
                       key={t.id}
                       id={`transfer-${t.id}`}
                       className={cn(
-                        "opacity-60 transition-colors",
-                        highlightId === t.id && "bg-muted opacity-100"
+                        "transition-colors",
+                        highlightId === t.id ? "bg-muted" : "text-muted-foreground"
                       )}
                     >
                       <TableCell className="whitespace-nowrap">
