@@ -403,7 +403,7 @@ For the email parser, you need a Gmail App Password (not your regular password):
 |---|---|---|
 | **Inicio** | `/` | Monitors in warning or alert, scraper status, quick actions |
 | **Monitores** | `/monitors` | Formula alerts over product values; each monitor's page (`/monitors/[id]`) charts its history and manages its monthly variaciones |
-| **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
+| **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots; "¿Qué movió mi patrimonio?" breaks a period down by product |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
 | **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`), manual entry form, CSV import |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
@@ -1271,6 +1271,27 @@ curl -X POST http://localhost:3000/api/wealth \
 Amounts are rounded to whole pesos. `make seed-legacy-history` posts a set of
 synthetic legacy snapshots for demos.
 
+### What moved net worth
+
+The **¿Qué movió mi patrimonio?** card lists the products behind the change in
+ahorro between two days, largest first, and adds up exactly to the chart's
+difference. Pick a quick period, or type two dates and press **Comparar**.
+
+- Paying a debt raises ahorro; the money leaving the account lowers it.
+- **Cambios de registro** groups products that "empezó a registrarse" inside the
+  period, and cards whose debt started or stopped being reported. The first
+  balance changes the total without being a gain or a loss; what the product
+  moved after that is shown beside it.
+- For Fintual goals and stocks, "Aportes netos" and "rentabilidad" appear only
+  when the reported figures can tell them apart. Other investments say that they
+  cannot be split.
+- A closed product, or one whose balance stopped being read, says so with its
+  last date.
+- Both dates use today's exchange rates and crypto prices, so the effect of
+  those moving is not shown.
+- Dates before the first day with product balances are refused: legacy snapshots
+  only have totals.
+
 ## API Reference
 
 All API routes are under `/api/`:
@@ -1317,6 +1338,7 @@ All API routes are under `/api/`:
 | POST | `/api/transfers/suggestions/confirm` | `{ sourceTransactionId, targetTransactionId }` (pair) or `{ sourceTransactionId, targetProductId }` (one-sided): creates and links a resolved transfer and saves the pattern; 201 with the transfer, 409 when a row is already linked or flagged |
 | POST | `/api/transfers/suggestions/dismiss` | `{ sourceTransactionId, targetTransactionId? }`: hides that suggestion (no target = the debit's one-sided suggestions); idempotent |
 | GET/POST/DELETE | `/api/wealth` | Net-worth series (GET); backdate a legacy snapshot before the derived series starts (POST); delete a legacy snapshot (DELETE) |
+| GET | `/api/wealth/changes` | What moved net worth between two dates (`?from=&to=`, both required): the two points compared, `change` and one row per product adding up to it (`change`, `status`, `from`, `to`, `split`, `lastCheckedOn`...), largest first; 400 with `reason` and `supportedFrom` when `from` is before the first computed point |
 | POST | `/api/auth/login` | Exchange `DASHBOARD_PASSWORD` for a session cookie |
 | POST | `/api/auth/logout` | Clear the session cookie (public) |
 | GET | `/api/auth/session` | `{ enabled, authenticated }` (public) |
