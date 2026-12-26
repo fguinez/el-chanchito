@@ -1123,8 +1123,20 @@ other filter and stays in the URL (`?rubro=supermercados,5812,none`).
 **Ver por: Categoría | Rubro** switches the spending chart on Gastos, Inicio,
 and each product and institution page. It appears once some of the spend shown
 has a rubro; when only part of it does, a note gives the share. Clicking a rubro
-filters the Gastos list by it. On Gastos, a rubro filter also narrows the
-category chart, and a category filter the rubro chart.
+filters the Gastos list by it (on Inicio, it opens the rubro's panel). On
+Gastos, a rubro filter also narrows the category chart, and a category filter
+the rubro chart.
+
+**Gastos > Rubros** (`/expenses/rubros`) shows monthly spending by rubro group
+as stacked bars and a table, like the Categorías tab next to it. Expand a group
+to see its codes; a "Devoluciones e ingresos" line under them covers codes that
+got more back than they spent in a month. Spending without a rubro has its own
+"Sin rubro" row, last, and the header gives the share of spending that has one.
+Choosing a rubro opens its panel, the same one categories have: period, monthly
+bars, splits by code, product and institution, "Categorías en este rubro" and
+its transactions. A category's panel shows "Rubros en esta categoría" when any
+of its spending has one. Each line of those two sections opens Gastos with both
+filters and the panel's period. Rubros are a fixed list: nothing here edits them.
 
 ## Transaction locations
 

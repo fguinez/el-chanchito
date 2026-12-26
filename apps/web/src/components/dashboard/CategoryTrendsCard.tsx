@@ -3,7 +3,7 @@
 // Inicio's "Gastos por categoría" (or by rubro): the five that spent the most
 // this month so far next to the same days of last month, with the change (red
 // when spending went up). A category opens its detail panel on Categorías, a
-// rubro its transactions on Gastos.
+// rubro its own on Gastos > Rubros.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -24,7 +24,7 @@ import {
 } from "@/components/charts/spend-dimension";
 import {
   categoryDetailHref,
-  spendExpensesHref,
+  rubroDetailHref,
   type SpendDimension,
 } from "@/lib/category-spend";
 import {
@@ -60,9 +60,7 @@ export function CategoryTrendsCard() {
 
   const rubro = dimension === "rubro";
   const hrefFor = (key: string | null) =>
-    current.data?.dimension === "rubro"
-      ? spendExpensesHref("rubro", key, windows.current)
-      : categoryDetailHref(key);
+    current.data?.dimension === "rubro" ? rubroDetailHref(key) : categoryDetailHref(key);
 
   return (
     <Card>
@@ -77,7 +75,7 @@ export function CategoryTrendsCard() {
         <CardAction>
           <Button asChild variant="outline" size="sm">
             {rubro ? (
-              <Link href="/expenses?by=rubro">Ver todos</Link>
+              <Link href="/expenses/rubros">Ver todos</Link>
             ) : (
               <Link href="/categories">Ver todas</Link>
             )}

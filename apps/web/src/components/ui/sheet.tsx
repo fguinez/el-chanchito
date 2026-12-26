@@ -38,15 +38,20 @@ function SheetOverlay({
   )
 }
 
-/** Panel sliding in from one edge: full width on phones, `max-w-md` from `sm`. */
+/** Panel sliding in from one edge: full width on phones, `max-w-md` from `sm`.
+ *  Closing returns the focus to what had it on opening (Radix alone only does
+ *  so for a SheetTrigger), or to the panel below if that is gone. */
 function SheetContent({
   className,
   children,
   side = "right",
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "right" | "left"
 }) {
+  const returnTo = React.useRef<HTMLElement[]>([])
   return (
     <SheetPrimitive.Portal>
       <SheetOverlay />
@@ -60,6 +65,22 @@ function SheetContent({
             "left-0 border-r motion-safe:data-[state=open]:animate-sheet-in-left motion-safe:data-[state=closed]:animate-sheet-out-left",
           className
         )}
+        onOpenAutoFocus={(event) => {
+          const opener = document.activeElement
+          const below = opener?.closest<HTMLElement>('[data-slot="sheet-content"]')
+          returnTo.current =
+            opener instanceof HTMLElement && opener !== document.body
+              ? [opener, ...(below ? [below] : [])]
+              : []
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          const target = returnTo.current.find((el) => el.isConnected)
+          if (event.defaultPrevented || !target) return
+          event.preventDefault()
+          target.focus()
+        }}
         {...props}
       >
         {children}

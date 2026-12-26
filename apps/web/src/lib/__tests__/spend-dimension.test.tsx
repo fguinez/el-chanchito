@@ -194,16 +194,24 @@ describe("the rubro filter on Gastos", () => {
 });
 
 describe.each([
-  { name: "Inicio", card: <CategoryTrendsCard /> },
-  { name: "the product page", card: <CategorySpendCard scope={{ productId: CATEGORY }} /> },
-])("the toggle on $name", ({ card }) => {
-  it("switches to rubros that link to Gastos, and back", async () => {
+  {
+    name: "Inicio",
+    card: <CategoryTrendsCard />,
+    rubroHref: /^\/expenses\/rubros\?rubro=supermercados$/,
+  },
+  {
+    name: "the product page",
+    card: <CategorySpendCard scope={{ productId: CATEGORY }} />,
+    rubroHref: /^\/expenses\?rubro=supermercados&from=.*by=rubro/,
+  },
+])("the toggle on $name", ({ card, rubroHref }) => {
+  it("switches to rubros with their links, and back", async () => {
     render(card);
     fireEvent.click(await screen.findByRole("button", { name: "Rubro" }));
     expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
 
     const link = await screen.findByRole("link", { name: /^Supermercados/ });
-    expect(link.getAttribute("href")).toMatch(/^\/expenses\?rubro=supermercados&from=.*by=rubro/);
+    expect(link.getAttribute("href")).toMatch(rubroHref);
     expect(screen.getByText("Gastos por rubro")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Categoría" }));

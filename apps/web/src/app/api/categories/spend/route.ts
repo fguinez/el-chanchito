@@ -57,8 +57,8 @@ const rubroLabel = sql<string | null>`merchant_category_label(${effectiveMerchan
  * rows then read "Sin subcategoría". Scoped to a subcategory, only its rows
  * count, under its own name.
  * Beside the spend, every category, group and the whole scope carry their
- * gross `expenses`, `income` and `net`; with a `categoryId`, product and
- * institution groups with income alone are listed too.
+ * gross `expenses`, `income` and `net`; with a `categoryId` or `rubro`,
+ * groups with income alone are listed too.
  * `dimension=rubro` keys entries by rubro group (`split=1`: by code), with
  * "Sin rubro" for rows without a code and a `coverage` figure;
  * `groupBy=category` then groups by rubro.
@@ -280,9 +280,8 @@ export async function GET(request: NextRequest) {
         groupBy,
         // Empty months are filled in only over a closed window.
         from && to ? { from, to } : undefined,
-        // One category's panel shows where its income lands too; the rubro
-        // lens is expenses only, so it never lists income-only groups.
-        { keepIncomeGroups: categoryId != null && !rubro, labels }
+        // One category's or rubro's panel shows where its income lands too.
+        { keepIncomeGroups: categoryId != null || rubros != null, labels }
       ).map((group) => {
         if (groupBy !== "category") {
           return { ...group, label: groupLabels.get(group.key) ?? group.key };
