@@ -74,7 +74,7 @@ A scraper is enabled only when its credentials are present (Mercado Pago, which 
 
 ```bash
 make test        # all tests: vitest (web) + pytest (scrapers, product-model)
-make test-db     # the Python tests plus the DB tests, on a throwaway Postgres
+make test-db     # the same tests plus the DB tests, on a throwaway Postgres
 make typecheck   # tsc --noEmit (web) + ty check (Python)
 make lint        # eslint (web) + ruff check and format check (Python)
 make format-py   # apply ruff fixes and formatting to all Python code
@@ -114,9 +114,9 @@ For full detail, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 `make test` runs both suites: vitest for the dashboard (`make test-ts`) and pytest (`make test-py`) for the scrapers and `packages/product-model`, including a codegen drift test that fails if the generated TypeScript/JSON artifacts fall behind the registry.
 
-The DB writer tests (`apps/scrapers/tests/test_writer_db.py`) run the real writer SQL on a schema built from every migration, and are skipped unless `TEST_DATABASE_URL` is set. `make test-db` starts a throwaway `postgres-test` container (data in tmpfs, port 5436, or the `POSTGRES_TEST_PORT` shell variable; the Makefile does not read it from `.env`), runs `make test-py` against it, and leaves it up for the next run; `make test-db-down` removes it. Only ever point `TEST_DATABASE_URL` at a disposable server: the tests create and drop their own `chanchito_test_*` databases on it. When it is set but the server is unreachable, or unset in CI, the DB tests fail instead of skipping.
+The DB tests run real SQL on a schema built from every migration: the scrapers' (pytest marker `db`) and the dashboard's `apps/web/src/lib/__tests__/*.db.test.ts`. They are skipped unless `TEST_DATABASE_URL` is set. `make test-db` starts a throwaway `postgres-test` container (data in tmpfs, port 5436, or the `POSTGRES_TEST_PORT` shell variable; the Makefile does not read it from `.env`), runs `make test` against it, and leaves it up for the next run; `make test-db-down` removes it. While it is up, `TEST_DATABASE_URL=postgres://finance:finance@127.0.0.1:5436/postgres make test-ts` runs only the dashboard side, and the same with `make test-py` only the Python side. Only ever point `TEST_DATABASE_URL` at a disposable server: the tests create and drop their own `chanchito_test_*` databases on it. When it is set but the server is unreachable, or unset in CI, the DB tests fail instead of skipping; a new dashboard suite gets this by using `describeDb` from `apps/web/src/lib/__tests__/db-suite.ts`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and push to `main`: typecheck, lint and vitest for the dashboard, Ruff lint and format checks for all Python code, and the full Python suite, DB tests included, against a Postgres service.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and push to `main`: typecheck, lint and vitest for the dashboard, Ruff lint and format checks for all Python code, and the full Python suite. Both suites include their DB tests, each against its own Postgres service.
 
 ## Further reading
 

@@ -2,16 +2,17 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
 // GET /api/categories/spend against a real PostgreSQL: the grouped partial
 // sums, the window, and the rows that never count (soft-deleted, internal
 // transfers). Runs only with TEST_DATABASE_URL naming a disposable server
 // (`make test-db-up` starts one): the suite creates its own chanchito_test_*
 // database, applies every migration with migrate.mjs, and drops it at the end.
-// Without the variable it is skipped. Provider rates are stubbed so nothing
-// reaches the network.
+// Without the variable it is skipped, or fails in CI. Provider rates are
+// stubbed so nothing reaches the network.
 //
 // Every name, description and amount is synthetic (see the repo's personal
 // data policy).
@@ -20,12 +21,11 @@ vi.mock("@/lib/rate-book", () => ({
   getRateBook: async () => ({ provider: { CLP: 1 }, overrides: [] }),
 }));
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type SpendRoute = typeof import("@/app/api/categories/spend/route");
 
-describe.skipIf(!ADMIN_URL)("category spend (real PostgreSQL)", () => {
+describeDb("category spend (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;

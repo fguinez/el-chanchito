@@ -2,19 +2,19 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { CREDENTIAL_ALGORITHM_V2, CREDENTIAL_SCHEME_V2 } from "@/lib/credentials/seal";
 import { XWING_ENC_BYTES, XWING_PUBLIC_KEY_BYTES } from "@/lib/credentials/xwing";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
-// The dashboard's writes to the sealed credentials (V048-V051) against a
-// real PostgreSQL: a save lands only under the active key, and one that waits
-// on a rotation never lands under the key it retired. Runs only with
+// The dashboard's writes to the sealed credentials (V048-V051) against a real
+// PostgreSQL: a save lands only under the active key, and one that waits on a
+// rotation never lands under the key it retired. Runs only with
 // TEST_DATABASE_URL naming a disposable server (`make test-db-up` starts one);
-// without it the suite is skipped. Keys are random bytes and every sealed
-// blob is filler: nothing here is a real credential.
+// without it the suite is skipped, or fails in CI. Keys are random bytes and
+// every sealed blob is filler: nothing here is a real credential.
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type Lib = typeof import("@/lib/credentials/db");
@@ -28,7 +28,7 @@ function fakeKey() {
 
 const SEALED = { fieldKey: "api_key", sealed: new Uint8Array(XWING_ENC_BYTES + 16).fill(7) };
 
-describe.skipIf(!ADMIN_URL)("sealed credential writes (real PostgreSQL)", () => {
+describeDb("sealed credential writes (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;

@@ -2222,22 +2222,26 @@ migration file (each in its own transaction, recorded in `_migrations` like
 `migrate.mjs` does), and each test clones it into its own `chanchito_test_*`
 database, points `DATABASE_URL` at it, resets the writer's pool, and drops it
 at teardown. The server comes from `TEST_DATABASE_URL`, which must name a
-disposable one: unset, the DB tests skip; set but unreachable, they fail.
-`make test-db` provides it as the `postgres-test` compose service (profile
-`test`, so `make up` never starts it; data in tmpfs; port 5436 or
-`POSTGRES_TEST_PORT`).
+disposable one: unset, the DB tests skip (in CI they fail); set but
+unreachable, they fail. The web suites that need real SQL
+(`apps/web/src/lib/__tests__/*.db.test.ts`) follow the same rule through
+`describeDb` in `db-suite.ts`: each creates its own `chanchito_test_*`
+database, applies every migration with `migrate.mjs`, and drops it at the end.
+`make test-db` runs every suite on such a server, the `postgres-test` compose
+service (profile `test`, so `make up` never starts it; data in tmpfs; port 5436
+or `POSTGRES_TEST_PORT`).
 
 CI (`.github/workflows/ci.yml`, GitHub Actions) runs on every pull request and
-push to `main`. The lint and test jobs: `web` (`make typecheck-web`,
-`make lint-web`, `make test-ts`), `python-lint` (`ruff check`,
-`ruff format --check` and `ty check` over every Python tree; Ruff is configured
-by the root `ruff.toml`, ty by the root `pyproject.toml`, and both are pinned in
-its `dev` group), `python` (`uv sync --locked`, then `make test-py` against a
-`postgres:16-alpine` service, so the DB tests run rather than skip) and
-`python-cross-platform` (the same suites, DB tests deselected, natively on macOS
-and Windows). The Python jobs install through `astral-sh/setup-uv` from
-`uv.lock`. None downloads a Playwright browser; no
-test launches one.
+push to `main`. The lint and test jobs: `web` (`make typecheck-web`, `make
+lint-web`, `make test-ts` with its own `postgres:16-alpine` service, so its DB
+tests run too), `python-lint` (`ruff check`, `ruff format --check` and `ty
+check` over every Python tree; Ruff is configured by the root `ruff.toml`, ty
+by the root `pyproject.toml`, and both are pinned in its `dev` group), `python`
+(`uv sync --locked`, then `make test-py` against a `postgres:16-alpine`
+service, so the DB tests run rather than skip) and `python-cross-platform` (the
+same suites, DB tests deselected, natively on macOS and Windows). The Python
+jobs install through `astral-sh/setup-uv` from `uv.lock`. None downloads a
+Playwright browser; no test launches one.
 
 ## Tech Stack
 

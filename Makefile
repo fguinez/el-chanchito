@@ -115,7 +115,7 @@ format-py: require-uv ## Apply Ruff fixes and format all Python code
 
 test: test-ts test-py ## Run all tests (TypeScript + Python)
 
-test-ts: ## Run TypeScript tests only
+test-ts: ## Run TypeScript tests only (DB tests skip unless TEST_DATABASE_URL is set)
 	pnpm --filter @chanchito/web test
 
 test-py: ## Run Python tests only (DB tests skip unless TEST_DATABASE_URL is set)
@@ -126,9 +126,9 @@ test-py: ## Run Python tests only (DB tests skip unless TEST_DATABASE_URL is set
 # The DB tests create and drop their own chanchito_test_* databases on the
 # server TEST_DATABASE_URL names, so it must be a disposable one: this target
 # points it at the tmpfs `postgres-test` service, never at the dev database.
-test-db: test-db-up ## Run the Python tests, DB tests included, against the throwaway test PostgreSQL
+test-db: test-db-up ## Run all tests (TypeScript + Python), DB tests included, against the throwaway test PostgreSQL
 	TEST_DATABASE_URL=postgres://finance:finance@127.0.0.1:$${POSTGRES_TEST_PORT:-5436}/postgres \
-		$(MAKE) test-py
+		$(MAKE) test
 
 test-db-up: ## Start the throwaway test PostgreSQL (tmpfs, port 5436)
 	docker compose --profile test up -d --wait postgres-test

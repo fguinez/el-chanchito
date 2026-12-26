@@ -5,6 +5,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { actionsSchema, conditionSchema } from "@/lib/automations/schema";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
 // The automations API and helpers (V052) against a real PostgreSQL: create and
 // apply, edit and delete with and without recompute, the preview counts, the
@@ -12,13 +13,12 @@ import { actionsSchema, conditionSchema } from "@/lib/automations/schema";
 // drop automations, and the three example automations end to end. Runs only
 // with TEST_DATABASE_URL naming a disposable server (`make test-db-up` starts
 // one): the suite creates its own chanchito_test_* database, applies every
-// migration with migrate.mjs, and drops it at the end. Without the variable
-// it is skipped.
+// migration with migrate.mjs, and drops it at the end. Without the variable it
+// is skipped, or fails in CI.
 //
 // Every name, description and amount is synthetic (see the repo's personal
 // data policy): fake products, card 1234, $ 999.999 / $ 1.000.000 movements.
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type Db = typeof import("@/lib/db");
@@ -47,7 +47,7 @@ interface TxnOptions {
   longitude?: number;
 }
 
-describe.skipIf(!ADMIN_URL)("automations (real PostgreSQL)", () => {
+describeDb("automations (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;
