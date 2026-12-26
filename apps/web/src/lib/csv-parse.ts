@@ -45,8 +45,9 @@ const QUOTED_CELL: Record<string, RegExp> = {
 const plainCell = (cell: string) => cell.replace(/^"|"$/g, "").trim();
 
 /** Splits one line into trimmed cells. A cell whose quotes do not close is read
- *  as plain text up to the next separator, so a stray quote never swallows the
- *  cells after it; a line quoted as a whole is split at every separator. */
+ *  as plain text up to the next separator, so an unclosed quote does not swallow
+ *  the cells after it. A line quoted as a whole, with or without empty cells
+ *  after it, is split at every separator. */
 function splitLine(line: string, sep: string): string[] {
   const cells: string[] = [];
   let pos = 0;
@@ -64,7 +65,8 @@ function splitLine(line: string, sep: string): string[] {
     cells.push(plainCell(line.slice(pos, end)));
     pos = end + 1;
   }
-  return cells.length === 1 ? line.split(sep).map(plainCell) : cells;
+  const quotedWhole = cells[0].includes(sep) && cells.slice(1).every((cell) => !cell);
+  return quotedWhole ? line.split(sep).map(plainCell) : cells;
 }
 
 /**

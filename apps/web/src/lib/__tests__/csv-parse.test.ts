@@ -69,6 +69,13 @@ describe("splitCsvRows", () => {
     ]);
   });
 
+  it("splits lines that are quoted as a whole before trailing separators", () => {
+    expect(splitCsvRows('"Glosa;Monto";;\n"COMERCIO;1";;')).toEqual([
+      ["Glosa", "Monto", "", ""],
+      ["COMERCIO", "1", "", ""],
+    ]);
+  });
+
   it.each([["Fecha;Monto"], ['"Fecha";"Monto"']])("drops a BOM before %s", (header) => {
     expect(splitCsvRows(`\uFEFF${header}\n05/03/2026;1`)[0]).toEqual(["Fecha", "Monto"]);
   });
