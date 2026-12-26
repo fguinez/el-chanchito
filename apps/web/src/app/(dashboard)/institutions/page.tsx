@@ -80,7 +80,7 @@ export default function InstitutionsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 max-[24rem]:flex-wrap">
         <div>
           <h2 className="text-2xl font-bold">Instituciones</h2>
           <p className="text-sm text-muted-foreground">
@@ -187,7 +187,7 @@ export default function InstitutionsPage() {
                     fallbackClassName="transition-colors group-hover:bg-primary/10"
                   />
                   <div>
-                    <CardTitle className="flex items-center gap-2 text-lg transition-colors group-hover:text-primary">
+                    <CardTitle className="flex flex-wrap items-center gap-2 text-lg transition-colors group-hover:text-primary">
                       {inst.name}
                       <Badge variant="secondary" className="text-xs">
                         {INSTITUTION_KIND_LABELS[inst.kind] ?? inst.kind}

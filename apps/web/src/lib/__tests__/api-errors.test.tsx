@@ -730,6 +730,29 @@ it("does not count zero while a search follows a load that failed", async () => 
   }
 });
 
+it("keeps the rows when the next page fails, and retries only that page", async () => {
+  const rows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...TRANSACTION,
+      id: `x${from + i}`,
+      createdAt: "2026-10-01T12:00:00Z",
+    }));
+  // One row over the page size: the list goes on.
+  broken["GET /api/transactions"] = json(rows(0, 51));
+  render(<ExpensesPage />);
+  const more = await screen.findByRole("button", { name: "Cargar más" });
+
+  broken["GET /api/transactions"] = FAILURES["HTTP 500 with JSON"];
+  fireEvent.click(more);
+  const alert = await alertWith("No se pudieron cargar más transacciones.");
+  expect(pageText()).toContain("50 transacciones");
+
+  broken["GET /api/transactions"] = json(rows(50, 1));
+  fireEvent.click(retryOf(alert));
+  await waitFor(() => expect(pageText()).toContain("51 transacciones"));
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+});
+
 it("says a monitor shown as a figure could not be updated", async () => {
   HEALTHY["/api/monitors/m1"] = {
     ...MONITOR,

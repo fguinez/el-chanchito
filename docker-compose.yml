@@ -17,8 +17,8 @@ services:
       timeout: 5s
       retries: 5
 
-  # Throwaway server for the scraper DB tests (`make test-db`): data lives in
-  # tmpfs and is gone when the container stops, so it never holds real data.
+  # Throwaway server for the DB tests (`make test-db`): data lives in tmpfs
+  # and is gone when the container stops, so it never holds real data.
   # The `test` profile keeps `make up` / `make db-up` from starting it.
   postgres-test:
     image: postgres:16-alpine
@@ -50,6 +50,9 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-finance}:${POSTGRES_PASSWORD:-finance}@postgres:5432/${POSTGRES_DB:-finance}
       # Internal-only control endpoint on the scraper service (see below).
       SCRAPER_CONTROL_URL: ${SCRAPER_CONTROL_URL:-http://scrapers:8080}
+      # Calendar days (snapshot grouping, DAY_OF_MONTH(), "today") are read in
+      # the process timezone, and the image defaults to UTC.
+      TZ: ${TZ:-America/Santiago}
       # 1 lets Credenciales store an IMAP host outside the known list (set it
       # on the scrapers service too).
       EMAIL_IMAP_ALLOW_CUSTOM_HOST: ${EMAIL_IMAP_ALLOW_CUSTOM_HOST:-}
@@ -74,6 +77,8 @@ services:
       dockerfile: apps/scrapers/Dockerfile
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-finance}:${POSTGRES_PASSWORD:-finance}@postgres:5432/${POSTGRES_DB:-finance}
+      # Same timezone as web (scraped dates are Chile's whatever this says).
+      TZ: ${TZ:-America/Santiago}
       BANCHILE_RUT: ${BANCHILE_RUT:-}
       BANCHILE_PASSWORD: ${BANCHILE_PASSWORD:-}
       SANTANDER_RUT: ${SANTANDER_RUT:-}
@@ -114,6 +119,9 @@ services:
       # Minimum minutes between full Banco de Chile logins, which also gates
       # manual refreshes (empty = default 10).
       BANCHILE_LOGIN_COOLDOWN_MINUTES: ${BANCHILE_LOGIN_COOLDOWN_MINUTES:-}
+      # Skip its startup run when the last success is newer than this many
+      # hours (empty = default 12, 0 = never skip).
+      BANCHILE_STARTUP_MIN_AGE_HOURS: ${BANCHILE_STARTUP_MIN_AGE_HOURS:-}
       # Card statements per currency each Banco de Chile run reads (empty =
       # default 2, at most 12); raise it only for a one-off backfill.
       BANCHILE_BILLED_STATEMENTS: ${BANCHILE_BILLED_STATEMENTS:-}

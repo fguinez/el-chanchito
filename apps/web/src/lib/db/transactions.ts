@@ -1,6 +1,7 @@
 import { and, desc, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { searchTokens } from "@/lib/transaction-search";
+import type { TransactionPosition } from "@/lib/transactions-page";
 import { categories, transactions } from "./schema";
 
 /** A visible (not soft-deleted, V033) transaction. Centralizes the
@@ -36,6 +37,24 @@ export const newestTransactionsFirst = [
   desc(transactions.createdAt),
   desc(transactions.id),
 ];
+
+/** createdAt cut to the millisecond its JSON carries. */
+const createdAtMs = sql`date_trunc('milliseconds', ${transactions.createdAt})`;
+
+/** newestTransactionsFirst for a list read in pages: with createdAt cut to
+ *  what the client gets back, a row's own fields say exactly which rows come
+ *  below it. */
+export const pagedTransactionsOrder = [
+  desc(transactions.transactionDate),
+  desc(createdAtMs),
+  desc(transactions.id),
+];
+
+/** Rows below `position` in pagedTransactionsOrder. */
+export function belowTransaction(position: TransactionPosition): SQL {
+  const { transactionDate, createdAt, id } = position;
+  return sql`(${transactions.transactionDate}, ${createdAtMs}, ${transactions.id}) < (${transactionDate}::date, ${createdAt}::timestamptz, ${id}::uuid)`;
+}
 
 /** displayDescription over a given transactions table, possibly an `alias()`
  *  (a query that joins transactions twice, like a transfer's two legs, needs

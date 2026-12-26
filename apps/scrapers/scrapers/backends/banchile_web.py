@@ -1888,28 +1888,41 @@ def _load_session_state(path: Path) -> tuple[dict | None, str]:
     return state, ""
 
 
-def _save_session(context, path: Path, rut: str) -> None:
-    """Persist `context`'s storage state to `path`; best-effort, never raises.
+def cached_session_matches(rut: str) -> bool:
+    """False when the cached session is not known to be `rut`'s; True when it
+    is, or when nothing was ever cached. The marker outlives a deleted session
+    until the next login succeeds, so a RUT change still shows after a run the
+    cooldown refused."""
+    return session_account.belongs_to(_session_file(), rut)
+
+
+def _write_private(path: Path, payload: str) -> None:
+    """Replace `path` with `payload`, or raise and leave it as it was.
 
     Written to a fresh same-directory `mkstemp` file (0o600, created
-    exclusively) and swapped in with `os.replace`, so the secret is never
-    readable by others and a crash can't leave a half-written cache.
+    exclusively) and swapped in with `os.replace`, so it is never readable by
+    others and a crash can't leave it half-written.
     """
-    tmp = None
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name)
     try:
-        payload = json.dumps(context.storage_state())
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name)
         with os.fdopen(fd, "w") as fh:
             fh.write(payload)
         os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _save_session(context, path: Path, rut: str) -> None:
+    """Persist `context`'s storage state to `path`; best-effort, never raises."""
+    try:
+        _write_private(path, json.dumps(context.storage_state()))
         session_account.write_account(path, rut)
     except Exception as exc:
         logger.warning("BanChile: could not save the session cache (%s)", type(exc).__name__)
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
 
 
 def _discard_session(path: Path) -> None:
@@ -1965,8 +1978,9 @@ def _restore_session(browser, state: dict):
 _LOGIN_COOLDOWN_ENV = "BANCHILE_LOGIN_COOLDOWN_MINUTES"
 _DEFAULT_LOGIN_COOLDOWN_MINUTES = 10
 
-# `time.monotonic()` of the last attempt, in process memory. Claimed from the
-# scrape's executor thread and read from the control server's.
+# `time.monotonic()` of this process's last attempt. Claimed from the scrape's
+# executor thread and read from the control server's. The same attempt is also
+# kept on disk (`_login_attempt_file`), for a restart and for other processes.
 _login_attempt_lock = threading.Lock()
 _last_login_attempt: float | None = None
 
@@ -1992,10 +2006,49 @@ def _login_cooldown_seconds() -> float:
     return seconds
 
 
-def _cooldown_left(last_attempt: float | None, now: float) -> float | None:
-    if last_attempt is None:
+def _login_attempt_file() -> Path:
+    """The last attempt's wall-clock time, in epoch seconds. Named after the
+    session file, so the same volume and ignore rules cover it."""
+    path = _session_file()
+    return path.with_name(path.name + ".last-login")
+
+
+def _stored_attempt_age() -> float | None:
+    """Seconds since the attempt on disk. A missing, unreadable, corrupt or
+    future-dated file means no known attempt, never a failed run."""
+    try:
+        attempted_at = float(_login_attempt_file().read_text())
+    except FileNotFoundError:
         return None
-    remaining = last_attempt + _login_cooldown_seconds() - now
+    except (OSError, ValueError) as exc:  # ValueError: not a number, bad encoding or path
+        logger.warning("BanChile: ignoring the stored login attempt (%s)", type(exc).__name__)
+        return None
+    # After the read, so an attempt stored meanwhile can't look future-dated.
+    age = time.time() - attempted_at
+    return age if math.isfinite(age) and age >= 0 else None
+
+
+def _store_login_attempt() -> None:
+    """Persist an attempt made now; best-effort, never raises."""
+    try:
+        _write_private(_login_attempt_file(), f"{time.time()}\n")
+    except Exception as exc:
+        logger.warning("BanChile: could not store the login attempt (%s)", type(exc).__name__)
+
+
+def _last_attempt_age(now: float) -> float | None:
+    """Seconds since the newest attempt known here or on disk; `now` is
+    monotonic. Call it with `_login_attempt_lock` held."""
+    ages = [_stored_attempt_age()]
+    if _last_login_attempt is not None:
+        ages.append(now - _last_login_attempt)
+    return min((age for age in ages if age is not None), default=None)
+
+
+def _cooldown_left(attempt_age: float | None) -> float | None:
+    if attempt_age is None:
+        return None
+    remaining = _login_cooldown_seconds() - attempt_age
     return remaining if remaining > 0 else None
 
 
@@ -2003,21 +2056,23 @@ def _cooldown_error(remaining: float) -> LoginCooldownError:
     # No `;`: callers join run warnings with it.
     return LoginCooldownError(
         "full login skipped to avoid the bank's login throttling "
-        f"(allowed again in {math.ceil(remaining)}s)"
+        f"(wait {math.ceil(remaining / 60)} min, then refresh manually)"
     )
 
 
 def _claim_login_attempt() -> None:
     """Record a full login attempt now, or raise `LoginCooldownError` if the
-    last one is still inside the window. Atomic, so concurrent runs can't both
-    pass."""
+    last one is still inside the window. Atomic within the process, so
+    concurrent runs can't both pass; another process sees the attempt once it
+    is stored, before the login starts."""
     global _last_login_attempt
     with _login_attempt_lock:
         now = time.monotonic()
-        remaining = _cooldown_left(_last_login_attempt, now)
+        remaining = _cooldown_left(_last_attempt_age(now))
         if remaining is not None:
             raise _cooldown_error(remaining)
         _last_login_attempt = now
+        _store_login_attempt()
 
 
 def login_cooldown_retry_after(now: float | None = None) -> float | None:
@@ -2030,8 +2085,8 @@ def login_cooldown_retry_after(now: float | None = None) -> float | None:
     `time.monotonic()` value, for tests.
     """
     with _login_attempt_lock:
-        last_attempt = _last_login_attempt
-    remaining = _cooldown_left(last_attempt, time.monotonic() if now is None else now)
+        attempt_age = _last_attempt_age(time.monotonic() if now is None else now)
+    remaining = _cooldown_left(attempt_age)
     if remaining is None or os.path.isfile(_session_file()):
         return None
     return remaining
@@ -2092,12 +2147,14 @@ def _authenticated_session(browser, rut: str, password: str) -> Generator:
             logger.info("BanChile session cache miss (%s)", reason)
             stage = "login"
             _discard_session(path)
-            session_account.discard(path)
             context = _new_context(browser)
             page = context.new_page()
             page.set_default_timeout(DEFAULT_TIMEOUT)
             _claim_login_attempt()
             _login(page, rut, password)
+            # Only now: until a login succeeds, the marker is what tells the
+            # startup check that the last success was another account's.
+            session_account.discard(path)
         _save_session(context, path, rut)
         reads_deadline = _read_deadline()  # the callers' read budget starts here too
         stage = "session"

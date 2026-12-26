@@ -364,7 +364,7 @@ export function CategoriesCard({
         )}
         {/* Rendered even with no categories: the Sin categoría row still
             holds the spend and opens its detail panel. */}
-        <Table>
+        <Table aria-label="Categorías">
           <TableHeader>
             <TableRow>
               <SortableTableHead label="Categoría" {...sortProps("nombre")} />

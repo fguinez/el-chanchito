@@ -10,7 +10,7 @@ personal-data policy).
 import asyncio
 import os
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -772,7 +772,7 @@ class TestLoginCooldownSkip:
     Both legs raise it (a `RunSkipped`), so a run it stopped is `skipped`.
     """
 
-    SKIP = "full login skipped to avoid the bank's login throttling (allowed again in 540s)"
+    SKIP = "full login skipped to avoid the bank's login throttling (wait 9 min, then refresh manually)"
 
     def setup_method(self):
         self.scraper = BanChileScraper()
@@ -1105,6 +1105,37 @@ class TestVanishedWindows:
 
         # Assert
         assert [w.currency for w in windows] == currencies
+
+    @pytest.mark.parametrize(
+        ("now", "next_closing", "offered"),
+        [
+            pytest.param("2026-10-05T01:30:00+00:00", date(2026, 10, 5), True, id="summer-22h30"),
+            pytest.param("2026-10-05T03:30:00+00:00", date(2026, 10, 5), False, id="summer-00h30"),
+            pytest.param(
+                "2026-07-01T02:30:00+00:00", date(2026, 7, 1), True, id="winter-month-end"
+            ),
+            pytest.param("2026-07-01T04:30:00+00:00", date(2026, 7, 1), False, id="winter-00h30"),
+        ],
+    )
+    def test_the_closing_day_is_reached_on_the_chilean_calendar(
+        self, monkeypatch, now, next_closing, offered
+    ):
+        """The evening before the next closing date is still the current cycle."""
+
+        # Arrange
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromisoformat(now).astimezone(tz)
+
+        monkeypatch.setattr(banchile_mod, "datetime", _Clock)
+        statements = self._statements(next_statement_date=next_closing)
+
+        # Act
+        windows = self.scraper._vanished_for(self._movements(), (), statements)
+
+        # Assert
+        assert bool(windows) is offered
 
     def test_an_empty_unbilled_list_offers_nothing(self):
         """An empty reading cannot be told from a portal that answered nothing."""

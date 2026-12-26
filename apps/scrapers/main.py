@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -30,6 +31,7 @@ from db.writer import (
     UnresolvedRateScope,
     delete_superseded_transactions,
     finish_scraper_run,
+    last_run_outcome,
     mark_billed_statements,
     retire_vanished_products,
     soft_delete_vanished_transactions,
@@ -482,14 +484,95 @@ def build_scrapers() -> dict[str, BaseScraper]:
     return scrapers
 
 
-async def run_all_once(scrapers: dict[str, BaseScraper]) -> None:
-    """Run all configured scrapers once."""
+_STARTUP_MIN_AGE_ENV = "BANCHILE_STARTUP_MIN_AGE_HOURS"
+_DEFAULT_STARTUP_MIN_AGE_HOURS = 12.0
+
+
+def _startup_min_age_hours() -> float:
+    """`BANCHILE_STARTUP_MIN_AGE_HOURS` (default 12). 0 disables the startup
+    skip, and so does an invalid value: when in doubt, the scrape runs."""
+    raw = os.environ.get(_STARTUP_MIN_AGE_ENV, "").strip()
+    try:
+        hours = float(raw) if raw else _DEFAULT_STARTUP_MIN_AGE_HOURS
+    except ValueError:
+        hours = math.nan
+    if not (math.isfinite(hours) and hours >= 0):
+        logger.warning(
+            "Ignoring %s=%r (expected hours >= 0); the startup run is not skipped",
+            _STARTUP_MIN_AGE_ENV,
+            raw,
+        )
+        return 0.0
+    return hours
+
+
+def _startup_skip_reason(slug: str, scraper: BaseScraper) -> str | None:
+    """Why the service's startup run of `slug` is not needed, or None to run it.
+
+    Only BanChile (issue #173): its bank scores and throttles logins, and
+    restarts, not the daily job, caused most of them. A RUT other than the
+    cached session's runs: the last success was another account's. So does a
+    failed or partial run after the last success, which a skip would hide from
+    the dashboard, and one cut short, which may have logged in to another
+    account (and saved its marker) before reading anything.
+    """
+    if slug != "banchile":
+        return None
+    min_age = _startup_min_age_hours()
+    if min_age == 0 or not banchile_web.cached_session_matches(
+        cast("BanChileScraper", scraper).rut
+    ):
+        return None
+    last_run = last_run_outcome(scraper.method, scraper.institution)
+    if last_run is None or last_run[0] != "success":
+        return None
+    age = (datetime.now(UTC) - last_run[1]).total_seconds() / 3600
+    if not 0 <= age < min_age:
+        return None
+    return (
+        f"startup run skipped: the last successful run is {age:.1f} h old "
+        f"({_STARTUP_MIN_AGE_ENV}={min_age:g})"
+    )
+
+
+def _skip_startup_run(slug: str, scraper: BaseScraper) -> bool:
+    """Record `slug`'s startup run as `skipped` when its data is fresh.
+
+    False means run it, which is also the answer to any failure here. It never
+    awaits, so no manual trigger can slip in between the check and the record.
+    """
+    try:
+        if _RUN_GUARD.holder(scraper.institution) is not None:
+            return False
+        reason = _startup_skip_reason(slug, scraper)
+        if reason is None:
+            return False
+        run_id = start_scraper_run(scraper.method, scraper.institution)
+        finish_scraper_run(run_id, "skipped", error_message=reason)
+    except Exception as e:
+        logger.warning(
+            "Scraper %s: startup freshness check failed, running it (%s)",
+            scraper.name,
+            safe_exception_summary(e),
+        )
+        return False
+    logger.info("Scraper %s: %s", scraper.name, reason)
+    return True
+
+
+async def run_all_once(scrapers: dict[str, BaseScraper], *, startup: bool = False) -> None:
+    """Run all configured scrapers once. `startup` marks the service's own
+    start, which skips a scraper whose data is still fresh
+    (`_startup_skip_reason`); a one-off `SCRAPER_MODE=once` run is a request to
+    read now, so it never does."""
     if not scrapers:
         logger.warning("No scrapers configured. Set env vars to enable them.")
         return
 
     logger.info("Running %d scrapers", len(scrapers))
-    for scraper in scrapers.values():
+    for slug, scraper in scrapers.items():
+        if startup and _skip_startup_run(slug, scraper):
+            continue
         await run_scraper(scraper)
 
 
@@ -548,6 +631,11 @@ class Heartbeat:
 
 # The largest request body the control server reads (a sign-in code).
 _MAX_CONTROL_BODY = 1024
+
+# How much of a body nobody read the control server discards before closing,
+# and for how long in total. The body is never kept, only read past.
+_MAX_DISCARDED_BODY = 1024 * 1024
+_DISCARD_SECONDS = 2.0
 
 
 def _trigger_job(scheduler: AsyncIOScheduler, slug: str) -> bool:
@@ -614,6 +702,10 @@ def _make_control_handler(
     re-entry (booleans only, never a value), and POST /credentials/reload
     re-reads the stored credentials and adds, drops or rebuilds scrapers to
     match, without touching a run in flight.
+
+    An answer may go out before the request's body was read, or even sent. The
+    body is then discarded before closing, within limits
+    (`_discard_unread_body`), so the client gets the answer and not a reset.
     """
     cooldowns = cooldowns or {}
     current_keys = _keys_reader(scraper_keys)
@@ -627,6 +719,50 @@ def _make_control_handler(
         return _trigger_job(scheduler, slug)
 
     class ControlHandler(BaseHTTPRequestHandler):
+        _body_read = False
+
+        def handle(self) -> None:
+            super().handle()
+            self._discard_unread_body()
+
+        def _unread_body_length(self) -> int | None:
+            """Bytes of body still to come; None when the request doesn't say."""
+            headers = getattr(self, "headers", None)  # Unset if the request line was invalid.
+            if headers is None or self._body_read:
+                return 0
+            if headers.get("Transfer-Encoding"):
+                return None
+            try:
+                length = int(headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            return length if length >= 0 else None
+
+        def _discard_unread_body(self) -> None:
+            """Read past a body no route read, once the answer is out.
+
+            Closing a socket with unread data, or while the client still
+            sends, resets the connection, and the client can lose the answer
+            (seen on Windows). Past `_MAX_DISCARDED_BODY` or
+            `_DISCARD_SECONDS` it closes anyway: a huge or slow body must not
+            hold this thread.
+            """
+            length = self._unread_body_length()
+            if length == 0:
+                return
+            left = _MAX_DISCARDED_BODY if length is None else min(length, _MAX_DISCARDED_BODY)
+            deadline = time.monotonic() + _DISCARD_SECONDS
+            try:
+                self.connection.shutdown(socket.SHUT_WR)
+                while left > 0 and (seconds := deadline - time.monotonic()) > 0:
+                    self.connection.settimeout(seconds)
+                    chunk = self.rfile.read1(min(left, 65536))
+                    if not chunk:
+                        return
+                    left -= len(chunk)
+            except OSError:
+                return  # Timed out, or the client is gone.
+
         def _send(self, code: int, payload: dict, headers: dict[str, str] | None = None) -> None:
             body = json.dumps(payload).encode()
             self.send_response(code)
@@ -651,12 +787,15 @@ def _make_control_handler(
             return False
 
         def _read_json(self) -> dict | None:
+            if self.headers.get("Transfer-Encoding"):
+                return None  # http.server doesn't decode chunked bodies.
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 return None
             if not 0 <= length <= _MAX_CONTROL_BODY:
                 return None
+            self._body_read = True
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except (json.JSONDecodeError, UnicodeDecodeError):
@@ -1089,7 +1228,8 @@ async def _first_scrape(
     manager: CredentialManager, scraper_set: "ScraperSet", control_port: str | None
 ) -> None:
     """Wait until the stored credentials are applied (or known to be
-    unusable), then build the scrapers and run each once. A scraper must
+    unusable), then build the scrapers and run each once, except one whose
+    data is still fresh (`_startup_skip_reason`). A scraper must
     never log in with credentials the dashboard replaced, so with the
     database down this waits; the control server answers meanwhile."""
     waited = False
@@ -1108,7 +1248,7 @@ async def _first_scrape(
         # the control server, so it stays up waiting for them.
         logger.warning("No scrapers configured yet; add credentials in the dashboard")
         return
-    await run_all_once(scrapers)
+    await run_all_once(scrapers, startup=True)
 
 
 def _require_database_url() -> None:

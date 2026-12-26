@@ -19,10 +19,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import { LoadError } from "@/components/ui/load-error";
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { CLP_INPUT_ERRORS, formatClpInput, parseClpInput } from "@/lib/clp-input";
 import { cn, formatAmount } from "@/lib/utils";
 import {
   SEVERITY_LABELS,
@@ -65,12 +67,74 @@ const EMPTY_THRESHOLD: ThresholdDraft = {
   advanced: "",
 };
 
+/** The amounts a preset compiles, in the monitor's currency. */
+const AMOUNT_FIELDS = {
+  fixed: ["amount"],
+  percent: [],
+  ramp: ["base", "step"],
+  advanced: [],
+} as const satisfies Record<ThresholdMode, (keyof ThresholdDraft)[]>;
+
+function parsePesos(text: string) {
+  return parseClpInput(text, Number.MAX_SAFE_INTEGER);
+}
+
+/** An amount box's text as a number literal for the expression, where "." is
+ *  the decimal point: pesos lose their thousands separators. Null while it is
+ *  empty or not a valid amount. */
+function amountLiteral(text: string, currency: string): string | null {
+  if (currency !== "CLP") return text.trim() === "" ? null : text.trim();
+  const parsed = parsePesos(text);
+  return parsed.ok ? String(parsed.value) : null;
+}
+
+/** Why a typed peso amount is refused; null when all are valid or empty. */
+function amountError(draft: ThresholdDraft, currency: string): string | null {
+  if (currency !== "CLP") return null;
+  for (const field of AMOUNT_FIELDS[draft.mode]) {
+    const parsed = parsePesos(draft[field]);
+    if (!parsed.ok && parsed.reason !== "empty") {
+      return CLP_INPUT_ERRORS[parsed.reason];
+    }
+  }
+  return null;
+}
+
+/** The draft's amounts rewritten for another currency's box, so "45.000"
+ *  pesos does not turn into 45 dollars, nor "1.500" dollars into 1500 pesos. */
+function withCurrency(
+  draft: ThresholdDraft,
+  from: string,
+  to: string
+): ThresholdDraft {
+  if ((from === "CLP") === (to === "CLP")) return draft;
+  const next = { ...draft };
+  for (const field of ["amount", "base", "step"] as const) {
+    const literal = amountLiteral(draft[field], from);
+    if (literal === null) continue;
+    const value = Number(literal);
+    if (to !== "CLP") {
+      next[field] = String(value);
+    } else if (Number.isInteger(value)) {
+      next[field] = formatClpInput(value);
+    } else {
+      // "1.234" dollars would read as 1234 pesos; a fourth decimal keeps the
+      // figure and makes the peso box refuse it.
+      next[field] = parsePesos(String(value)).ok ? `${value}0` : String(value);
+    }
+  }
+  return next;
+}
+
 /** Compile a draft to expression source; null while its inputs are
  *  incomplete (the preview waits, the submit rejects with a message). */
-function compileThreshold(draft: ThresholdDraft): string | null {
+function compileThreshold(
+  draft: ThresholdDraft,
+  currency: string
+): string | null {
   switch (draft.mode) {
     case "fixed":
-      return draft.amount.trim() === "" ? null : draft.amount.trim();
+      return amountLiteral(draft.amount, currency);
     case "percent": {
       if (draft.ref.trim() === "" || draft.percent.trim() === "") return null;
       const pct = Number(draft.percent);
@@ -79,8 +143,10 @@ function compileThreshold(draft: ThresholdDraft): string | null {
       return `${draft.ref.trim()} * ${Number((pct / 100).toPrecision(12))}`;
     }
     case "ramp": {
-      if (draft.base.trim() === "" || draft.step.trim() === "") return null;
-      return `${draft.base.trim()} - ${draft.step.trim()} * (DAY_OF_MONTH() - 1)`;
+      const base = amountLiteral(draft.base, currency);
+      const step = amountLiteral(draft.step, currency);
+      if (base === null || step === null) return null;
+      return `${base} - ${step} * (DAY_OF_MONTH() - 1)`;
     }
     case "advanced":
       // Untrimmed so API error positions match the textarea content.
@@ -88,13 +154,20 @@ function compileThreshold(draft: ThresholdDraft): string | null {
   }
 }
 
-type FormError = {
-  error: string;
-  field?: string;
-  position?: number;
-  /** From a save, not from the preview. */
-  unsaved?: true;
-};
+type FormError = { error: string; field?: string; position?: number };
+
+/** The first refused peso amount, on the threshold it belongs to. */
+function findAmountIssue(
+  alert: ThresholdDraft,
+  warning: ThresholdDraft | null,
+  currency: string
+): FormError | null {
+  for (const [i, draft] of [alert, warning].entries()) {
+    const error = draft && amountError(draft, currency);
+    if (error) return { error, field: `thresholds[${i}].expression` };
+  }
+  return null;
+}
 
 type ErrorTarget =
   | "name"
@@ -202,8 +275,38 @@ interface MonitorDetail {
   isActive: boolean;
 }
 
+/** An amount in the monitor's currency: pesos as text with thousands
+ *  separators, any other as a number with its decimals. */
+function AmountInput({
+  currency,
+  value,
+  onValueChange,
+  example,
+}: {
+  currency: string;
+  value: string;
+  onValueChange: (text: string) => void;
+  example: number;
+}) {
+  return currency === "CLP" ? (
+    <ClpInput
+      value={value}
+      onValueChange={onValueChange}
+      placeholder={formatClpInput(example)}
+    />
+  ) : (
+    <Input
+      type="number"
+      value={value}
+      onChange={(e) => onValueChange(e.target.value)}
+      placeholder={String(example)}
+    />
+  );
+}
+
 function ThresholdEditor({
   severity,
+  currency,
   draft,
   onChange,
   onRemove,
@@ -213,6 +316,7 @@ function ThresholdEditor({
   onRefFocus,
 }: {
   severity: ThresholdSeverity;
+  currency: string;
   draft: ThresholdDraft;
   onChange: (draft: ThresholdDraft) => void;
   onRemove?: () => void;
@@ -259,11 +363,11 @@ function ThresholdEditor({
           <label className="mb-1 block text-sm text-muted-foreground">
             Monto
           </label>
-          <Input
-            type="number"
+          <AmountInput
+            currency={currency}
             value={draft.amount}
-            onChange={(e) => set({ amount: e.target.value })}
-            placeholder="1000000"
+            onValueChange={(amount) => set({ amount })}
+            example={1000000}
           />
         </div>
       )}
@@ -302,22 +406,22 @@ function ThresholdEditor({
             <label className="mb-1 block text-sm text-muted-foreground">
               Monto base
             </label>
-            <Input
-              type="number"
+            <AmountInput
+              currency={currency}
               value={draft.base}
-              onChange={(e) => set({ base: e.target.value })}
-              placeholder="1000000"
+              onValueChange={(base) => set({ base })}
+              example={1000000}
             />
           </div>
           <div>
             <label className="mb-1 block text-sm text-muted-foreground">
               Descuento por día
             </label>
-            <Input
-              type="number"
+            <AmountInput
+              currency={currency}
               value={draft.step}
-              onChange={(e) => set({ step: e.target.value })}
-              placeholder="30000"
+              onValueChange={(step) => set({ step })}
+              example={30000}
             />
           </div>
           <p className="text-xs text-muted-foreground md:col-span-2">
@@ -498,6 +602,12 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
     return ["CLP", ...[...set].sort()];
   }, [institutionsData, currency]);
 
+  function changeCurrency(next: string) {
+    setCurrency(next);
+    setAlertDraft((p) => withCurrency(p, currency, next));
+    setWarningDraft((p) => p && withCurrency(p, currency, next));
+  }
+
   function insertIntoTextarea(
     el: HTMLTextAreaElement | null,
     text: string,
@@ -544,8 +654,24 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
   // /api/monitors/preview; 400s land on the offending field.
   useEffect(() => {
     if (loading) return;
-    const alertExpr = compileThreshold(alertDraft);
-    const warningExpr = warningDraft ? compileThreshold(warningDraft) : null;
+    // Cleared here, not when the preview answers: by then it may be the error
+    // of a save clicked meanwhile.
+    setFormError(null);
+    const amountIssue = findAmountIssue(alertDraft, warningDraft, currency);
+    if (amountIssue) {
+      setPreview(null);
+      setPreviewFailed(false);
+      // Held back like the preview: "45.00" may be on its way to "45.000".
+      const timer = setTimeout(
+        () => setFormError(amountIssue),
+        PREVIEW_DEBOUNCE_MS
+      );
+      return () => clearTimeout(timer);
+    }
+    const alertExpr = compileThreshold(alertDraft, currency);
+    const warningExpr = warningDraft
+      ? compileThreshold(warningDraft, currency)
+      : null;
     if (
       expression.trim() === "" ||
       alertExpr == null ||
@@ -553,7 +679,6 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
     ) {
       setPreview(null);
       setPreviewFailed(false);
-      setFormError(null);
       return;
     }
     const body = {
@@ -589,7 +714,6 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
           )
             throw new Error("unexpected body");
           setPreview({ monitor: data.monitor, evaluation: data.evaluation });
-          setFormError(null);
           setPreviewFailed(false);
         } else if (res.status !== 400) {
           throw new Error(`HTTP ${res.status}`);
@@ -608,7 +732,6 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
         // The last preview answers another expression: do not leave it up.
         setPreview(null);
         setPreviewFailed(true);
-        setFormError((current) => (current?.unsaved ? current : null));
       } finally {
         setPreviewing(false);
       }
@@ -644,7 +767,12 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
       });
       return;
     }
-    const alertExpr = compileThreshold(alertDraft);
+    const amountIssue = findAmountIssue(alertDraft, warningDraft, currency);
+    if (amountIssue) {
+      setFormError(amountIssue);
+      return;
+    }
+    const alertExpr = compileThreshold(alertDraft, currency);
     if (alertExpr == null) {
       setFormError({
         error: "El umbral de alerta está incompleto",
@@ -652,7 +780,9 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
       });
       return;
     }
-    const warningExpr = warningDraft ? compileThreshold(warningDraft) : null;
+    const warningExpr = warningDraft
+      ? compileThreshold(warningDraft, currency)
+      : null;
     if (warningDraft != null && warningExpr == null) {
       setFormError({
         error: "El umbral de advertencia está incompleto",
@@ -694,14 +824,13 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
             "No se pudo guardar el monitor",
           field: data.field,
           position: data.position,
-          unsaved: true,
         });
         return;
       }
       const savedId = isEdit ? monitorId : data.id;
       router.push(savedId ? `/monitors/${savedId}` : "/monitors");
     } catch {
-      setFormError({ error: "No se pudo guardar el monitor", unsaved: true });
+      setFormError({ error: "No se pudo guardar el monitor" });
     } finally {
       setSaving(false);
     }
@@ -720,8 +849,8 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
     exactComparator &&
     [
       expression,
-      compileThreshold(alertDraft) ?? "",
-      warningDraft ? (compileThreshold(warningDraft) ?? "") : "",
+      compileThreshold(alertDraft, currency) ?? "",
+      warningDraft ? (compileThreshold(warningDraft, currency) ?? "") : "",
     ].some(referencesProduct);
 
   if (loadError) {
@@ -791,7 +920,7 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
             <select
               className={SELECT_CLASS}
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
+              onChange={(e) => changeCurrency(e.target.value)}
             >
               {currencyOptions.map((c) => (
                 <option key={c} value={c}>
@@ -982,6 +1111,7 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
           <div className="space-y-3">
             <ThresholdEditor
               severity="alert"
+              currency={currency}
               draft={alertDraft}
               onChange={setAlertDraft}
               error={alertError}
@@ -992,6 +1122,7 @@ export function MonitorForm({ monitorId }: { monitorId?: string }) {
             {warningDraft ? (
               <ThresholdEditor
                 severity="warning"
+                currency={currency}
                 draft={warningDraft}
                 onChange={setWarningDraft}
                 onRemove={() => setWarningDraft(null)}

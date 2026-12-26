@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ScraperStatus } from "@/components/dashboard/ScraperStatus";
 import { CategoryTrendsCard } from "@/components/dashboard/CategoryTrendsCard";
+import { UpcomingPaymentsCard } from "@/components/dashboard/UpcomingPaymentsCard";
 import { MonitorCard } from "@/components/monitors/MonitorCard";
 import { isMonitor, type ApiMonitor } from "@/components/monitors/shared";
 import { LoadError } from "@/components/ui/load-error";
@@ -112,6 +113,9 @@ export default function HomePage() {
           </div>
         )}
       </div>
+
+      {/* Credit card statements to pay; nothing when there are none */}
+      <UpcomingPaymentsCard />
 
       {/* This month's top categories */}
       <CategoryTrendsCard />

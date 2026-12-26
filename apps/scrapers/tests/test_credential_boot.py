@@ -41,7 +41,8 @@ def test_first_scrape_waits_for_the_stored_credentials(tmp_path, store, monkeypa
     monkeypatch.setattr(main, "_SETTLE_POLL_SECONDS", 0.01)
     ran: list[dict] = []
 
-    async def fake_run_all_once(scrapers):
+    async def fake_run_all_once(scrapers, *, startup):
+        assert startup
         ran.append({slug: os.environ.get("SKIPO_API_KEY") for slug in scrapers})
 
     monkeypatch.setattr(main, "run_all_once", fake_run_all_once)

@@ -669,6 +669,7 @@ function CategoryDetail({
             </p>
           ) : (
             <Table
+              aria-label="Transacciones"
               aria-busy={txns.stale}
               className={cn(
                 "transition-opacity duration-200",

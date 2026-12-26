@@ -31,6 +31,7 @@ from db.writer import (
     VanishedProductsResult,
     delete_superseded_transactions,
     finish_scraper_run,
+    last_run_outcome,
     mark_billed_statements,
     retire_vanished_products,
     soft_delete_vanished_transactions,
@@ -3082,6 +3083,31 @@ class TestScraperRuns:
             message,
         )
         assert run["finished_at"] > run["started_at"]
+
+    @pytest.mark.parametrize("status", ["success", "partial", "error", "needs_sign_in", "running"])
+    def test_the_last_outcome_is_that_scrapers_newest(self, db_conn, status):
+        """Later skipped runs, and other scrapers' and methods', don't count;
+        an unfinished one does."""
+        runs = [
+            ("web", "banchile", "2026-01-01", "success"),
+            ("web", "banchile", "2026-01-02", status),
+            ("web", "banchile", "2026-01-05", "skipped"),
+            ("fintself", "banchile", "2026-01-07", "success"),
+            ("web", "santander", "2026-01-08", "success"),
+        ]
+        for method, institution, day, run_status in runs:
+            db_conn.execute(
+                "INSERT INTO scraper_runs (method, institution, started_at, status) "
+                "VALUES (%s, %s, %s, %s)",
+                (method, institution, f"{day}T00:00:00Z", run_status),
+            )
+
+        assert last_run_outcome("web", "banchile") == (status, datetime(2026, 1, 2, tzinfo=UTC))
+
+    def test_no_run_yet_is_none(self, db_conn):
+        finish_scraper_run(start_scraper_run("web", "banchile"), "skipped")
+
+        assert last_run_outcome("web", "banchile") is None
 
 
 def _usd_card(external_ref=None):

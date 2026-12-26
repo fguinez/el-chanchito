@@ -8,6 +8,7 @@
 // `today` is the caller's local day (formatLocalDate), never the UTC date.
 
 import { calcPersonalAmount } from "./budget-engine";
+import { CLP_INPUT_ERRORS, parseClpInput } from "./clp-input";
 import { FIXED_EXPENSE_KINDS, type FixedExpenseKind } from "./db/schema";
 import { isValidDay } from "./monitors/dates";
 import type { ValidationFailure, ValidationResult } from "./monitors/validate";
@@ -43,9 +44,6 @@ export const FIXED_EXPENSE_KIND_LABELS: Record<FixedExpenseKind, string> = {
 export function isFixedExpenseKind(value: unknown): value is FixedExpenseKind {
   return (FIXED_EXPENSE_KINDS as readonly unknown[]).includes(value);
 }
-
-const INT32_MIN = -2_147_483_648;
-export const INT32_MAX = 2_147_483_647;
 
 /** Both bounds are inclusive: an expense ending today is still active. */
 export function fixedExpenseStatus(
@@ -249,16 +247,11 @@ export function parseFixedExpenseForm(
     return { ok: false, error: "El tipo no es válido" };
   }
 
-  const rawAmount = input.amount.trim();
-  const amount = Number(rawAmount);
-  if (!rawAmount || !Number.isFinite(amount)) {
-    return { ok: false, error: "El monto debe ser un número" };
+  const amount = parseClpInput(input.amount);
+  if (!amount.ok) {
+    return { ok: false, error: CLP_INPUT_ERRORS[amount.reason] };
   }
-  const rounded = Math.round(amount);
-  if (rounded < INT32_MIN || rounded > INT32_MAX) {
-    return { ok: false, error: "El monto está fuera de rango" };
-  }
-  if (rounded < 0 && rounded !== storedAmount) {
+  if (amount.value < 0 && amount.value !== storedAmount) {
     return { ok: false, error: "El monto no puede ser negativo" };
   }
 
@@ -292,7 +285,7 @@ export function parseFixedExpenseForm(
     body: {
       name,
       kind: input.kind,
-      amount: rounded,
+      amount: amount.value,
       isShared: input.isShared,
       sharedRatio,
       activeFrom,

@@ -25,26 +25,22 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { LoadError } from "@/components/ui/load-error";
-import { getJson, isListOf } from "@/lib/api-json";
 import { PendingBadge } from "@/components/transactions/pending-badge";
 import { useSortableData } from "@/lib/use-sortable-data";
+import { formatLocalDate } from "@/lib/monitors/dates";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/use-debounced-value";
-import {
-  cn,
-  formatAmount,
-  formatCLP,
-  formatPlainDateEs,
-  parseNumberInput,
-} from "@/lib/utils";
+import { cn, formatAmount, formatCLP, formatPlainDateEs } from "@/lib/utils";
 import { OriginalAmountNote } from "@/components/transactions/original-amount-note";
 import { clpTotals } from "@/lib/transactions";
 import { CsvImport } from "@/components/dashboard/CsvImport";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
+import { useTransactionPages } from "@/components/transactions/use-transaction-pages";
 import { useSelectedTransaction } from "@/components/transactions/use-selected-transaction";
 import {
   onlyCurrency,
@@ -62,6 +58,7 @@ import {
   UNCATEGORIZED_NAME,
   UNCATEGORIZED_PARAM,
 } from "@/lib/category-spend";
+import { CLP_INPUT_ERRORS, parseClpInput } from "@/lib/clp-input";
 import {
   parseExpensesFilters,
   type ExpensesFilters,
@@ -75,6 +72,7 @@ interface Transaction {
   description: string;
   amount: number;
   transactionDate: string;
+  createdAt: string;
   scheduledMonth: string | null;
   source: string;
   /** Currency of the transaction's product; `amount` is in it. */
@@ -106,9 +104,6 @@ function currentMonthInput(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
-
-/** How many rows a "Cargar más" click adds (and the first page size). */
-const PAGE_SIZE = 50;
 
 /** `query` without its search, to tell a new search from a new scope. */
 function withoutSearch(query: string): string {
@@ -206,29 +201,17 @@ function ExpensesView() {
   );
   const hasWindow = filters.from != null || filters.to != null;
 
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [month, setMonth] = useState(currentMonthInput());
   // Bumped after an edit so the list and the donut refetch.
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
-  const [hasMore, setHasMore] = useState(false);
-  /** What the last load threw, and the request that did. */
-  const [failure, setFailure] = useState<{
-    error: unknown;
-    request: string;
-  } | null>(null);
-  // The filter set the shown rows answer (null before the first response or
-  // failure): rows from another filter set are stale and read as loading.
-  const [loadedFilterQuery, setLoadedFilterQuery] = useState<string | null>(
-    null
-  );
   const [description, setDescription] = useState("");
   const [place, setPlace] = useState("");
   const [amount, setAmount] = useState("");
   const [isExpense, setIsExpense] = useState(true);
   const [productId, setProductId] = useState("");
   const [transactionDate, setTransactionDate] = useState(
-    new Date().toISOString().split("T")[0]
+    formatLocalDate(new Date())
   );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -279,16 +262,18 @@ function ExpensesView() {
     if (filters.q) params.set("q", filters.q);
     return params.toString();
   }, [scopeQuery, filters.category, filters.q]);
-  // "Cargar más" pages within one filter set; new filters start over on the
-  // first page in the same render, so the list fetches once. Resetting the
-  // stored paging (not only reading past it) keeps a filter set seen before
-  // from coming back with its old, expanded limit.
-  const [paging, setPaging] = useState({ filterQuery, limit: PAGE_SIZE });
-  if (paging.filterQuery !== filterQuery) {
-    setPaging({ filterQuery, limit: PAGE_SIZE });
-  }
-  const limit = paging.filterQuery === filterQuery ? paging.limit : PAGE_SIZE;
-  const listQuery = `${filterQuery}${filterQuery ? "&" : ""}limit=${limit}`;
+  const {
+    rows: transactions,
+    hasMore,
+    loadedFilterQuery,
+    failed,
+    error: listError,
+    loading: listLoading,
+    reload,
+    loadingMore,
+    canLoadMore,
+    loadMore,
+  } = useTransactionPages(filterQuery, refreshKey, isTransaction);
   const spend = useCategorySpend(scopeQuery.toString(), refreshKey, {
     keepPrevious: true,
   });
@@ -299,7 +284,7 @@ function ExpensesView() {
     !listLoaded &&
     loadedFilterQuery !== null &&
     // A first load that failed left no rows to keep.
-    !(failure !== null && transactions.length === 0) &&
+    !(failed === "load" && transactions.length === 0) &&
     withoutSearch(loadedFilterQuery) === withoutSearch(filterQuery);
   /** Rows are on screen: the summary and the count describe them meanwhile. */
   const rowsShown = listLoaded || listSearching;
@@ -310,42 +295,8 @@ function ExpensesView() {
       : new URLSearchParams(loadedFilterQuery).get("q");
 
   /** The last load failed; with rows on screen, they may be out of date. */
-  const loadFailed = listLoaded && failure !== null;
+  const loadFailed = listLoaded && failed === "load";
   const noRows = loadFailed && transactions.length === 0;
-  const loadedFilterQueryRef = useRef(loadedFilterQuery);
-  useEffect(() => {
-    loadedFilterQueryRef.current = loadedFilterQuery;
-  });
-
-  // The AbortSignal drops a slower older response (e.g. after a rapid filter
-  // switch) so it cannot overwrite a newer one.
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    getJson<Transaction[]>(
-      `/api/transactions?${listQuery}`,
-      (body) => isListOf(body, isTransaction),
-      { signal }
-    )
-      .then((rows) => {
-        if (signal.aborted) return;
-        setFailure(null);
-        setTransactions(rows);
-        setHasMore(rows.length >= limit);
-        setLoadedFilterQuery(filterQuery);
-      })
-      .catch((error) => {
-        if (signal.aborted) return;
-        setFailure({ error, request: `${listQuery} ${refreshKey}` });
-        // Rows of other filters must not pass for this one's.
-        if (loadedFilterQueryRef.current !== filterQuery) {
-          setTransactions([]);
-          setHasMore(false);
-        }
-        setLoadedFilterQuery(filterQuery);
-      });
-    return () => controller.abort();
-  }, [listQuery, filterQuery, limit, refreshKey]);
 
   /** Sets (or, with null, removes) URL filters, keeping every other param
    *  (`?txn=` included). */
@@ -442,11 +393,17 @@ function ExpensesView() {
     noRows ? "Sin cargar" : rowsShown ? formatCLP(value) : "...";
 
   const handleAdd = async () => {
-    const parsedAmount = parseNumberInput(amount);
-    if (!description || parsedAmount === null) return;
+    if (!description.trim()) {
+      setFormError("Escribe una descripción");
+      return;
+    }
+    const parsedAmount = parseClpInput(amount);
+    if (!parsedAmount.ok) {
+      setFormError(CLP_INPUT_ERRORS[parsedAmount.reason]);
+      return;
+    }
 
-    const signedAmount =
-      (isExpense ? -1 : 1) * Math.abs(Math.round(parsedAmount));
+    const signedAmount = (isExpense ? -1 : 1) * Math.abs(parsedAmount.value);
 
     setFormError(null);
     setSaving(true);
@@ -614,14 +571,17 @@ function ExpensesView() {
               </div>
             </div>
             <div className="w-36">
-              <label className="mb-1 block text-sm text-muted-foreground">
+              <label
+                htmlFor="expense-amount"
+                className="mb-1 block text-sm text-muted-foreground"
+              >
                 Monto (CLP)
               </label>
-              <Input
-                type="number"
+              <ClpInput
+                id="expense-amount"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="15000"
+                onValueChange={setAmount}
+                placeholder="15.000"
               />
             </div>
             <div className="w-44">
@@ -822,9 +782,9 @@ function ExpensesView() {
           {loadFailed && (
             <LoadError
               className="mb-3"
-              error={failure.error}
-              retrying={failure.request !== `${listQuery} ${refreshKey}`}
-              onRetry={refresh}
+              error={listError}
+              retrying={listLoading}
+              onRetry={reload}
             >
               {noRows
                 ? "No se pudieron cargar las transacciones."
@@ -952,15 +912,24 @@ function ExpensesView() {
               </TableBody>
             </Table>
           )}
-          {hasMore && (
+          {listLoaded && failed === "page" && (
+            <LoadError
+              className="mt-4 justify-center"
+              error={listError}
+              retrying={loadingMore}
+              onRetry={loadMore}
+            >
+              No se pudieron cargar más transacciones.
+            </LoadError>
+          )}
+          {hasMore && !(listLoaded && failed) && (
             <div className="mt-4 flex justify-center">
               <Button
                 variant="outline"
-                onClick={() =>
-                  setPaging({ filterQuery, limit: limit + PAGE_SIZE })
-                }
+                onClick={loadMore}
+                disabled={!canLoadMore}
               >
-                Cargar más
+                {loadingMore ? "Cargando..." : "Cargar más"}
               </Button>
             </div>
           )}

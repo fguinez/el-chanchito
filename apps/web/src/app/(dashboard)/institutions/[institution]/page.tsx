@@ -91,12 +91,12 @@ export default function InstitutionDetailPage() {
         </Link>
       </div>
 
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex max-w-full flex-1 basis-36 items-center gap-3 wrap-break-word">
           <InstitutionLogo slug={institution.slug} />
-          <div>
+          <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
-              {institution.name}
+              <span className="min-w-0">{institution.name}</span>
               <Badge variant="secondary" className="text-xs">
                 {INSTITUTION_KIND_LABELS[institution.kind] ?? institution.kind}
               </Badge>
@@ -108,7 +108,7 @@ export default function InstitutionDetailPage() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {institution.url && (
             <a
               href={institution.url}

@@ -314,191 +314,189 @@ export default function HistoryPage() {
               saldos de tus productos.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <SortableTableHead
-                      label="Fecha"
-                      columnKey="fecha"
-                      active={sort?.key === "fecha"}
-                      direction={
-                        sort?.key === "fecha" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Fuente"
-                      columnKey="fuente"
-                      active={sort?.key === "fuente"}
-                      direction={
-                        sort?.key === "fuente" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Patrimonio"
-                      columnKey="patrimonio"
-                      align="right"
-                      active={sort?.key === "patrimonio"}
-                      direction={
-                        sort?.key === "patrimonio" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Deuda"
-                      columnKey="deuda"
-                      align="right"
-                      active={sort?.key === "deuda"}
-                      direction={
-                        sort?.key === "deuda" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Ahorro"
-                      columnKey="ahorro"
-                      align="right"
-                      active={sort?.key === "ahorro"}
-                      direction={
-                        sort?.key === "ahorro" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Fintual"
-                      columnKey="fintual"
-                      align="right"
-                      active={sort?.key === "fintual"}
-                      direction={
-                        sort?.key === "fintual" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="MercadoPago"
-                      columnKey="mercadopago"
-                      align="right"
-                      active={sort?.key === "mercadopago"}
-                      direction={
-                        sort?.key === "mercadopago" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="BanChile"
-                      columnKey="banchile"
-                      align="right"
-                      active={sort?.key === "banchile"}
-                      direction={
-                        sort?.key === "banchile" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Ahorrado"
-                      columnKey="ahorrado"
-                      align="right"
-                      active={sort?.key === "ahorrado"}
-                      direction={
-                        sort?.key === "ahorrado" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Meses"
-                      columnKey="meses"
-                      align="right"
-                      active={sort?.key === "meses"}
-                      direction={
-                        sort?.key === "meses" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <SortableTableHead
-                      label="Tasa/mes"
-                      columnKey="tasa"
-                      align="right"
-                      active={sort?.key === "tasa"}
-                      direction={
-                        sort?.key === "tasa" ? sort.direction : undefined
-                      }
-                      onSort={handleSort}
-                    />
-                    <TableHead className="w-10"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {sorted.map((s) => (
-                    <TableRow key={s.id}>
-                      <TableCell className="whitespace-nowrap">
-                        {formatPlainDateEs(s.snapshotDate)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            s.source === "legacy" ? "secondary" : "outline"
-                          }
-                          className="text-xs"
+            <Table aria-label="Registros históricos">
+              <TableHeader>
+                <TableRow>
+                  <SortableTableHead
+                    label="Fecha"
+                    columnKey="fecha"
+                    active={sort?.key === "fecha"}
+                    direction={
+                      sort?.key === "fecha" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Fuente"
+                    columnKey="fuente"
+                    active={sort?.key === "fuente"}
+                    direction={
+                      sort?.key === "fuente" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Patrimonio"
+                    columnKey="patrimonio"
+                    align="right"
+                    active={sort?.key === "patrimonio"}
+                    direction={
+                      sort?.key === "patrimonio" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Deuda"
+                    columnKey="deuda"
+                    align="right"
+                    active={sort?.key === "deuda"}
+                    direction={
+                      sort?.key === "deuda" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Ahorro"
+                    columnKey="ahorro"
+                    align="right"
+                    active={sort?.key === "ahorro"}
+                    direction={
+                      sort?.key === "ahorro" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Fintual"
+                    columnKey="fintual"
+                    align="right"
+                    active={sort?.key === "fintual"}
+                    direction={
+                      sort?.key === "fintual" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="MercadoPago"
+                    columnKey="mercadopago"
+                    align="right"
+                    active={sort?.key === "mercadopago"}
+                    direction={
+                      sort?.key === "mercadopago" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="BanChile"
+                    columnKey="banchile"
+                    align="right"
+                    active={sort?.key === "banchile"}
+                    direction={
+                      sort?.key === "banchile" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Ahorrado"
+                    columnKey="ahorrado"
+                    align="right"
+                    active={sort?.key === "ahorrado"}
+                    direction={
+                      sort?.key === "ahorrado" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Meses"
+                    columnKey="meses"
+                    align="right"
+                    active={sort?.key === "meses"}
+                    direction={
+                      sort?.key === "meses" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Tasa/mes"
+                    columnKey="tasa"
+                    align="right"
+                    active={sort?.key === "tasa"}
+                    direction={
+                      sort?.key === "tasa" ? sort.direction : undefined
+                    }
+                    onSort={handleSort}
+                  />
+                  <TableHead className="w-10"></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {sorted.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell className="whitespace-nowrap">
+                      {formatPlainDateEs(s.snapshotDate)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          s.source === "legacy" ? "secondary" : "outline"
+                        }
+                        className="text-xs"
+                      >
+                        {s.source === "legacy" ? "Histórico" : "Calculado"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {formatCLP(s.patrimonio)}
+                    </TableCell>
+                    <TableCell className="text-right text-red-600">
+                      {formatCLP(s.deuda)}
+                    </TableCell>
+                    <TableCell className="text-right text-green-600">
+                      {formatCLP(s.ahorro)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {s.fintualBalance != null
+                        ? formatCLP(s.fintualBalance)
+                        : "-"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {s.mercadopagoBalance != null
+                        ? formatCLP(s.mercadopagoBalance)
+                        : "-"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {s.banchileSavings != null
+                        ? formatCLP(s.banchileSavings)
+                        : "-"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {s.periodSavings != null
+                        ? formatCLP(s.periodSavings)
+                        : "-"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {s.monthsBetween ?? "-"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {s.monthlyRate != null
+                        ? formatCLP(s.monthlyRate)
+                        : "-"}
+                    </TableCell>
+                    <TableCell>
+                      {s.source === "legacy" && (
+                        <button
+                          onClick={() => handleDelete(s.id)}
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label="Eliminar registro histórico"
+                          title="Eliminar registro histórico"
                         >
-                          {s.source === "legacy" ? "Histórico" : "Calculado"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCLP(s.patrimonio)}
-                      </TableCell>
-                      <TableCell className="text-right text-red-600">
-                        {formatCLP(s.deuda)}
-                      </TableCell>
-                      <TableCell className="text-right text-green-600">
-                        {formatCLP(s.ahorro)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {s.fintualBalance != null
-                          ? formatCLP(s.fintualBalance)
-                          : "-"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {s.mercadopagoBalance != null
-                          ? formatCLP(s.mercadopagoBalance)
-                          : "-"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {s.banchileSavings != null
-                          ? formatCLP(s.banchileSavings)
-                          : "-"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {s.periodSavings != null
-                          ? formatCLP(s.periodSavings)
-                          : "-"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {s.monthsBetween ?? "-"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {s.monthlyRate != null
-                          ? formatCLP(s.monthlyRate)
-                          : "-"}
-                      </TableCell>
-                      <TableCell>
-                        {s.source === "legacy" && (
-                          <button
-                            onClick={() => handleDelete(s.id)}
-                            className="text-muted-foreground hover:text-destructive"
-                            aria-label="Eliminar registro histórico"
-                            title="Eliminar registro histórico"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </CardContent>
       </Card>

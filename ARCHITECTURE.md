@@ -132,6 +132,7 @@
         ┌────────────────────────────────────┐
         │          Browser (React)           │
         │  - Inicio: monitors in alert +     │
+        │    upcoming payments +             │
         │    scraper status                  │
         │  - Monitor cards + detail,         │
         │    Variaciones (adjustments)       │
@@ -203,7 +204,8 @@ but never applies; a hard-deleted one takes its links with it. `adjustmentOnDate
 `evaluate.ts` applies them inside `evaluateMonitor`, so the current
 evaluation, the history replay, the list sparklines and the edit preview
 (against the draft expression) all include them. Days are local
-calendar days, the same unit as `DAY_OF_MONTH()`. The monitor detail page
+calendar days (see [Calendar days](#calendar-days)), the same unit as
+`DAY_OF_MONTH()`. The monitor detail page
 manages them ("Variaciones" card) through `/api/monitors/[id]/adjustments`,
 which reports each one's current effect on the alert threshold
 (`lib/monitors/effects.ts`), and picks transactions of the products the left
@@ -617,6 +619,7 @@ rubro counts like a reported one.
 | `V058__merchant_category_groups.sql` | merchant_category_groups: the standard rubro groups (slug, Spanish name, `#rrggbb` color, lucide icon, unique sort order; Otros last and neutral), fixed reference data never edited from the app; `merchant_category_codes.group_slug` (NOT NULL FK), every listed code mapped by consumer intent from one VALUES list (an unmapped code aborts the migration); `merchant_category_group(mcc)`: the code's group, else `viajes` for 3000-3999, else `otros` for any 4-digit code, NULL for NULL or malformed; `GET /api/merchant-categories` answers `{ groups, codes }` read-only; idempotent |
 | `V059__automation_rubro_groups.sql` | the rubro condition's `values` also take `group:<slug>` tokens naming a `merchant_category_groups` row (stored, never expanded); `automation_json_is_list` accepts a code or a well-formed token, a trigger on `automations` refuses an unknown group; `automation_condition_matches` matches the code or `'group:' || merchant_category_group(code)`; no data changes; idempotent |
 | `V060__assigned_merchant_category.sql` | transactions gain `assigned_merchant_category_code` (4-digit CHECK, known code only), `assigned_merchant_category_automation_id` (provenance, indexed) and `assigned_merchant_category_is_manual`; `merchant_category_code_is_known()`, `transaction_merchant_category()` (the effective rubro: source code, else assigned) and triggers that refuse an unknown code or a new assigned code on a row with a source code; the rubro condition (codes and V059 groups) matches the effective rubro; automation action `set_merchant_category`; replaces the validity, matching, apply, manual-edit, reset, recompute, scope and preview functions (signatures kept); no data changes; idempotent |
+| `V061__csv_import_full_hash_keys.sql` | re-keys `csv_import` transactions from the truncated base64 key to `csv_{sha256(date\|description\|amount)}_{n}`, soft-deleted rows included; the original date is read back from the old key, so an edited date does not matter; a row whose old key no longer matches its content (an edited amount under a short description) keeps it; deletes nothing; idempotent |
 
 ## Scraper Architecture
 
@@ -685,7 +688,10 @@ surface read, movements included, so it's a real authenticated hit even though
 minutes, where validation reports a miss and the full login runs. So hits are
 realistic only shortly after the previous run: a manual refresh shortly after
 one, a service restart shortly after one, and the products-leg fallback within
-a run.
+a run. There is deliberately no keepalive between runs (issue #173): bridging a
+daily gap would take authenticated traffic around the clock on a portal that
+scores bots, to save one login a day. The portal's page also has an idle
+countdown of its own, reset only by clicks, that ends in a server-side logout.
 
 The bank throttles full logins, so there's at most one per
 `BANCHILE_LOGIN_COOLDOWN_MINUTES` window (default 10, `0` disables) whatever
@@ -694,15 +700,38 @@ cache miss inside the window deletes the file and raises `LoginCooldownError`
 instead of calling `_login`, and a run that would certainly need that login (an
 attempt in the window and no session file, `login_cooldown_retry_after`) raises
 it before launching Chromium. A failed attempt counts too, since a quick retry
-is exactly what gets throttled. `LoginCooldownError` is a `RunSkipped`: the
+is exactly what gets throttled, and nothing retries by itself when the window
+ends: after a failed login and a restart inside it, the next automatic run is the
+daily job, about 24 h after that start. The message gives the minutes to wait and
+says to refresh manually. `LoginCooldownError` is a `RunSkipped`: the
 cooldown working as intended, not a bug. `BanChileScraper` logs it as one
 warning and both legs raise it, so a run it stopped is recorded as `skipped`.
 When the transactions leg was refused, the products leg raises that same
 refusal again instead of a balance-only fallback the cooldown would refuse too,
-so the run stores one message. The last attempt is claimed atomically but lives
-in process memory, so a service restart resets the window, and a
-`SCRAPER_MODE=once` / `make scrapers-once` run alongside the service isn't
-gated against it.
+so the run stores one message.
+
+The last attempt is claimed atomically within the process and stored, before the
+login starts, as a wall-clock time in `<session file>.last-login` (written like
+the session file, 0600), and the newer of the two counts. So the window survives
+a service restart, and a `SCRAPER_MODE=once` / `make scrapers-once` run is gated
+against the service and the other way around, as long as both use the same
+session path (host-dev and Compose don't). There is no lock between processes:
+two that claim at the same instant can both log in. A missing, corrupt or
+future-dated file means no recent login, and one that can't be written only
+costs a warning, so this file never fails a run.
+
+Restarts, not the daily job, caused most BanChile logins, so the service's
+startup run skips BanChile when its last `success` run started less than
+`BANCHILE_STARTUP_MIN_AGE_HOURS` ago (default 12, `0` disables;
+`_startup_skip_reason` in `main.py`). The skip is recorded as a `skipped` run
+with its reason. A `partial` or failed run after that success makes it run (a
+skip would hide it on the dashboard), and so do a run cut short after it (still
+`running`: it may have logged in to a new account without reading it), an account marker of another RUT
+(it outlives its session until a login succeeds, so a RUT change shows even
+after a run the cooldown refused), an invalid value and any failure of the check. Manual refreshes, the daily job and
+`SCRAPER_MODE=once` are not affected. The daily job still counts from the process
+start, so after a skipped startup the data can reach 24 h plus that setting
+before the next scheduled run.
 
 Five surfaces feed BanChile's typed products: the dashboard (CLP + USD
 `checking` — the card row there is a static placeholder, so it's skipped), the
@@ -1184,7 +1213,8 @@ Buda reads two signed REST surfaces (issue #3). Balances cover every wallet:
 one `crypto` product per currency, `units` kept fractional. Transactions cover
 **CLP deposits and withdrawals only**, minus annulled or rejected ones, paged
 through `meta.total_pages` (capped at 20 pages of 50 per direction, with a
-warning past that). Crypto movements
+warning past that). `created_at` is a UTC timestamp, converted to an
+America/Santiago date that also sets `scheduled_month`. Crypto movements
 are deliberately not imported: `transactions.amount` keeps two decimals (too
 few for crypto units), and a crypto movement has no CLP amount unless it is
 priced at its date, which would
@@ -1402,7 +1432,9 @@ Both `method` and `institution` are stored per `scraper_runs` row, and
   or `partial` when something landed).
 - `skipped`: nothing landed and the only failures were legs that raised
   `RunSkipped` (`scrapers/base.py`): the scraper chose not to read this time
-  and nothing is broken, e.g. BanChile's `LoginCooldownError`. Logged and
+  and nothing is broken, e.g. BanChile's `LoginCooldownError`. BanChile's
+  startup run is also recorded as `skipped`, without running any leg, when its
+  data is fresh (`_skip_startup_run`). Logged and
   deduplicated like `SignInRequired`, after which its message follows; a
   sign-in need wins over it, and alongside another failure it counts as an
   error the same way.
@@ -1732,7 +1764,12 @@ Transactions are deduplicated via `UNIQUE(product_id, external_id)`:
 - Email: `email_{institution}_{sha1(Message-ID)[:8]}` (`hashlib`, not Python's
   per-process salted `hash()`); an email without a Message-ID hashes
   `Date|From|Subject|body` instead
-- CSV: `csv_{base64url(date|description|amount)[:24]}`
+- CSV: `csv_{sha256(date|description|amount)}_{n}`, where `n` counts the
+  identical rows before it in the same file, so twins are both kept and
+  importing the file again adds nothing. It is computed once, from the file's
+  own values: later edits never change it. V061 re-keyed the rows stored under
+  the older truncated key (`csv_{base64url(date|description|amount)[:24]}`,
+  which only covered the date and the first 7 bytes of the description)
 
 ### Deleting a transaction (soft vs hard, V033)
 
@@ -1754,6 +1791,18 @@ transfer link candidates and suggestions). The writer's lookups deliberately
 do not, so the re-key path above still sees the tombstoned row. A non-null
 `categoryId` set by hand also sets `is_manually_categorized`, so the choice
 survives the auto-categorization backfill.
+
+### Paging the transaction list
+
+`GET /api/transactions` returns at most 500 rows (`limit`, default 50) in a
+total order: `transaction_date`, then `created_at`, then `id`, all descending.
+`after` resumes the list below the last row the client holds (keyset paging,
+not an offset), so rows a scraper inserts meanwhile neither repeat nor hide
+others. The cursor is `<transactionDate>_<createdAt>_<id>`, built from the row's
+own fields by `lib/transactions-page.ts`; `created_at` is compared cut to the
+millisecond, the precision its JSON carries. On Gastos, "Cargar más" appends one
+page of 50, and an edit reloads as many rows as are on screen, in several
+requests when they are 500 or more.
 
 ### Card billing status (V044)
 
@@ -1781,6 +1830,19 @@ that still sees them. The latest statement's own figures (closing, next
 closing and due dates, billed amount, minimum payment) are `CreditCardMetrics`
 fields, and the cycle days are `CreditCardAttributes.statement_day` /
 `due_day`.
+
+`lib/card-billing.ts` turns those into a card's cycle and what is still owed.
+Inicio's "Próximos pagos" (`GET /api/upcoming-payments`) runs the same
+`summarizeBilling` over the same newest `PRODUCT_TRANSACTIONS_LIMIT` movements
+as the card's page, for every active credit card, so the two agree.
+`lib/upcoming-payments.ts` only picks and orders the rows. Unlike the page, it
+gives no amount when `products.balance_as_of` is over `STALE_AFTER_HOURS` old,
+because a payment made since may be missing. A recent `balance_as_of` does not
+prove the movements were read too: neither view notices a run that missed only
+those. A run that misses the statement replaces `metrics` without it, so a card
+with a billed amount in a recent `product_snapshots` row stays listed, with no
+amount. Amounts stay in each card's currency and are never added up. Loans are left out: no scraper
+fills their `next_payment_date`.
 
 ### On-demand refresh (control endpoint)
 
@@ -1846,6 +1908,12 @@ Browser → web POST /api/institutions/refresh {institution?}
   reaching the port directly, DNS rebinding included) and any POST not labelled
   `application/json`; the web reaches them server-side through
   `/api/scrapers/login[/{slug}[/code]]`, behind the proxy's Origin check.
+- An answer can go out before the request's body was read (the refusals above
+  do). The server then discards that body, never using it, before closing:
+  closing on unread data resets the connection and the client can lose the
+  answer. Discarding stops after 1 MiB or 2 s in total, so the huge or slow body
+  of a refused request cannot hold a thread; past that, or when the request
+  itself does not parse, the client can still be reset.
 - The server runs on a daemon thread and binds `SCRAPER_CONTROL_HOST`, which
   defaults to `127.0.0.1` (host-dev); Compose sets `0.0.0.0` inside the
   container so `web` can reach it. It's an **unauthenticated** trigger: keep it
@@ -1859,6 +1927,7 @@ Browser → web POST /api/institutions/refresh {institution?}
 | `SCRAPER_CONTROL_HOST` | scrapers | Address the control server binds (default `127.0.0.1`; Compose sets `0.0.0.0`) |
 | `SCRAPER_CONTROL_URL` | web | Base URL the refresh proxy calls (e.g. `http://scrapers:8080`) |
 | `BANCHILE_LOGIN_COOLDOWN_MINUTES` | scrapers | Minimum minutes between full BanChile logins, which also gates manual refreshes (default `10`; `0` disables) |
+| `BANCHILE_STARTUP_MIN_AGE_HOURS` | scrapers | The service's startup run skips BanChile when its last successful run is newer than this many hours (default `12`; `0` disables) |
 | `BANCHILE_BILLED_STATEMENTS` | scrapers | Card statements per currency each BanChile run reads, newest first (default `2`, at most `12`); raise it for a one-off backfill of older billed history |
 
 ### Sealed credentials (V048 to V051)
@@ -2222,22 +2291,26 @@ migration file (each in its own transaction, recorded in `_migrations` like
 `migrate.mjs` does), and each test clones it into its own `chanchito_test_*`
 database, points `DATABASE_URL` at it, resets the writer's pool, and drops it
 at teardown. The server comes from `TEST_DATABASE_URL`, which must name a
-disposable one: unset, the DB tests skip; set but unreachable, they fail.
-`make test-db` provides it as the `postgres-test` compose service (profile
-`test`, so `make up` never starts it; data in tmpfs; port 5436 or
-`POSTGRES_TEST_PORT`).
+disposable one: unset, the DB tests skip (in CI they fail); set but
+unreachable, they fail. The web suites that need real SQL
+(`apps/web/src/lib/__tests__/*.db.test.ts`) follow the same rule through
+`describeDb` in `db-suite.ts`: each creates its own `chanchito_test_*`
+database, applies every migration with `migrate.mjs`, and drops it at the end.
+`make test-db` runs every suite on such a server, the `postgres-test` compose
+service (profile `test`, so `make up` never starts it; data in tmpfs; port 5436
+or `POSTGRES_TEST_PORT`).
 
 CI (`.github/workflows/ci.yml`, GitHub Actions) runs on every pull request and
-push to `main`. The lint and test jobs: `web` (`make typecheck-web`,
-`make lint-web`, `make test-ts`), `python-lint` (`ruff check`,
-`ruff format --check` and `ty check` over every Python tree; Ruff is configured
-by the root `ruff.toml`, ty by the root `pyproject.toml`, and both are pinned in
-its `dev` group), `python` (`uv sync --locked`, then `make test-py` against a
-`postgres:16-alpine` service, so the DB tests run rather than skip) and
-`python-cross-platform` (the same suites, DB tests deselected, natively on macOS
-and Windows). The Python jobs install through `astral-sh/setup-uv` from
-`uv.lock`. None downloads a Playwright browser; no
-test launches one.
+push to `main`. The lint and test jobs: `web` (`make typecheck-web`, `make
+lint-web`, `make test-ts` with its own `postgres:16-alpine` service, so its DB
+tests run too), `python-lint` (`ruff check`, `ruff format --check` and `ty
+check` over every Python tree; Ruff is configured by the root `ruff.toml`, ty
+by the root `pyproject.toml`, and both are pinned in its `dev` group), `python`
+(`uv sync --locked`, then `make test-py` against a `postgres:16-alpine`
+service, so the DB tests run rather than skip) and `python-cross-platform` (the
+same suites, DB tests deselected, natively on macOS and Windows). The Python
+jobs install through `astral-sh/setup-uv` from `uv.lock`. None downloads a
+Playwright browser; no test launches one.
 
 ## Tech Stack
 
@@ -2255,6 +2328,30 @@ test launches one.
 | Package Manager | pnpm (workspaces) |
 | Testing | vitest (web) + pytest (scrapers, product-model; DB tests on a throwaway PostgreSQL) |
 | CI | GitHub Actions |
+
+## Calendar days
+
+A day means Chile's calendar day, not the UTC one: at 22:30 in Santiago UTC is
+already on the next day, and at a month end in the next budget month.
+
+- **Scrapers** convert real timestamps explicitly to `America/Santiago`, so the
+  process timezone does not matter; a date the source prints is taken as is.
+  Fintual's daily price bars are the one exception (their trading day is the
+  bar's UTC date).
+- **Dashboard, in the browser**: form defaults use `formatLocalDate`
+  (`lib/monitors/dates.ts`), the device's own calendar day (Chile's, unless the
+  device is set to another timezone).
+- **Dashboard, on the server**: monitor evaluation, history replay, the
+  wealth series, transfer suggestions and the default month of the adjustment
+  candidates read local date parts, so they follow the process timezone
+  (exchange-rate staleness and card billing do not: they use `santiagoDay`).
+  Compose sets `TZ` to `America/Santiago` on `web` and `scrapers`, since both
+  images default to UTC; a host run (`make dev`) uses the machine's timezone
+  unless `TZ` is set.
+
+| Var | Service | Meaning |
+|---|---|---|
+| `TZ` | web, scrapers | Process timezone in Compose (default `America/Santiago`). Must be an IANA name: with another value the scraper scheduler does not start and Node falls back to UTC |
 
 ## Monorepo Structure
 
@@ -2280,7 +2377,7 @@ el-chanchito/
 │   │   │   ├── components/
 │   │   │   │   ├── automations/      # Automation list, editor, condition builder, preview
 │   │   │   │   ├── charts/           # Interactive chart + axis ranges
-│   │   │   │   ├── dashboard/        # ScraperStatus, CsvImport
+│   │   │   │   ├── dashboard/        # ScraperStatus, UpcomingPaymentsCard, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
 │   │   │   │   ├── monitors/         # MonitorCard, MonitorForm
 │   │   │   │   ├── layout/           # Sidebar
@@ -2298,6 +2395,9 @@ el-chanchito/
 │   │   │   │   ├── networth.ts       # Asset/debt derivation per kind
 │   │   │   │   ├── rates.ts          # CLP conversion (Buda public tickers)
 │   │   │   │   ├── budget.ts         # Presupuesto split (per kind, Sobra, draft)
+│   │   │   │   ├── clp-input.ts      # The parser behind every typed CLP amount ("45.000" is 45000)
+│   │   │   │   ├── transactions-page.ts
+│   │   │   │   │                     # Cursor paging over GET /api/transactions
 │   │   │   │   ├── budget-engine.ts  # Wealth + fixed-expense helpers
 │   │   │   │   └── utils.ts          # cn(), formatCLP()
 │   │   │   └── proxy.ts              # Auth enforcement (Next 16 proxy)

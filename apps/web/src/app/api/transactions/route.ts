@@ -8,12 +8,14 @@ import {
 } from "@/lib/db/schema";
 import { resolveProductId } from "@/lib/db/resolve";
 import {
+  belowTransaction,
   descriptionMatches,
   displayDescription,
   inCategoryScope,
   notDeleted,
+  pagedTransactionsOrder,
 } from "@/lib/db/transactions";
-import { eq, desc, and, gte, isNull, lte } from "drizzle-orm";
+import { eq, and, gte, isNull, lte } from "drizzle-orm";
 import { UNCATEGORIZED_PARAM } from "@/lib/category-spend";
 import { parseSearchParams, withJsonBody } from "@/lib/api/validation";
 import {
@@ -32,14 +34,17 @@ import {
  *  `categoryId` (a uuid, which takes in its subcategories' rows too, or
  *  `none` for uncategorized rows) and `q` (every word
  *  in the display or the raw description, ignoring case and accents; see
- *  lib/transaction-search). */
+ *  lib/transaction-search). `after` (the last row held, see
+ *  lib/transactions-page) resumes the list right below that row and `limit` is
+ *  the page size. */
 export async function GET(request: NextRequest) {
   const query = parseSearchParams(
     request.nextUrl.searchParams,
     listTransactionsQuerySchema
   );
   if (!query.ok) return query.response;
-  const { month, from, to, institution, categoryId, q, limit } = query.data;
+  const { month, from, to, institution, categoryId, q, after, limit } =
+    query.data;
   const productId = query.data.productId ?? query.data.accountId;
 
   // Soft-deleted rows (V033) never appear in any dashboard list.
@@ -60,6 +65,8 @@ export async function GET(request: NextRequest) {
   }
   const search = descriptionMatches(q);
   if (search) conditions.push(search);
+
+  if (after) conditions.push(belowTransaction(after));
 
   const rows = await db
     .select({
@@ -88,7 +95,7 @@ export async function GET(request: NextRequest) {
     .innerJoin(accounts, eq(products.accountId, accounts.id))
     .innerJoin(institutions, eq(accounts.institutionId, institutions.id))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
-    .orderBy(desc(transactions.transactionDate))
+    .orderBy(...pagedTransactionsOrder)
     .limit(limit);
 
   return NextResponse.json(rows);

@@ -17,6 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -508,12 +509,11 @@ export default function BudgetPage() {
                 >
                   Monto (CLP)
                 </label>
-                <Input
+                <ClpInput
                   id="item-amount"
-                  type="number"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder="1000000"
+                  onValueChange={setAmount}
+                  placeholder="1.000.000"
                 />
               </div>
               <Button type="submit" disabled={saving}>
@@ -631,7 +631,7 @@ export default function BudgetPage() {
               Todavía no hay items. Agrega uno arriba.
             </p>
           ) : (
-            <Table>
+            <Table aria-label="Items del presupuesto">
               <TableHeader>
                 <TableRow>
                   <SortableTableHead label="Item" {...sortProps("item")} />

@@ -2,16 +2,17 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
 // Subcategories (V046) against a real PostgreSQL: the one-level trigger, the
 // categories routes' parentId handling and counts, and the spend and
 // transaction list scopes that take a parent's subcategories in. Runs only
 // with TEST_DATABASE_URL naming a disposable server (`make test-db-up` starts
 // one): the suite creates its own chanchito_test_* database, applies every
-// migration with migrate.mjs, and drops it at the end. Without the variable
-// it is skipped.
+// migration with migrate.mjs, and drops it at the end. Without the variable it
+// is skipped, or fails in CI.
 //
 // Every name, description and amount is synthetic (see the repo's personal
 // data policy).
@@ -20,7 +21,6 @@ vi.mock("@/lib/rate-book", () => ({
   getRateBook: async () => ({ provider: { CLP: 1 }, overrides: [] }),
 }));
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type CategoriesRoute = typeof import("@/app/api/categories/route");
@@ -28,7 +28,7 @@ type CategoryRoute = typeof import("@/app/api/categories/[id]/route");
 type SpendRoute = typeof import("@/app/api/categories/spend/route");
 type TransactionsRoute = typeof import("@/app/api/transactions/route");
 
-describe.skipIf(!ADMIN_URL)("subcategories (real PostgreSQL)", () => {
+describeDb("subcategories (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;

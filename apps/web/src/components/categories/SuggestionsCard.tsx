@@ -179,7 +179,7 @@ export function SuggestionsCard({
             No hay sugerencias por ahora.
           </p>
         ) : (
-          <Table>
+          <Table aria-label="Sugerencias de categoría">
             <TableHeader>
               <TableRow>
                 <TableHead>Descripción</TableHead>

@@ -13,11 +13,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson } from "@/lib/api-json";
-import {
-  formatIncomeInput,
-  isIncomePrefix,
-  parseIncomeInput,
-} from "@/lib/budget";
+import { parseIncomeInput } from "@/lib/budget";
+import { CLP_INPUT_ERRORS, formatClpInput, isClpPrefix } from "@/lib/clp-input";
 
 /** Wait after the last keystroke before saving the income. */
 export const INCOME_SAVE_DELAY_MS = 600;
@@ -41,7 +38,7 @@ function putIncome(monthlyIncome: number, keepalive: boolean) {
 }
 
 function display(value: number): string {
-  return value > 0 ? formatIncomeInput(value) : "";
+  return value > 0 ? formatClpInput(value) : "";
 }
 
 export function useMonthlyIncome() {
@@ -160,7 +157,7 @@ export function useMonthlyIncome() {
       cancelTimer();
       // Leaving the page now must not save a value the field no longer shows.
       typed.current = null;
-      setShowError(parsed.reason === "range" || !isIncomePrefix(next));
+      setShowError(parsed.reason === "range" || !isClpPrefix(next));
       setStatus("dirty");
       return;
     }
@@ -194,11 +191,7 @@ export function useMonthlyIncome() {
 
   const parsed = parseIncomeInput(text);
   const error =
-    showError && !parsed.ok
-      ? parsed.reason === "range"
-        ? "El monto es demasiado grande"
-        : "Escribe el monto en pesos, sin decimales (ej: 2.500.000)"
-      : null;
+    showError && !parsed.ok ? CLP_INPUT_ERRORS[parsed.reason] : null;
 
   return {
     text,

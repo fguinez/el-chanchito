@@ -403,6 +403,7 @@ describe("POST /api/import", () => {
 
     await expect(response.json()).resolves.toEqual({
       imported: 1,
+      duplicates: 0,
       skipped: 5,
       total: 6,
     });

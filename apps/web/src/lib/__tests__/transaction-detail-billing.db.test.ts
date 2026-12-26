@@ -2,18 +2,19 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { ADMIN_URL, describeDb } from "./db-suite";
 
-// A credit card movement's billing status as the detail panel reads it
-// (GET /api/transactions/[id]) against the card page's list (GET
+// A credit card movement's billing status as the detail panel reads it (GET
+// /api/transactions/[id]) against the card page's list (GET
 // /api/institutions/[slug]/products/[product]), on a real PostgreSQL. With no
 // statement in the card's metrics the cycle rests on the statement dates of
 // the listed movements, so both routes must read the same rows to agree. Runs
 // only with TEST_DATABASE_URL naming a disposable server (`make test-db-up`
 // starts one): the suite creates its own chanchito_test_* database, applies
 // every migration with migrate.mjs, and drops it at the end. Without the
-// variable it is skipped. Provider rates are stubbed so nothing reaches the
-// network.
+// variable it is skipped, or fails in CI. Provider rates are stubbed so
+// nothing reaches the network.
 //
 // Every name, date and amount is synthetic (see the repo's personal data
 // policy): fake cards ending in 1234 and 0000, $ 1.000.000, $ 999.999 and
@@ -23,7 +24,6 @@ vi.mock("@/lib/rate-book", () => ({
   getRateBook: async () => ({ provider: { CLP: 1 }, overrides: [] }),
 }));
 
-const ADMIN_URL = process.env.TEST_DATABASE_URL;
 const MIGRATE = path.resolve(__dirname, "../../../../../packages/db-schema/migrate.mjs");
 
 type ProductRoute =
@@ -36,7 +36,7 @@ interface ListedRow {
   billing: unknown;
 }
 
-describe.skipIf(!ADMIN_URL)("detail panel billing vs the card's list (real PostgreSQL)", () => {
+describeDb("detail panel billing vs the card's list (real PostgreSQL)", () => {
   const dbName = `chanchito_test_${randomUUID().replace(/-/g, "")}`;
   let admin: ReturnType<typeof postgres>;
   let sql: ReturnType<typeof postgres>;

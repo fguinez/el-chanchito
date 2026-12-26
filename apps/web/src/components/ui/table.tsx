@@ -4,14 +4,43 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+/** Whether the table is wider than its container, kept current on resize. */
+function useScrollsSideways(ref: React.RefObject<HTMLDivElement | null>) {
+  const [scrolls, setScrolls] = React.useState(false)
+  React.useEffect(() => {
+    const container = ref.current
+    if (!container || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() =>
+      setScrolls(container.scrollWidth > container.clientWidth)
+    )
+    observer.observe(container)
+    if (container.firstElementChild) observer.observe(container.firstElementChild)
+    return () => observer.disconnect()
+  }, [ref])
+  return scrolls
+}
+
+/** Scrolls sideways when it does not fit. Give it an `aria-label`: only then
+ *  does the scrolling area become a named tab stop for the keyboard. */
+function Table({
+  className,
+  "aria-label": label,
+  ...props
+}: React.ComponentProps<"table">) {
+  const containerRef = React.useRef<HTMLDivElement>(null)
+  const scrolls = useScrollsSideways(containerRef)
   return (
     <div
+      ref={containerRef}
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className="relative w-full overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring"
+      {...(label && scrolls
+        ? { role: "region", "aria-label": label, tabIndex: 0 }
+        : {})}
     >
       <table
         data-slot="table"
+        aria-label={label}
         className={cn("w-full caption-bottom text-sm", className)}
         {...props}
       />

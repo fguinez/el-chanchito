@@ -151,7 +151,7 @@ EMAIL_IMAP_USER=your@gmail.com
 ```
 
 `.env.example` also lists every optional setting with its default: the Postgres
-host port (`POSTGRES_PORT`), the e-mail tuning (`EMAIL_LOOKBACK_DAYS`,
+host port (`POSTGRES_PORT`), the containers' timezone (`TZ`), the e-mail tuning (`EMAIL_LOOKBACK_DAYS`,
 `EMAIL_MAX_MESSAGES`, `EMAIL_IMAP_MAILBOX`), the Fintual session cache
 (`FINTUAL_SESSION_FILE`), the Tarjeta Lider Bci Chrome
 (`LIDER_BCI_CDP_PORT`, `LIDER_BCI_CHROME_PATH`), the Mercado Pago Chrome and
@@ -406,11 +406,11 @@ a note that it may be out of date.
 
 | Page | URL | Description |
 |---|---|---|
-| **Inicio** | `/` | Monitors in warning or alert, scraper status, quick actions |
+| **Inicio** | `/` | Monitors in warning or alert, upcoming credit card payments, scraper status, quick actions |
 | **Monitores** | `/monitors` | Formula alerts over product values; each monitor's page (`/monitors/[id]`) charts its history and manages its monthly variaciones |
 | **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
-| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`), manual entry form, CSV import |
+| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`; "Cargar más" adds 50 rows at a time until the last one), manual entry form, CSV import |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
 | **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location, rubro) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
@@ -418,14 +418,37 @@ a note that it may be out of date.
 | **Instituciones** | `/institutions` | Every institution and its products with balances; edit institutions, accounts and products from their detail pages |
 | **Configuracion** | `/settings` | Budget parameters, income split calculator, monthly reset |
 
+On screens narrower than 768 px the page list moves behind the menu button in the
+top bar.
+
 ## Daily Workflow
 
 1. Open the dashboard at `http://localhost:3000`
 2. The **Inicio** page lists the monitors in warning or alert (or says all is in
    order) and the latest run of each scraper
-3. Add manual expenses in **Gastos** or let scrapers import them automatically
+3. Add manual expenses in **Gastos** or let scrapers import them automatically.
+   Peso amounts can be typed as `45.000`, `45000` or `$ 45.000`, there and in
+   **Presupuesto** and **Transferencias**; one that could be a decimal, like
+   `45.00`, is refused. An amount in another currency keeps its decimals, after a
+   point (`1234.56`)
 4. When a one-off transaction should not count against a monitor this month (a reimbursed expense, a one-off purchase), add it as a variación on the monitor's page (see [Monitors and variaciones](#monitors-and-variaciones))
 5. Check **Monitores** for every monitor and its day-by-day history
+
+### Upcoming card payments
+
+The **Próximos pagos** card on **Inicio** lists what your credit cards billed,
+earliest due date first, with the same figures as the "Facturación" card on each
+card's page (each row opens it). It only informs: you still pay at your bank. A
+row is `Pendiente`, `Mínimo pagado` (what you paid since the closing covers the
+minimum), `Vencido` or `Pagada` (until the due date passes). Dates and amounts
+the dashboard worked out itself are marked as estimates.
+
+It says **Monto sin dato**, with the reason, when the card was last read more
+than two days ago, when a statement closed and has not been read yet, or when
+the last reading brought no billed amount. A card whose bank never reports a
+billed amount is listed only while its estimated due date is ahead. The whole
+card is hidden when there is nothing to show; inactive cards and loans are never
+listed.
 
 ## Monthly Workflow
 
@@ -446,7 +469,9 @@ A monitor is one equation over product values (for example, the checking
 balance minus what the cards owe) compared against an alert threshold and an
 optional warning one. Thresholds can ramp through the month; the "Rampa
 mensual" preset builds `base - descuento * (DAY_OF_MONTH() - 1)`. Create them
-from **Monitores > Nuevo monitor**.
+from **Monitores > Nuevo monitor**. In a CLP monitor the "Monto fijo" and "Rampa
+mensual" amounts are typed like any other peso amount (`45.000` is 45000);
+inside an expression "." is the decimal point, so write `45000` there.
 
 **Variaciones** are transactions a monitor ignores for the month, like the
 "Variaciones" column of the old planning sheet: a reimbursed expense, a
@@ -829,7 +854,10 @@ Schedule per scraper:
 - **MACH, Tenpo** (e-mail): every 30 minutes
 
 `make scrapers-start` (like `make dev` and the Compose service) also runs every
-enabled scraper once at startup, then follows the schedule.
+enabled scraper once at startup, then follows the schedule. Banco de Chile is the
+exception: its startup run is skipped (`omitido`) when its last successful run is
+less than `BANCHILE_STARTUP_MIN_AGE_HOURS` old (default 12, `0` always runs it)
+and no later run failed, was partial or was cut short, so restarts don't log in to the bank each time. **Actualizar** still refreshes it.
 
 ### Checking scraper status
 
@@ -840,7 +868,7 @@ scraper (one row per method and institution):
   `inicia sesión` (`needs_sign_in`: the session is gone and the message names
   the `make <institution>-login` command to run), `omitido` (`skipped`: the
   scraper chose not to read this time, e.g. BanChile's login cooldown refused a
-  full login; nothing is broken and the previous data stands), or `running`.
+  full login, or its data was still fresh when the service started; nothing is broken and the previous data stands), or `running`.
   Runs that need a sign-in also get a violet banner of their own, apart from
   the red error one; skipped runs get no banner.
 - An **Iniciar sesión** button in that violet banner, for institutions whose
@@ -915,7 +943,11 @@ Banco de Chile allows at most one full RUT + password login per
 `BANCHILE_LOGIN_COOLDOWN_MINUTES` (default 10, `0` disables), since the bank
 throttles logins. A refresh its cached session can serve goes through; one that
 would need a second login inside that window is refused, and the dashboard
-shows the minutes left instead.
+shows the minutes left instead. The window survives a restart of the service and
+also applies to `make scrapers-once`: the last login's time is kept next to the
+session file. Failed logins count too. After correcting a wrong password, wait
+the minutes the `omitido` run shows and then press **Actualizar**: restarting
+sooner is refused, and nothing retries before the next daily run.
 
 Each Banco de Chile run reads the newest two card statements per currency. To
 backfill older billed history (and its billing status) once, run a single
@@ -969,7 +1001,8 @@ cannot be deactivated, because it would disappear from the dashboard.
 1. Go to **Gastos**
 2. Scroll to **Importar CSV**
 3. Select a CSV file from any bank
-4. The importer auto-detects separators (`,` or `;`) and column names
+4. The importer auto-detects separators (`,` or `;`) and column names (with or
+   without accents); a separator inside a quoted cell is part of the text
 5. Map columns: Descripcion, Monto, Fecha
 6. Preview the first 5 rows
 7. Click **Importar**
@@ -979,6 +1012,30 @@ Supported date formats: `DD/MM/YYYY`, `DD-MM-YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`
 under **Omitidos**.
 
 Amounts: handles `1.234` (Chilean thousands separator) and `-1.234,56`
+
+The result line counts the rows added (**Importados**), the ones already stored
+(**Duplicados**) and the invalid ones (**Omitidos**). A row is a duplicate when an
+earlier import into the same institution had the same date, description and
+amount, even if you edited or deleted it since, so importing a file twice adds
+nothing (unless you moved a row to another product: its original comes back).
+Identical rows within one file are all kept.
+
+Imports made before migration V061 could store only one of several same-day rows
+whose descriptions start alike. Import those files again to add the missing
+rows.
+
+Some rows the old importer had misread come back as a second copy, next to the
+old one. After importing an old file again, look for these and delete the row
+in the last column (a deleted CSV row stays deleted on later imports):
+
+| Case | How to recognize the pair | Delete |
+|------|---------------------------|--------|
+| The header was `Descripción` (with accent) and you did not map the columns by hand | The old row has a date as its description: `05/03/2026` instead of `COMERCIO SINTETICO` | The one described by a date |
+| A comma-separated file with quoted decimals (`"-1.234,56"`) | Same date and description, amounts one peso apart: -1234 and -1235 | The -1234 one (decimals used to be cut, now they round) |
+| The same kind of file, with the description after the amount | The old row has the decimals as its description: `56` or `00` | The one described by two digits |
+| A quoted description containing the separator (`"COMERCIO, SINTETICO"`) | The old description stops at the separator: `COMERCIO` | The cut one |
+| Dates with a time (`2026-03-05 10:30`) or without padding (`2026-3-5`), imported before 2026-09-26 | Same date, description and amount | The one without your category or notes, else either |
+| You had changed the amount of an imported row | Same date and description; the new row has the amount in the file | The new one |
 
 ## Categories
 
@@ -1294,10 +1351,10 @@ All API routes are under `/api/`:
 | PUT/DELETE | `/api/credentials/[slug]` | PUT `{ fields: { key: value } }` seals and stores some or all fields (`503` with a `reason` while the scraper service cannot confirm the active key; a retryable `409` if the key rotated twice under the request); DELETE forgets every field, or one with `?field=`. Both answer `applied` (whether the scraper service picked the change up; `null` when unreachable) |
 | GET | `/api/scrapers` | Latest run per scraper |
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
-| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents) |
+| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents), and pages with `limit` (default 50, at most 500) and `after` (`<transactionDate>_<createdAt>_<id>` of the last row received) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location`, `notes` (trimmed, max 2000 chars, blank or `null` clears) and `assignedMerchantCategoryCode` (a known 4-digit code, or `null` to clear; 400 when the row has a reported code or the code is unknown); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
-| POST | `/api/import` | CSV import |
+| POST | `/api/import` | CSV import; answers `{ imported, duplicates, skipped, total }` (rows added, already stored, invalid, received) |
 | GET | `/api/maps/config` | Map provider for the location picker: `{ provider: "google", apiKey, mapId }` when `GOOGLE_MAPS_API_KEY` is set, else `{ provider: "osm" }` (never cached) |
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
 | GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |
@@ -1515,6 +1572,13 @@ make logs      # View logs
 
 The dashboard is at `http://localhost:3000` on the machine running Compose; see
 above to reach it from elsewhere.
+
+Both app containers run in Chile's timezone, so monitors and the net-worth
+history split days at midnight in Chile. Set `TZ` (an IANA name such as
+`America/Punta_Arenas`) in `.env` to change it; a `TZ` exported in your shell
+wins, and a value that is not an IANA name stops the scrapers from starting.
+After updating from a version without this setting, `make up` recreates the
+containers with it.
 
 `docker compose ps` shows the `scrapers` service as `unhealthy` when its
 scheduler has stopped running jobs (its `/health` endpoint answers `503`).

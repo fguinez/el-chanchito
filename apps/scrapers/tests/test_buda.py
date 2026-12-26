@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import logging
 import os
-from datetime import date
+from datetime import date, datetime
 
 import httpx
 import pytest
@@ -142,6 +142,59 @@ class TestParseMovement:
 
         assert txn.amount == -1_000_000
         assert txn.description == "Buda withdrawal CLP"
+
+    @pytest.mark.parametrize(
+        ("created_at", "expected"),
+        [
+            pytest.param("2026-12-25T01:30:00.000Z", date(2026, 12, 24), id="summer-22h30"),
+            pytest.param("2026-06-16T02:30:00.000Z", date(2026, 6, 15), id="winter-22h30"),
+            pytest.param("2026-06-16T03:30:00.000Z", date(2026, 6, 15), id="winter-23h30"),
+            pytest.param("2026-12-25T03:30:00.000Z", date(2026, 12, 25), id="summer-past-midnight"),
+            pytest.param("2026-12-24T22:30:00-03:00", date(2026, 12, 24), id="explicit-offset"),
+            pytest.param("2026-12-25T01:30:00", date(2026, 12, 24), id="no-offset-is-utc"),
+        ],
+    )
+    def test_movement_is_dated_in_chile(self, created_at, expected):
+        """Buda stamps UTC; the movement's day is Santiago's, at either DST offset."""
+        txn = _parse_movement(_movement(1014, "1000000.0", created_at=created_at), "deposits")
+
+        assert txn is not None
+        assert txn.transaction_date == expected
+
+    @pytest.mark.parametrize(
+        ("created_at", "day", "month"),
+        [
+            pytest.param(
+                "2026-07-01T02:30:00Z", date(2026, 6, 30), date(2026, 6, 1), id="winter-month-end"
+            ),
+            pytest.param(
+                "2027-01-01T01:30:00Z", date(2026, 12, 31), date(2026, 12, 1), id="year-end"
+            ),
+        ],
+    )
+    def test_month_end_evening_stays_in_its_month(self, created_at, day, month):
+        """22:30 on the last day of a month belongs to that month's budget."""
+        txn = _parse_movement(_movement(1015, "1000000.0", created_at=created_at), "withdrawals")
+
+        assert txn is not None
+        assert (txn.transaction_date, txn.scheduled_month) == (day, month)
+
+    @pytest.mark.parametrize("created_at", [None, "", "not a date"])
+    def test_undated_movement_falls_back_to_today_in_chile(self, monkeypatch, created_at):
+        """Without a readable timestamp the date is Santiago's today, not UTC's."""
+
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromisoformat("2026-07-01T02:30:00+00:00").astimezone(tz)
+
+        monkeypatch.setattr(buda_mod, "datetime", _Clock)
+
+        txn = _parse_movement(_movement(1016, "1000000.0", created_at=created_at), "deposits")
+
+        assert txn is not None
+        assert txn.transaction_date == date(2026, 6, 30)
+        assert txn.scheduled_month == date(2026, 6, 1)
 
     @pytest.mark.parametrize(
         ("amount", "currency"),

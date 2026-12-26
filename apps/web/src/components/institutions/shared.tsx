@@ -301,7 +301,7 @@ function FamilyProductsTable({
   };
 
   return (
-    <Table>
+    <Table aria-label={`${FAMILY_INFO[family].labelEs} de ${institutionName}`}>
       <TableHeader>
         <TableRow>
           <SortableTableHead label="Producto" {...sortProps(PRODUCT_KEY)} />
