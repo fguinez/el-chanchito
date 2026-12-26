@@ -31,7 +31,9 @@ export function ClpInput({
       onChange={(e) => onValueChange(e.target.value)}
       onBlur={() => {
         const parsed = parseClpInput(value, Number.MAX_SAFE_INTEGER);
-        if (parsed.ok) onValueChange(formatClpInput(parsed.value));
+        if (!parsed.ok) return;
+        const formatted = formatClpInput(parsed.value);
+        if (formatted !== value) onValueChange(formatted);
       }}
     />
   );
