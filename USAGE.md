@@ -997,7 +997,7 @@ in the last column (a deleted CSV row stays deleted on later imports):
 | A comma-separated file with quoted decimals (`"-1.234,56"`) | Same date and description, amounts one peso apart: -1234 and -1235 | The -1234 one (decimals used to be cut, now they round) |
 | The same kind of file, with the description after the amount | The old row has the decimals as its description: `56` or `00` | The one described by two digits |
 | A quoted description containing the separator (`"COMERCIO, SINTETICO"`) | The old description stops at the separator: `COMERCIO` | The cut one |
-| Dates with a time (`2026-03-05 10:30`) or without padding (`2026-3-5`), imported before 2026-09-26 | Both rows are the same | Either one |
+| Dates with a time (`2026-03-05 10:30`) or without padding (`2026-3-5`), imported before 2026-09-26 | Same date, description and amount | The one without your category or notes, else either |
 | You had changed the amount of an imported row | Same date and description; the new row has the amount in the file | The new one |
 
 ## Categories
