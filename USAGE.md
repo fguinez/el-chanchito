@@ -401,7 +401,7 @@ For the email parser, you need a Gmail App Password (not your regular password):
 
 | Page | URL | Description |
 |---|---|---|
-| **Inicio** | `/` | Monitors in warning or alert, scraper status, quick actions |
+| **Inicio** | `/` | Monitors in warning or alert, upcoming credit card payments, scraper status, quick actions |
 | **Monitores** | `/monitors` | Formula alerts over product values; each monitor's page (`/monitors/[id]`) charts its history and manages its monthly variaciones |
 | **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
@@ -428,6 +428,22 @@ top bar.
    point (`1234.56`)
 4. When a one-off transaction should not count against a monitor this month (a reimbursed expense, a one-off purchase), add it as a variación on the monitor's page (see [Monitors and variaciones](#monitors-and-variaciones))
 5. Check **Monitores** for every monitor and its day-by-day history
+
+### Upcoming card payments
+
+The **Próximos pagos** card on **Inicio** lists what your credit cards billed,
+earliest due date first, with the same figures as the "Facturación" card on each
+card's page (each row opens it). It only informs: you still pay at your bank. A
+row is `Pendiente`, `Mínimo pagado` (what you paid since the closing covers the
+minimum), `Vencido` or `Pagada` (until the due date passes). Dates and amounts
+the dashboard worked out itself are marked as estimates.
+
+It says **Monto sin dato**, with the reason, when the card was last read more
+than two days ago, when a statement closed and has not been read yet, or when
+the last reading brought no billed amount. A card whose bank never reports a
+billed amount is listed only while its estimated due date is ahead. The whole
+card is hidden when there is nothing to show; inactive cards and loans are never
+listed.
 
 ## Monthly Workflow
 

@@ -132,6 +132,7 @@
         ┌────────────────────────────────────┐
         │          Browser (React)           │
         │  - Inicio: monitors in alert +     │
+        │    upcoming payments +             │
         │    scraper status                  │
         │  - Monitor cards + detail,         │
         │    Variaciones (adjustments)       │
@@ -1830,6 +1831,19 @@ closing and due dates, billed amount, minimum payment) are `CreditCardMetrics`
 fields, and the cycle days are `CreditCardAttributes.statement_day` /
 `due_day`.
 
+`lib/card-billing.ts` turns those into a card's cycle and what is still owed.
+Inicio's "Próximos pagos" (`GET /api/upcoming-payments`) runs the same
+`summarizeBilling` over the same newest `PRODUCT_TRANSACTIONS_LIMIT` movements
+as the card's page, for every active credit card, so the two agree.
+`lib/upcoming-payments.ts` only picks and orders the rows. Unlike the page, it
+gives no amount when `products.balance_as_of` is over `STALE_AFTER_HOURS` old,
+because a payment made since may be missing. A recent `balance_as_of` does not
+prove the movements were read too: neither view notices a run that missed only
+those. A run that misses the statement replaces `metrics` without it, so a card
+with a billed amount in a recent `product_snapshots` row stays listed, with no
+amount. Amounts stay in each card's currency and are never added up. Loans are left out: no scraper
+fills their `next_payment_date`.
+
 ### On-demand refresh (control endpoint)
 
 Scrapers normally run only on their APScheduler intervals. The scheduled service
@@ -2363,7 +2377,7 @@ el-chanchito/
 │   │   │   ├── components/
 │   │   │   │   ├── automations/      # Automation list, editor, condition builder, preview
 │   │   │   │   ├── charts/           # Interactive chart + axis ranges
-│   │   │   │   ├── dashboard/        # ScraperStatus, CsvImport
+│   │   │   │   ├── dashboard/        # ScraperStatus, UpcomingPaymentsCard, CsvImport
 │   │   │   │   ├── institutions/     # Per-family product tables, refresh, logo tile
 │   │   │   │   ├── monitors/         # MonitorCard, MonitorForm
 │   │   │   │   ├── layout/           # Sidebar
