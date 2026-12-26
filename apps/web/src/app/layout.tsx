@@ -23,9 +23,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
+    // The scroll padding is the height of the small-screen top bar: Next reads it
+    // to tell whether a new page's top is hidden and must be scrolled to.
     <html
       lang="es"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased max-md:scroll-pt-14`}
     >
       <body className="h-full">{children}</body>
     </html>
