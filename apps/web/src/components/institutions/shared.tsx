@@ -327,7 +327,7 @@ function FamilyProductsTable({
               key={product.id}
               className={cn(
                 "relative",
-                !product.isActive && "opacity-50",
+                !product.isActive && "opacity-50 dark:opacity-75",
                 "hover:bg-muted/40"
               )}
             >

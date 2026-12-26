@@ -416,6 +416,10 @@ For the email parser, you need a Gmail App Password (not your regular password):
 On screens narrower than 768 px the page list moves behind the menu button in the
 top bar.
 
+**Theme.** The control at the bottom of the page list picks **Claro**, **Oscuro**
+or **Sistema**, which follows the device and changes with it. It starts in Claro.
+Each browser remembers its own choice.
+
 ## Daily Workflow
 
 1. Open the dashboard at `http://localhost:3000`
