@@ -1,9 +1,9 @@
 "use client";
 
-// Inicio's "Gastos por categoría": the five categories that spent the most
+// Inicio's "Gastos por categoría" (or by rubro): the five that spent the most
 // this month so far next to the same days of last month, with the change (red
-// when spending went up). Each row opens the category's detail panel on
-// Categorías.
+// when spending went up). A category opens its detail panel on Categorías, a
+// rubro its transactions on Gastos.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -18,7 +18,15 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
-import { categoryDetailHref } from "@/lib/category-spend";
+import {
+  RubroCoverageNote,
+  SpendDimensionToggle,
+} from "@/components/charts/spend-dimension";
+import {
+  categoryDetailHref,
+  spendExpensesHref,
+  type SpendDimension,
+} from "@/lib/category-spend";
 import {
   compareSpend,
   monthToDateWindows,
@@ -34,35 +42,60 @@ const TOP_COUNT = 5;
 export function CategoryTrendsCard() {
   // Fixed at mount, so a page left open past midnight keeps one window.
   const [windows] = useState(() => monthToDateWindows(new Date()));
-  const current = useCategorySpend(new URLSearchParams(windows.current).toString());
-  const previous = useCategorySpend(new URLSearchParams(windows.previous).toString());
+  const [dimension, setDimension] = useState<SpendDimension>("category");
+  const queryFor = (window: { from: string; to: string }) =>
+    new URLSearchParams({ ...window, dimension }).toString();
+  const current = useCategorySpend(queryFor(windows.current), 0, { keepPrevious: true });
+  const previous = useCategorySpend(queryFor(windows.previous), 0, { keepPrevious: true });
+  const stale = current.stale || previous.stale;
   const error = current.error || previous.error;
   const top =
-    current.data && previous.data
+    // Switching, one month can arrive before the other.
+    current.data && current.data.dimension === previous.data?.dimension
       ? topThisMonth(
           compareSpend(current.data.categories, previous.data.categories),
           TOP_COUNT
         )
       : null;
 
+  const rubro = dimension === "rubro";
+  const hrefFor = (key: string | null) =>
+    current.data?.dimension === "rubro"
+      ? spendExpensesHref("rubro", key, windows.current)
+      : categoryDetailHref(key);
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Gastos por categoría</CardTitle>
+        <CardTitle className="text-base">
+          Gastos por {rubro ? "rubro" : "categoría"}
+        </CardTitle>
         <CardDescription>
-          Las {TOP_COUNT} categorías con más gasto este mes, contra los
+          {rubro ? `Los ${TOP_COUNT} rubros` : `Las ${TOP_COUNT} categorías`} con más gasto este mes, contra los
           mismos días del mes anterior (CLP, sin transferencias internas).
         </CardDescription>
         <CardAction>
           <Button asChild variant="outline" size="sm">
-            <Link href="/categories">Ver todas</Link>
+            {rubro ? (
+              <Link href="/expenses?by=rubro">Ver todos</Link>
+            ) : (
+              <Link href="/categories">Ver todas</Link>
+            )}
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent>
+      <CardContent
+        aria-busy={stale}
+        className={cn("transition-opacity duration-200", stale && "opacity-60")}
+      >
+        <SpendDimensionToggle
+          value={dimension}
+          onChange={setDimension}
+          available={current.data?.hasRubro ?? false}
+        />
         {error ? (
           <p className="text-sm text-muted-foreground">
-            No se pudieron cargar los gastos por categoría.
+            No se pudieron cargar los gastos.
           </p>
         ) : !top ? (
           <p className="text-sm text-muted-foreground">Cargando...</p>
@@ -76,7 +109,7 @@ export function CategoryTrendsCard() {
               aria-hidden
               className="flex items-center gap-2 px-2 pb-1 text-xs text-muted-foreground"
             >
-              <span className="flex-1">Categoría</span>
+              <span className="flex-1">{rubro ? "Rubro" : "Categoría"}</span>
               <span className="w-28 text-right">Este mes</span>
               <span className="hidden w-28 text-right sm:inline">
                 Mismo período anterior
@@ -86,7 +119,7 @@ export function CategoryTrendsCard() {
             {top.map((trend) => (
               <li key={trendKey(trend.categoryId)}>
                 <Link
-                  href={categoryDetailHref(trend.categoryId)}
+                  href={hrefFor(trend.categoryId)}
                   className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted"
                 >
                   <span
@@ -107,6 +140,7 @@ export function CategoryTrendsCard() {
             ))}
           </ol>
         )}
+        {top && current.data && <RubroCoverageNote data={current.data} />}
       </CardContent>
     </Card>
   );

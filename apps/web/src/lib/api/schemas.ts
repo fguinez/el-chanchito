@@ -22,6 +22,7 @@ import {
 } from "@/lib/transactions-page";
 import { MARKET_RATES_MAX_YEARS } from "@/lib/fx-history";
 import { merchantCategoryCodeSchema } from "@/lib/merchant-category";
+import { RUBRO_VALUE_PATTERN, splitRubroParam } from "@/lib/rubro-filter";
 
 // ---------------------------------------------------------------------------
 // Shared fields
@@ -178,6 +179,14 @@ const categoryFilter = z.union([
   rowId.transform((id) => id.toLowerCase()),
 ]);
 
+/** One or more rubros, comma-separated (see lib/rubro-filter). */
+const rubroFilter = z
+  .string()
+  .transform(splitRubroParam)
+  .refine((values) => values.every((v) => RUBRO_VALUE_PATTERN.test(v)), {
+    error: "Expected rubro groups, 4-digit codes or none",
+  });
+
 /** An institution slug; slugs are lowercase, so any case matches. */
 const institutionSlug = z
   .string()
@@ -210,6 +219,7 @@ export const listTransactionsQuerySchema = z
     accountId: rowId.optional(),
     institution: institutionSlug.optional(),
     categoryId: categoryFilter.optional(),
+    rubro: rubroFilter.optional(),
     q: searchQuerySchema,
     after: transactionCursorSchema.optional(),
     limit: z.coerce
@@ -432,7 +442,7 @@ export const dismissSuggestionSchema = z
  *  transaction_date window, either side open, and/or a budget `month`, as
  *  GET /api/transactions takes them; at least one is required), the optional
  *  scope filters (a product, an institution slug, one category or `none` for
- *  the uncategorized rows) and how to split the result (`groupBy`, and
+ *  the uncategorized rows, and rubros) and how to split the result (`groupBy`, and
  *  `split` to keep subcategories out of their parent). Ids come out
  *  lowercased, as Postgres returns them. */
 export const categorySpendQuerySchema = z
@@ -443,6 +453,7 @@ export const categorySpendQuerySchema = z
     productId: rowId.transform((id) => id.toLowerCase()).optional(),
     institution: institutionSlug.optional(),
     categoryId: categoryFilter.optional(),
+    rubro: rubroFilter.optional(),
     /** What the entries are: categories, or rubro groups (codes when split). */
     dimension: z.enum(SPEND_DIMENSIONS).default("category"),
     groupBy: z.enum(SPEND_GROUP_BYS).default("none"),

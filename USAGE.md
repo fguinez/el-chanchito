@@ -405,7 +405,7 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Monitores** | `/monitors` | Formula alerts over product values; each monitor's page (`/monitors/[id]`) charts its history and manages its monthly variaciones |
 | **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
-| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`; "Cargar más" adds 50 rows at a time until the last one), manual entry form, CSV import |
+| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`; filterable by [rubro](#transaction-rubros); "Cargar más" adds 50 rows at a time until the last one), manual entry form, CSV import |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
 | **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location, rubro) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
@@ -1116,6 +1116,16 @@ leave it alone. If the card network reports a rubro later, that one counts and
 the assigned one shows as inactive next to it. Spend by rubro and the category
 suggestions read the same rubro, so an assigned one counts there too.
 
+On **Gastos**, the **Rubro** picker above the list keeps the transactions of
+one or more rubro groups, single codes or "Sin rubro". It combines with every
+other filter and stays in the URL (`?rubro=supermercados,5812,none`).
+
+**Ver por: Categoría | Rubro** switches the spending chart on Gastos, Inicio,
+and each product and institution page. It appears once some of the spend shown
+has a rubro; when only part of it does, a note gives the share. Clicking a rubro
+filters the Gastos list by it. On Gastos, a rubro filter also narrows the
+category chart, and a category filter the rubro chart.
+
 ## Transaction locations
 
 A transaction's detail panel has an **Ubicación** row. Editing it shows a place
@@ -1295,7 +1305,7 @@ All API routes are under `/api/`:
 | PUT/DELETE | `/api/credentials/[slug]` | PUT `{ fields: { key: value } }` seals and stores some or all fields (`503` with a `reason` while the scraper service cannot confirm the active key; a retryable `409` if the key rotated twice under the request); DELETE forgets every field, or one with `?field=`. Both answer `applied` (whether the scraper service picked the change up; `null` when unreachable) |
 | GET | `/api/scrapers` | Latest run per scraper |
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
-| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents), and pages with `limit` (default 50, at most 500) and `after` (`<transactionDate>_<createdAt>_<id>` of the last row received) |
+| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId`, `rubro` (comma-separated group slugs, 4-digit codes or `none`; any of them matches) and `q` (every word in the original or the displayed description, ignoring case and accents), and pages with `limit` (default 50, at most 500) and `after` (`<transactionDate>_<createdAt>_<id>` of the last row received) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location`, `notes` (trimmed, max 2000 chars, blank or `null` clears) and `assignedMerchantCategoryCode` (a known 4-digit code, or `null` to clear; 400 when the row has a reported code or the code is unknown); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
 | POST | `/api/import` | CSV import |

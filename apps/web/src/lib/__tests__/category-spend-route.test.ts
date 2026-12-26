@@ -47,6 +47,7 @@ interface Sum {
   month: string;
   amount: string;
   rows: string;
+  hasRubro: boolean;
 }
 
 function sum(over: Partial<Sum>): Sum {
@@ -63,6 +64,7 @@ function sum(over: Partial<Sum>): Sum {
     month: "2026-01",
     amount: "-1000000.00",
     rows: "3",
+    hasRubro: false,
     ...over,
   };
 }
@@ -129,6 +131,7 @@ describe("GET /api/categories/spend validation", () => {
     ["from=2026-01-01&to=2026-01-31&groupBy=week", "groupBy"],
     ["from=2026-01-01&to=2026-01-31&categoryId=food", "categoryId"],
     ["from=2026-01-01&to=2026-01-31&productId=nope", "productId"],
+    ["from=2026-01-01&to=2026-01-31&rubro=a_b", "rubro"],
     ["from=2026-01-01&to=2026-01-31&dimension=foo", "dimension"],
   ])("rejects %s on %s before querying", async (query, field) => {
     const res = await get(query);
@@ -355,6 +358,16 @@ describe("GET /api/categories/spend?dimension=rubro", () => {
     expect(
       fake.queries.some((q) => argOf(q, "from") === merchantCategoryGroups)
     ).toBe(false);
+  });
+
+  it.each([
+    ["an expense", "-1000000.00", "CLP", true],
+    ["income only", "1000000.00", "CLP", false],
+    ["an expense left out for its currency", "-1.00", "XYZ", false],
+  ])("says whether the chart has rubros: %s", async (_, amount, currency, expected) => {
+    world.sums = [sum({ amount: "-1000000.00" }), sum({ amount, currency, hasRubro: true })];
+    const body = await (await get("from=2026-01-01&to=2026-01-31")).json();
+    expect(body.hasRubro).toBe(expected);
   });
 
   it("groups by code into rubro groups with Sin rubro and coverage", async () => {

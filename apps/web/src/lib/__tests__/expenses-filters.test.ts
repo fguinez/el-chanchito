@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseExpensesFilters } from "@/lib/expenses-filters";
-import { categoryExpensesHref } from "@/lib/category-spend";
+import { categoryExpensesHref, spendExpensesHref } from "@/lib/category-spend";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/transaction-search";
 
 // Synthetic ids (see the repo's personal data policy).
@@ -26,6 +26,13 @@ describe("parseExpensesFilters", () => {
 
   it("keeps none for uncategorized rows", () => {
     expect(parse("category=none")).toEqual({ category: "none" });
+  });
+
+  it("reads several rubros once each and drops malformed ones", () => {
+    expect(
+      parse("rubro=Supermercados,5812,none,5812,581,a_b,&by=rubro")
+    ).toEqual({ rubro: ["supermercados", "5812", "none"], by: "rubro" });
+    expect(parse("rubro=,&by=category")).toEqual({});
   });
 
   it("ignores malformed values", () => {
@@ -70,5 +77,17 @@ describe("parseExpensesFilters", () => {
       product: PRODUCT,
       q: "Café de prueba",
     });
+  });
+
+  it("round-trips a rubro chart link", () => {
+    const window = { from: "2026-01-01", to: "2026-01-31" };
+    const href = spendExpensesHref("rubro", "supermercados", window);
+    expect(parse(href.split("?")[1])).toEqual({
+      rubro: ["supermercados"],
+      by: "rubro",
+      ...window,
+    });
+    const none = spendExpensesHref("rubro", null, window);
+    expect(parse(none.split("?")[1]).rubro).toEqual(["none"]);
   });
 });

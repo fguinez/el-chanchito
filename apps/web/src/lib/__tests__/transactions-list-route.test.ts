@@ -85,6 +85,18 @@ describe("GET /api/transactions filters", () => {
     expect(listWhereSql()).toContain('"category_id" is null');
   });
 
+  it("combines a rubro filter with a category", async () => {
+    await get(`?rubro=5411,Restaurantes,none&categoryId=${CATEGORY}`);
+    const select = fake.queries.find((q) => q.op === "select")!;
+    const sql = listWhereSql();
+    expect(sql).toMatch(
+      /\(transaction_merchant_category\("transactions"\) is null or transaction_merchant_category\("transactions"\) in \(\$\d+\) or merchant_category_group\(transaction_merchant_category\("transactions"\)\) in \(\$\d+\)\)/
+    );
+    expect(whereParams(select)).toEqual(
+      expect.arrayContaining(["5411", "restaurantes", CATEGORY])
+    );
+  });
+
   it("filters an institution by slug", async () => {
     await get("?institution=banco-uno");
     const select = fake.queries.find((q) => q.op === "select")!;
@@ -103,6 +115,8 @@ describe("GET /api/transactions filters", () => {
     ["?institution=a%20b", "institution"],
     ["?from=2026-02-01&to=2026-01-01", "to"],
     ["?categoryId=food", "categoryId"],
+    ["?rubro=supermercados,581", "rubro"],
+    ["?rubro=", "rubro"],
     [`?q=${"a".repeat(201)}`, "q"],
     ["?limit=501", "limit"],
     ["?after=2026-01-15", "after.createdAt"],

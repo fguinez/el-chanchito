@@ -12,6 +12,7 @@ import {
   descriptionMatches,
   displayDescription,
   inCategoryScope,
+  inRubroScope,
   notDeleted,
   pagedTransactionsOrder,
 } from "@/lib/db/transactions";
@@ -32,7 +33,8 @@ import {
  *  all combined: `month` (budget month, scheduled_month), `from`/`to`
  *  (inclusive transaction_date), `productId`, `institution` (slug),
  *  `categoryId` (a uuid, which takes in its subcategories' rows too, or
- *  `none` for uncategorized rows) and `q` (every word
+ *  `none` for uncategorized rows), `rubro` (group slugs, 4-digit codes or
+ *  `none`, comma-separated; see lib/rubro-filter) and `q` (every word
  *  in the display or the raw description, ignoring case and accents; see
  *  lib/transaction-search). `after` (the last row held, see
  *  lib/transactions-page) resumes the list right below that row and `limit` is
@@ -43,7 +45,7 @@ export async function GET(request: NextRequest) {
     listTransactionsQuerySchema
   );
   if (!query.ok) return query.response;
-  const { month, from, to, institution, categoryId, q, after, limit } =
+  const { month, from, to, institution, categoryId, rubro, q, after, limit } =
     query.data;
   const productId = query.data.productId ?? query.data.accountId;
 
@@ -63,6 +65,8 @@ export async function GET(request: NextRequest) {
   } else if (categoryId) {
     conditions.push(inCategoryScope(categoryId));
   }
+  const rubros = rubro && inRubroScope(rubro);
+  if (rubros) conditions.push(rubros);
   const search = descriptionMatches(q);
   if (search) conditions.push(search);
 
