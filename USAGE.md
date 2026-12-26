@@ -964,7 +964,8 @@ cannot be deactivated, because it would disappear from the dashboard.
 1. Go to **Gastos**
 2. Scroll to **Importar CSV**
 3. Select a CSV file from any bank
-4. The importer auto-detects separators (`,` or `;`) and column names
+4. The importer auto-detects separators (`,` or `;`) and column names (with or
+   without accents); a separator inside a quoted cell is part of the text
 5. Map columns: Descripcion, Monto, Fecha
 6. Preview the first 5 rows
 7. Click **Importar**
@@ -974,6 +975,30 @@ Supported date formats: `DD/MM/YYYY`, `DD-MM-YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`
 under **Omitidos**.
 
 Amounts: handles `1.234` (Chilean thousands separator) and `-1.234,56`
+
+The result line counts the rows added (**Importados**), the ones already stored
+(**Duplicados**) and the invalid ones (**Omitidos**). A row is a duplicate when an
+earlier import into the same institution had the same date, description and
+amount, even if you edited or deleted it since, so importing a file twice adds
+nothing (unless you moved a row to another product: its original comes back).
+Identical rows within one file are all kept.
+
+Imports made before migration V061 could store only one of several same-day rows
+whose descriptions start alike. Import those files again to add the missing
+rows.
+
+Some rows the old importer had misread come back as a second copy, next to the
+old one. After importing an old file again, look for these and delete the row
+in the last column (a deleted CSV row stays deleted on later imports):
+
+| Case | How to recognize the pair | Delete |
+|------|---------------------------|--------|
+| The header was `Descripción` (with accent) and you did not map the columns by hand | The old row has a date as its description: `05/03/2026` instead of `COMERCIO SINTETICO` | The one described by a date |
+| A comma-separated file with quoted decimals (`"-1.234,56"`) | Same date and description, amounts one peso apart: -1234 and -1235 | The -1234 one (decimals used to be cut, now they round) |
+| The same kind of file, with the description after the amount | The old row has the decimals as its description: `56` or `00` | The one described by two digits |
+| A quoted description containing the separator (`"COMERCIO, SINTETICO"`) | The old description stops at the separator: `COMERCIO` | The cut one |
+| Dates with a time (`2026-03-05 10:30`) or without padding (`2026-3-5`), imported before 2026-09-26 | Same date, description and amount | The one without your category or notes, else either |
+| You had changed the amount of an imported row | Same date and description; the new row has the amount in the file | The new one |
 
 ## Categories
 
@@ -1292,7 +1317,7 @@ All API routes are under `/api/`:
 | GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location`, `notes` (trimmed, max 2000 chars, blank or `null` clears) and `assignedMerchantCategoryCode` (a known 4-digit code, or `null` to clear; 400 when the row has a reported code or the code is unknown); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
-| POST | `/api/import` | CSV import |
+| POST | `/api/import` | CSV import; answers `{ imported, duplicates, skipped, total }` (rows added, already stored, invalid, received) |
 | GET | `/api/maps/config` | Map provider for the location picker: `{ provider: "google", apiKey, mapId }` when `GOOGLE_MAPS_API_KEY` is set, else `{ provider: "osm" }` (never cached) |
 | GET | `/api/transactions/[id]/category-suggestion` | `{ suggestion }`: the suggested category (`categoryId`, `categoryName`, `confidence`, `matchCount`, `exact`, `reason`) of an uncategorized row, or `null` |
 | GET/POST/PUT | `/api/categories` | Categories with their transaction counts and `automationCount` (automations that set them); create a category; reapply every automation (PUT, returns `{ assigned }`) |

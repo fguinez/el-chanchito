@@ -617,6 +617,7 @@ rubro counts like a reported one.
 | `V058__merchant_category_groups.sql` | merchant_category_groups: the standard rubro groups (slug, Spanish name, `#rrggbb` color, lucide icon, unique sort order; Otros last and neutral), fixed reference data never edited from the app; `merchant_category_codes.group_slug` (NOT NULL FK), every listed code mapped by consumer intent from one VALUES list (an unmapped code aborts the migration); `merchant_category_group(mcc)`: the code's group, else `viajes` for 3000-3999, else `otros` for any 4-digit code, NULL for NULL or malformed; `GET /api/merchant-categories` answers `{ groups, codes }` read-only; idempotent |
 | `V059__automation_rubro_groups.sql` | the rubro condition's `values` also take `group:<slug>` tokens naming a `merchant_category_groups` row (stored, never expanded); `automation_json_is_list` accepts a code or a well-formed token, a trigger on `automations` refuses an unknown group; `automation_condition_matches` matches the code or `'group:' || merchant_category_group(code)`; no data changes; idempotent |
 | `V060__assigned_merchant_category.sql` | transactions gain `assigned_merchant_category_code` (4-digit CHECK, known code only), `assigned_merchant_category_automation_id` (provenance, indexed) and `assigned_merchant_category_is_manual`; `merchant_category_code_is_known()`, `transaction_merchant_category()` (the effective rubro: source code, else assigned) and triggers that refuse an unknown code or a new assigned code on a row with a source code; the rubro condition (codes and V059 groups) matches the effective rubro; automation action `set_merchant_category`; replaces the validity, matching, apply, manual-edit, reset, recompute, scope and preview functions (signatures kept); no data changes; idempotent |
+| `V061__csv_import_full_hash_keys.sql` | re-keys `csv_import` transactions from the truncated base64 key to `csv_{sha256(date\|description\|amount)}_{n}`, soft-deleted rows included; the original date is read back from the old key, so an edited date does not matter; a row whose old key no longer matches its content (an edited amount under a short description) keeps it; deletes nothing; idempotent |
 
 ## Scraper Architecture
 
@@ -1732,7 +1733,12 @@ Transactions are deduplicated via `UNIQUE(product_id, external_id)`:
 - Email: `email_{institution}_{sha1(Message-ID)[:8]}` (`hashlib`, not Python's
   per-process salted `hash()`); an email without a Message-ID hashes
   `Date|From|Subject|body` instead
-- CSV: `csv_{base64url(date|description|amount)[:24]}`
+- CSV: `csv_{sha256(date|description|amount)}_{n}`, where `n` counts the
+  identical rows before it in the same file, so twins are both kept and
+  importing the file again adds nothing. It is computed once, from the file's
+  own values: later edits never change it. V061 re-keyed the rows stored under
+  the older truncated key (`csv_{base64url(date|description|amount)[:24]}`,
+  which only covered the date and the first 7 bytes of the description)
 
 ### Deleting a transaction (soft vs hard, V033)
 
