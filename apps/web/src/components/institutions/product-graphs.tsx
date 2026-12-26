@@ -106,8 +106,8 @@ export interface ProductTransaction {
   /** The merchant's own amount and currency (V054); null when not reported. */
   originalAmount: number | null;
   originalCurrency: string | null;
-  /** Linked to an internal transfer: left out of Ingresos/Gastos, still part
-   *  of the balance walk. */
+  /** Linked to an internal transfer: no spending or income in the category
+   *  charts, but part of this product's monthly flow and balance walk. */
   isInternalTransfer: boolean;
   /** A card authorization the merchant has not settled yet (V055). */
   isPending?: boolean;
@@ -538,7 +538,8 @@ export function MonthlyFlowCard({
       <CardHeader>
         <CardTitle>Flujo mensual</CardTitle>
         <CardDescription>
-          Ingresos y gastos por mes, con el flujo neto resultante
+          Lo que entró y salió por mes, incluidas las transferencias internas,
+          con el flujo neto resultante
         </CardDescription>
       </CardHeader>
       <CardContent>

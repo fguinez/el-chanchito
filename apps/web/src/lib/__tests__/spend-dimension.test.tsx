@@ -180,7 +180,7 @@ describe("the rubro filter on Gastos", () => {
     expect(pressed("Rubro")).toBe("true");
     expect(last("/api/categories/spend?").get("dimension")).toBe("rubro");
     expect(last("/api/categories/spend?").get("categoryId")).toBe(CATEGORY);
-    expect(screen.getByText("Rubro disponible en 50,0% del gasto.")).toBeTruthy();
+    expect(screen.getByText("Rubro disponible en 50,0% del gasto bruto.")).toBeTruthy();
 
     const params = () => new URLSearchParams(nav.query);
     fireEvent.click(slice);
@@ -231,5 +231,5 @@ describe.each([
 it("never rounds a partial coverage up to 100%", () => {
   const coverage = { expenses: 100_000, withRubro: 99_996, percent: 99.996 };
   render(<RubroCoverageNote data={{ coverage } as CategorySpendResponse} />);
-  expect(screen.getByText("Rubro disponible en 99,99% del gasto.")).toBeTruthy();
+  expect(screen.getByText("Rubro disponible en 99,99% del gasto bruto.")).toBeTruthy();
 });

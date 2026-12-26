@@ -142,7 +142,7 @@ describe("Gastos > Rubros", () => {
     expect(within(rowOf("Restaurantes y delivery")).getAllByRole("link")[1].getAttribute("href")).toMatch(
       new RegExp(`^/expenses\\?rubro=restaurantes&from=${MONTH}-01&to=.*by=rubro`)
     );
-    expect(screen.getByText("Rubro disponible en 70,0% del gasto.")).toBeTruthy();
+    expect(screen.getByText("Rubro disponible en 70,0% del gasto bruto.")).toBeTruthy();
   });
 
   it("expands a group to codes that add up to it", async () => {

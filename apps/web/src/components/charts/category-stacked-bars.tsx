@@ -35,6 +35,8 @@ import { useYAxisRange } from "@/components/charts/y-axis-range";
 import { lerp, useTween } from "@/components/charts/use-tween";
 import { formatAmount, formatAxisValue } from "@/lib/utils";
 import {
+  REFUNDED_MESSAGE,
+  isNetOfRefunds,
   spendKey,
   type CategorySpend,
   type CategorySpendGroup,
@@ -293,7 +295,11 @@ export function CategoryStackedBars({
     .join("|");
   const frame = useTween(layout(groups, series), signature, interpolateFrame);
   if (series.length === 0) {
-    return <p className="text-sm text-muted-foreground">{emptyMessage}</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        {!netBreakdown && groups.some(isNetOfRefunds) ? REFUNDED_MESSAGE : emptyMessage}
+      </p>
+    );
   }
 
   // The target rows feed recharts' tooltip; `x` places them on the same

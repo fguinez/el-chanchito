@@ -44,7 +44,7 @@ export function SpendDimensionToggle({
   );
 }
 
-/** How much of the spend has a rubro, when only part of it does. */
+/** How much of the gross spend has a rubro, when only part of it does. */
 export function RubroCoverageNote({
   data,
 }: {
@@ -55,7 +55,7 @@ export function RubroCoverageNote({
   return (
     <p className="mt-3 text-xs text-muted-foreground">
       {/* Capped: 99,996% would round up to 100. */}
-      Rubro disponible en {formatPercent(Math.min(percent, 99.99))} del gasto.
+      Rubro disponible en {formatPercent(Math.min(percent, 99.99))} del gasto bruto.
     </p>
   );
 }

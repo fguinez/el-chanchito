@@ -13,7 +13,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn, formatAmount, formatPercent } from "@/lib/utils";
-import { spendKey, type CategorySpend } from "@/lib/category-spend";
+import { REFUNDED_MESSAGE, spendKey, type CategorySpend } from "@/lib/category-spend";
 import {
   TRANSITION_EASING,
   TRANSITION_MS,
@@ -116,7 +116,8 @@ export function CategoryDonut({
   hrefFor,
   onSelect,
   selectedId,
-  emptyMessage = "Sin gastos en este período.",
+  net = false,
+  emptyMessage = net ? REFUNDED_MESSAGE : "Sin gastos en este período.",
   className,
 }: {
   categories: CategorySpend[];
@@ -126,6 +127,8 @@ export function CategoryDonut({
   onSelect?: (key: string | null) => void;
   /** Highlights one entry's key (null = "Sin categoría"); undefined = none. */
   selectedId?: string | null;
+  /** Refunds were taken off the total, so it is not the gross expenses. */
+  net?: boolean;
   emptyMessage?: string;
   className?: string;
 }) {
@@ -199,7 +202,9 @@ export function CategoryDonut({
           <span className="text-lg font-semibold tabular-nums">
             {formatAmount(currency, Math.round(donut.total))}
           </span>
-          <span className="text-xs text-muted-foreground">gastado</span>
+          <span className="text-xs text-muted-foreground">
+            {net ? "gasto neto" : "gastado"}
+          </span>
         </div>
         {hover && hovered && (
           <div

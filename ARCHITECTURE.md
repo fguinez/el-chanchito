@@ -555,6 +555,28 @@ Both scopes keep groups with income alone, so every split adds up to the
 panel's net. Crossed entries link to Gastos with both filters, whose list and
 chart give the amount shown. The Gastos > Categorías and Rubros tabs share `SpendByMonth`.
 
+Which figure each spending view shows. All of them count pending rows and leave
+out deleted ones; all but the product page's monthly flow leave out internal
+transfers.
+
+| View | Figure | Currencies | Rows |
+|------|--------|------------|------|
+| Gastos cards | gross expenses, gross income (`clpTotals`) | CLP rows only, the others counted in a note | loaded so far, every filter, by `scheduled_month` or `from`/`to` |
+| Gastos chart | net per entry (`summarizeSpend`) | converted at the current rate | the whole scope, without the search or the filter on what it charts |
+| Product and institution card | the same; "Por mes" nets each month apart | the product's own; an institution's converted | its day window, by `transaction_date` |
+| Categorías and Rubros tabs, `/categories` | net per entry and month | converted | whole months, by `transaction_date` |
+| Inicio | net per entry | converted | month to date, by `transaction_date` |
+| Detail panels | gross expenses, gross income and their net | converted | the panel's months, by `transaction_date` |
+| Product "Flujo mensual" | gross, internal transfers included | the product's own | the newest 500 rows |
+
+A net total takes off each entry's refunds up to what that entry spent, within
+one chart or one month, and never the income of "Sin categoría" ("Sin rubro").
+So the total by category, by rubro, over a window and month by month can all
+differ, while their gross expenses agree. `spendBreakdown` in
+`lib/category-spend` is the one place that goes from a total back to its gross
+expenses; `SpendBreakdownNote` shows it on Gastos, its tabs, Inicio and the product and
+institution cards.
+
 Category suggestions are computed on demand, with no external service
 (`lib/category-suggestions` scores, `lib/category-suggestions-db` queries). The
 history is the visible categorized rows grouped by trimmed lowercase
