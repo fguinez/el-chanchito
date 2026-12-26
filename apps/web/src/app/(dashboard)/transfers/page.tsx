@@ -23,6 +23,7 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SELECT_CLASS } from "@/components/ui/native-select";
+import { formatLocalDate } from "@/lib/monitors/dates";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { cn, formatCLP, formatPlainDateEs, parseNumberInput } from "@/lib/utils";
 import {
@@ -221,7 +222,7 @@ export default function TransfersPage() {
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [transferDate, setTransferDate] = useState(
-    new Date().toISOString().split("T")[0]
+    formatLocalDate(new Date())
   );
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
