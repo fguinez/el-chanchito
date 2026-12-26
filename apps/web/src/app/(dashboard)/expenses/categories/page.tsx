@@ -30,6 +30,7 @@ import {
   CategoryStackedBars,
   formatSpendMonth,
 } from "@/components/charts/category-stacked-bars";
+import { LoadError } from "@/components/ui/load-error";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
   categoryDetailHref,
@@ -115,7 +116,9 @@ export default function ExpenseCategoriesPage() {
           className={cn("transition-opacity duration-200", spend.stale && "opacity-60")}
         >
           {spend.error ? (
-            <ErrorNote />
+            <LoadError retrying={spend.refreshing} onRetry={spend.retry}>
+              No se pudieron cargar los gastos por categoría.
+            </LoadError>
           ) : !spend.data ? (
             <Loading />
           ) : (
@@ -149,7 +152,7 @@ export default function ExpenseCategoriesPage() {
         </CardHeader>
         <CardContent>
           {spend.error ? (
-            <ErrorNote />
+            <p className="text-sm text-muted-foreground">Sin cargar</p>
           ) : !matrix ? (
             <Loading />
           ) : matrix.rows.length === 0 ? (
@@ -308,12 +311,4 @@ function Summary({ total, average }: { total: number; average: number | null }) 
 
 function Loading() {
   return <p className="text-sm text-muted-foreground">Cargando...</p>;
-}
-
-function ErrorNote() {
-  return (
-    <p className="text-sm text-muted-foreground">
-      No se pudieron cargar los gastos por categoría.
-    </p>
-  );
 }

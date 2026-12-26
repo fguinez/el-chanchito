@@ -20,6 +20,7 @@ import { TimeRangeControl } from "@/components/charts/time-range-control";
 import { rangeDayWindow, type XAxisRange } from "@/components/charts/x-axis-range";
 import { CategoryDonut } from "@/components/charts/category-donut";
 import { CategoryStackedBars } from "@/components/charts/category-stacked-bars";
+import { LoadError } from "@/components/ui/load-error";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import { categoryExpensesHref, monthWindow } from "@/lib/category-spend";
 import { cn } from "@/lib/utils";
@@ -45,7 +46,7 @@ export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
   if (scopeParams.productId) params.set("productId", scopeParams.productId);
   if (scopeParams.institution) params.set("institution", scopeParams.institution);
   const query = params.toString();
-  const { data, error, stale } = useCategorySpend(query, 0, { keepPrevious: true });
+  const { data, error, stale, refreshing, retry } = useCategorySpend(query, 0, { keepPrevious: true });
 
   const hrefFor = (categoryId: string | null) =>
     categoryExpensesHref({ categoryId, from, to, ...scopeParams });
@@ -101,9 +102,9 @@ export function CategorySpendCard({ scope }: { scope: CategorySpendScope }) {
         className={cn("transition-opacity duration-200", stale && "opacity-60")}
       >
         {error ? (
-          <p className="text-sm text-muted-foreground">
+          <LoadError retrying={refreshing} onRetry={retry}>
             No se pudieron cargar los gastos por categoría.
-          </p>
+          </LoadError>
         ) : !data ? (
           <p className="text-sm text-muted-foreground">Cargando...</p>
         ) : view === "total" ? (

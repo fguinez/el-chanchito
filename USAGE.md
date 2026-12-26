@@ -399,6 +399,11 @@ For the email parser, you need a Gmail App Password (not your regular password):
 
 ## Dashboard Pages
 
+When something cannot be loaded, the page says so and offers **Reintentar**,
+and keeps showing the parts that did load. An amount that is not known reads
+"Sin cargar", never $0. After a failed update the last loaded data stays, with
+a note that it may be out of date.
+
 | Page | URL | Description |
 |---|---|---|
 | **Inicio** | `/` | Monitors in warning or alert, upcoming credit card payments, scraper status, quick actions |

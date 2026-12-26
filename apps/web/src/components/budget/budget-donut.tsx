@@ -145,9 +145,12 @@ function share(value: number | null): string {
 /** The donut and its center label. */
 export function BudgetDonut({
   summary,
+  incomeKnown = true,
   draftName,
 }: {
   summary: BudgetSummary;
+  /** False while the stored income has not loaded: its 0 means nothing. */
+  incomeKnown?: boolean;
   /** Name shown for the draft's slice (the add form's name, if any). */
   draftName?: string | null;
 }) {
@@ -163,7 +166,7 @@ export function BudgetDonut({
   const inDeficit = hasIncome && deficit > 0;
   // The hole is 128 px across: three short lines, the widest an amount.
   const center = !hasIncome
-    ? { label: "Asignado", amount: allocated, note: "sin ingreso", alert: false }
+    ? { label: "Asignado", amount: allocated, note: incomeKnown ? "sin ingreso" : "", alert: false }
     : inDeficit
       ? {
           label: "Déficit",
@@ -288,9 +291,11 @@ function Row({
 /** Each kind with its total and items, then Sobra or Déficit. */
 export function BudgetBreakdown({
   summary,
+  incomeKnown = true,
   className,
 }: {
   summary: BudgetSummary;
+  incomeKnown?: boolean;
   className?: string;
 }) {
   const hasIncome = summary.income > 0;
@@ -336,7 +341,9 @@ export function BudgetBreakdown({
       <div className="border-t pt-3">
         {!hasIncome ? (
           <p className="px-2 text-xs text-muted-foreground">
-            Ingresa tu ingreso mensual para ver cuánto sobra.
+            {incomeKnown
+              ? "Ingresa tu ingreso mensual para ver cuánto sobra."
+              : "Falta tu ingreso mensual para saber cuánto sobra."}
           </p>
         ) : inDeficit ? (
           <Row

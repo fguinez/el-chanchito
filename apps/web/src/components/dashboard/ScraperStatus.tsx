@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Card,
   CardContent,
@@ -9,6 +9,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { LoadError } from "@/components/ui/load-error";
+import { getJson, isListOf } from "@/lib/api-json";
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 import { scraperRunLabel } from "@/lib/scraper-run-label";
 import { cn } from "@/lib/utils";
@@ -111,27 +113,39 @@ const WATCH_MAX_MS = 10 * 60 * 1000;
 
 export function ScraperStatus() {
   const [runs, setRuns] = useState<ScraperRun[]>([]);
+  const [error, setError] = useState<unknown>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [signIns, setSignIns] = useState<Record<string, SignInMethod>>({});
   // Institution -> when its sign-in went through (ms since epoch).
   const [watching, setWatching] = useState<Record<string, number>>({});
 
-  const loadRuns = useCallback(async (): Promise<ScraperRun[] | null> => {
-    try {
-      const res = await fetch("/api/scrapers");
-      const data: ScraperRun[] = await res.json();
-      setRuns(data);
-      return data;
-    } catch {
-      return null;
-    }
+  // A reply older than the one shown is dropped. Not every reply but the
+  // latest: the polling below may ask again before a slow one arrives.
+  const loadSeq = useRef(0);
+  const shownSeq = useRef(0);
+  const loadRuns = useCallback((): Promise<ScraperRun[] | null> => {
+    const seq = ++loadSeq.current;
+    return getJson<ScraperRun[]>("/api/scrapers", (body) =>
+      isListOf(body, (run) => typeof run.status === "string")
+    ).then(
+      (data) => {
+        if (seq < shownSeq.current) return null;
+        shownSeq.current = seq;
+        setRuns(data);
+        setError(null);
+        return data;
+      },
+      (reason: unknown) => {
+        if (seq < shownSeq.current) return null;
+        shownSeq.current = seq;
+        setError(reason);
+        return null;
+      }
+    );
   }, []);
 
   useEffect(() => {
-    fetch("/api/scrapers")
-      .then((res) => res.json())
-      .then(setRuns)
-      .catch(() => {});
+    void loadRuns();
     fetch("/api/scrapers/login")
       .then((res) => res.json())
       .then((data) =>
@@ -167,8 +181,15 @@ export function ScraperStatus() {
     [loadRuns]
   );
 
+  const loadError = error != null && (
+    <LoadError error={error} onRetry={loadRuns}>
+      {runs.length === 0
+        ? "No se pudo cargar el estado de los scrapers."
+        : "No se pudo actualizar el estado de los scrapers; lo que ves puede estar desactualizado."}
+    </LoadError>
+  );
   if (runs.length === 0) {
-    return null;
+    return loadError || null;
   }
 
   const errors = runs.filter((r) => r.status === "error");
@@ -179,6 +200,7 @@ export function ScraperStatus() {
 
   return (
     <div className="space-y-3">
+      {loadError}
       {errors.length > 0 && (
         <RunBanner
           tone="error"

@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
 import { SearchInput } from "@/components/ui/search-input";
 import {
   Dialog,
@@ -13,6 +14,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { readApiError } from "@/components/categories/shared";
+import { getJson } from "@/lib/api-json";
 import { formatCLP, formatPlainDateEs } from "@/lib/utils";
 import {
   descriptionTitle,
@@ -85,9 +88,30 @@ export function TransferLinksDialog({
   const [selection, setSelection] = useState<Selection>(() =>
     currentSelection(transfer)
   );
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const request = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  async function loadCandidates() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const data = await getJson<Candidates>(
+        `/api/transfers/${transfer.id}/candidates`,
+        (body) =>
+          TRANSFER_SIDES.every((side) => Array.isArray(body[side].candidates)),
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      setCandidates(data);
+      setLoadError(null);
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setLoadError(reason);
+    }
+  }
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
@@ -95,15 +119,9 @@ export function TransferLinksDialog({
     // Start every opening from the transfer as it is now.
     setSelection(currentSelection(transfer));
     setCandidates(null);
-    setLoadError(false);
+    setLoadError(null);
     setError(null);
-    fetch(`/api/transfers/${transfer.id}/candidates`)
-      .then((res) => {
-        if (!res.ok) throw new Error("failed");
-        return res.json();
-      })
-      .then(setCandidates)
-      .catch(() => setLoadError(true));
+    void loadCandidates();
   }
 
   async function handleSave() {
@@ -123,8 +141,9 @@ export function TransferLinksDialog({
         return;
       }
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? "No se pudo vincular el movimiento");
+        setError(
+          await readApiError(res, "No se pudo vincular el movimiento")
+        );
         return;
       }
       setOpen(false);
@@ -162,10 +181,13 @@ export function TransferLinksDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {loadError ? (
-          <p className="text-sm text-destructive">
+        {loadError != null ? (
+          <LoadError
+            error={loadError}
+            onRetry={loadCandidates}
+          >
             No se pudieron cargar las transacciones candidatas.
-          </p>
+          </LoadError>
         ) : !candidates ? (
           <p className="text-sm text-muted-foreground">Cargando...</p>
         ) : (
@@ -186,7 +208,11 @@ export function TransferLinksDialog({
           </div>
         )}
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
 
         <DialogFooter>
           <Button

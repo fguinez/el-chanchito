@@ -70,7 +70,10 @@ export function CategoryPicker({
   const selected = value ? byId.get(value) : undefined;
   const triggerLabel = selected
     ? categoryPath(selected, byId)
-    : (emptyLabel ?? placeholder);
+    : value
+      ? // Has a category this list does not name (it is loading, or failed to).
+        "Categoría sin cargar"
+      : (emptyLabel ?? placeholder);
 
   function onOpenChange(next: boolean) {
     setOpen(next);

@@ -5,6 +5,8 @@
 // meanwhile neither repeats nor hides another one. Pure (no db, no next
 // imports): the route, the Gastos page and the tests share it.
 
+import { getJson, isListOf } from "@/lib/api-json";
+
 /** Largest page GET /api/transactions returns. */
 export const MAX_TRANSACTIONS_LIMIT = 500;
 
@@ -46,14 +48,16 @@ export function appendRows<T extends TransactionPosition>(
 /**
  * The next `count` rows of a list below `after` (from the top when null), in
  * as many requests as the page limit takes. Each asks for one row more than it
- * needs, which tells whether the list goes on. Throws on a failed request.
+ * needs, which tells whether the list goes on. Throws on a failed request, or on
+ * a row `isRow` refuses.
  */
 export async function fetchTransactionRows<T extends TransactionPosition>(
   filterQuery: string,
-  { after, count, signal }: {
+  { after, count, signal, isRow = () => true }: {
     after: TransactionPosition | null;
     count: number;
     signal?: AbortSignal;
+    isRow?: (row: T) => boolean;
   }
 ): Promise<TransactionRows<T>> {
   let rows: T[] = [];
@@ -63,10 +67,11 @@ export async function fetchTransactionRows<T extends TransactionPosition>(
     params.set("limit", String(limit));
     const last = rows.at(-1) ?? after;
     if (last) params.set("after", transactionCursor(last));
-    const res = await fetch(`/api/transactions?${params}`, { signal });
-    // A 4xx/5xx body is { error, ... }, not an array.
-    if (!res.ok) throw new Error(`GET /api/transactions ${res.status}`);
-    const page: T[] = await res.json();
+    const page = await getJson<T[]>(
+      `/api/transactions?${params}`,
+      (body) => isListOf(body, isRow),
+      { signal }
+    );
     rows = appendRows(rows, page);
     if (rows.length > count) return { rows: rows.slice(0, count), hasMore: true };
     if (page.length < limit) return { rows, hasMore: false };

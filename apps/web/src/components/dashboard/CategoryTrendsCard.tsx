@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import { categoryDetailHref } from "@/lib/category-spend";
 import {
@@ -61,9 +62,15 @@ export function CategoryTrendsCard() {
       </CardHeader>
       <CardContent>
         {error ? (
-          <p className="text-sm text-muted-foreground">
+          <LoadError
+            retrying={current.refreshing || previous.refreshing}
+            onRetry={() => {
+              current.retry();
+              previous.retry();
+            }}
+          >
             No se pudieron cargar los gastos por categoría.
-          </p>
+          </LoadError>
         ) : !top ? (
           <p className="text-sm text-muted-foreground">Cargando...</p>
         ) : top.length === 0 ? (

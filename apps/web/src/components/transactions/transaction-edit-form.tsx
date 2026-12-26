@@ -11,6 +11,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
+import { LoadError } from "@/components/ui/load-error";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import {
   CLP_INPUT_ERRORS,
@@ -71,9 +72,9 @@ export function TransactionEditForm({
   onSaved: (notice?: string) => void;
   onCancel: () => void;
 }) {
-  const categories = useCategories();
+  const { categories, ...categoriesLoad } = useCategories();
   // Products of any currency so the row's own product is always selectable.
-  const { institutions } = useActiveProducts();
+  const { institutions, ...productsLoad } = useActiveProducts();
 
   // A scraped row (it has an external id) keeps the bank's `description`
   // immutable; the box edits the one-time custom override instead (V034).
@@ -300,6 +301,15 @@ export function TransactionEditForm({
           onChange={setCategoryId}
           emptyLabel="Sin categoría"
         />
+        {categoriesLoad.error != null && (
+          <LoadError
+            className="mt-2"
+            error={categoriesLoad.error}
+            onRetry={categoriesLoad.reload}
+          >
+            No se pudieron cargar las categorías.
+          </LoadError>
+        )}
         {categoryId !== "" && (
           <label className="mt-2 flex items-start gap-2 text-sm">
             <input
@@ -334,7 +344,17 @@ export function TransactionEditForm({
           onChange={setProductId}
           institutions={institutions}
           emptyLabel="Selecciona un producto"
+          unlistedLabel={txn.product.name}
         />
+        {productsLoad.error != null && (
+          <LoadError
+            className="mt-2"
+            error={productsLoad.error}
+            onRetry={productsLoad.reload}
+          >
+            No se pudieron cargar los productos.
+          </LoadError>
+        )}
       </div>
 
       <label className="flex items-center gap-2 text-sm">
@@ -346,7 +366,7 @@ export function TransactionEditForm({
         Transferencia interna
       </label>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       <div className="flex gap-2 pt-1">
         <Button size="sm" onClick={save} disabled={saving}>

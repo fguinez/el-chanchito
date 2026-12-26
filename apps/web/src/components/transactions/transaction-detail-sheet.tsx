@@ -28,6 +28,8 @@ import {
   formatPlainDateEs,
   formatTimestampEs,
 } from "@/lib/utils";
+import { LoadError } from "@/components/ui/load-error";
+import { ApiError, getJson } from "@/lib/api-json";
 import { OriginalAmountNote } from "./original-amount-note";
 import { formatImpliedRate, originalAmountFrom } from "@/lib/original-amount";
 import type { TransactionDetail } from "@/app/api/transactions/[id]/route";
@@ -43,9 +45,15 @@ import { TransactionMerchantCategoryField } from "@/components/transactions/tran
 import { PendingBadge } from "@/components/transactions/pending-badge";
 
 type LoadResult =
-  | { id: string; status: "ok"; data: TransactionDetail }
+  /** `stale`: why the last reload failed, if it did. */
+  | { id: string; status: "ok"; data: TransactionDetail; stale?: unknown }
   | { id: string; status: "not_found" }
-  | { id: string; status: "error" };
+  | { id: string; status: "error"; error: unknown };
+
+const isDetail = (body: TransactionDetail) =>
+  Number.isFinite(body.amount) &&
+  typeof body.product.slug === "string" &&
+  typeof body.institution.slug === "string";
 
 /**
  * Side panel with everything stored for one transaction, editable in place
@@ -71,28 +79,36 @@ export function TransactionDetailSheet({
   const notifyChanged = onChanged ?? onTransferChanged;
   const [result, setResult] = useState<LoadResult | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [settledAttempt, setSettledAttempt] = useState(0);
+  const retrying = settledAttempt !== attempt;
 
   useEffect(() => {
     if (!transactionId) return;
     const controller = new AbortController();
-    fetch(`/api/transactions/${encodeURIComponent(transactionId)}`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
+    getJson<TransactionDetail>(
+      `/api/transactions/${encodeURIComponent(transactionId)}`,
+      isDetail,
+      { signal: controller.signal }
+    )
+      .then((data) => {
         if (controller.signal.aborted) return;
+        setSettledAttempt(attempt);
+        setResult({ id: transactionId, status: "ok", data });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setSettledAttempt(attempt);
         // A malformed id (400) cannot match any transaction either.
-        if (res.status === 404 || res.status === 400) {
+        if (error instanceof ApiError && [400, 404].includes(error.status)) {
           setResult({ id: transactionId, status: "not_found" });
           return;
         }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: TransactionDetail = await res.json();
-        if (controller.signal.aborted) return;
-        setResult({ id: transactionId, status: "ok", data });
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setResult({ id: transactionId, status: "error" });
+        // A failed reload keeps the panel, and what is being typed in it.
+        setResult((previous) =>
+          previous?.status === "ok" && previous.id === transactionId
+            ? { ...previous, stale: error }
+            : { id: transactionId, status: "error", error }
+        );
       });
     return () => controller.abort();
   }, [transactionId, attempt]);
@@ -117,10 +133,7 @@ export function TransactionDetailSheet({
         : previous
     );
 
-  const retry = () => {
-    setResult(null);
-    setAttempt((n) => n + 1);
-  };
+  const retry = () => setAttempt((n) => n + 1);
   // Refetch in place (a link changed or the row was edited): no loading state.
   const reload = () => {
     setAttempt((n) => n + 1);
@@ -151,6 +164,15 @@ export function TransactionDetailSheet({
         {current?.status === "ok" ? (
           <TransactionDetailBody
             txn={current.data}
+            reloading={retrying}
+            loadError={
+              current.stale != null && (
+                <LoadError error={current.stale} retrying={retrying} onRetry={retry}>
+                  No se pudo actualizar la transacción; lo que ves puede estar
+                  desactualizado.
+                </LoadError>
+              )
+            }
             onLocationSaved={locationSaved}
             onChanged={reload}
             onDeleted={handleDeleted}
@@ -161,7 +183,7 @@ export function TransactionDetailSheet({
               {current?.status === "not_found"
                 ? "Transacción no encontrada"
                 : current?.status === "error"
-                  ? "No se pudo cargar la transacción"
+                  ? "Transacción sin cargar"
                   : "Cargando transacción..."}
             </SheetTitle>
             <SheetDescription>
@@ -172,14 +194,14 @@ export function TransactionDetailSheet({
                   : "Detalle de la transacción"}
             </SheetDescription>
             {current?.status === "error" && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2 w-fit"
-                onClick={retry}
+              <LoadError
+                className="mt-2"
+                error={current.error}
+                retrying={retrying}
+                onRetry={retry}
               >
-                Reintentar
-              </Button>
+                No se pudo cargar la transacción.
+              </LoadError>
             )}
           </SheetHeader>
         )}
@@ -211,11 +233,15 @@ function showOriginalDescription(txn: TransactionDetail): boolean {
 
 function TransactionDetailBody({
   txn,
+  reloading,
+  loadError,
   onLocationSaved,
   onChanged,
   onDeleted,
 }: {
   txn: TransactionDetail;
+  reloading: boolean;
+  loadError: ReactNode;
   onLocationSaved: (
     savedId: string,
     location: TransactionLocation | null
@@ -264,6 +290,7 @@ function TransactionDetailBody({
       </SheetHeader>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
+        {loadError}
         <Section
           title="Detalles"
           action={
@@ -271,6 +298,9 @@ function TransactionDetailBody({
               <Button
                 variant="outline"
                 size="xs"
+                // The form sends what differs from this row, so an outdated
+                // row could drop a change.
+                disabled={reloading || Boolean(loadError)}
                 onClick={() => {
                   setEditing(true);
                   setNotice(null);
@@ -594,7 +624,7 @@ function DeleteSection({
           : "Es una entrada manual: se eliminará de forma definitiva."}
       </p>
       {failed && (
-        <p className="text-xs text-destructive">No se pudo eliminar.</p>
+        <p role="alert" className="text-xs text-destructive">No se pudo eliminar.</p>
       )}
       <div className="flex gap-2">
         <Button
@@ -658,7 +688,7 @@ function AutoLinkUndo({
         Deshacer vínculo
       </Button>
       {failed && (
-        <span className="text-xs text-destructive">No se pudo deshacer</span>
+        <span role="alert" className="text-xs text-destructive">No se pudo deshacer</span>
       )}
     </span>
   );

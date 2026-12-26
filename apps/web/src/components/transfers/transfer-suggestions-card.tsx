@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { getJson, isListOf } from "@/lib/api-json";
 import { formatCLP, formatPlainDateEs } from "@/lib/utils";
 import { hrefWithSearchParam, TXN_PARAM } from "@/lib/transaction-selection";
 import { descriptionTitle, searchTokens } from "@/lib/transaction-search";
@@ -125,7 +127,11 @@ export function TransferSuggestionsCard({
   search?: string;
 }) {
   const [suggestions, setSuggestions] = useState<TransferSuggestion[]>([]);
-  const [loadFailed, setLoadFailed] = useState(false);
+  /** What the last load threw, and which attempt it was. */
+  const [failure, setFailure] = useState<{
+    error: unknown;
+    attempt: number;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -140,15 +146,17 @@ export function TransferSuggestionsCard({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/transfers/suggestions", { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data: { suggestions: TransferSuggestion[]; autoLinked: string[] }) => {
+    getJson<{ suggestions: TransferSuggestion[]; autoLinked: string[] }>(
+      "/api/transfers/suggestions",
+      (body) =>
+        isListOf(body.suggestions, (s) => Number.isFinite(s.amount)) &&
+        Array.isArray(body.autoLinked),
+      { signal: controller.signal }
+    )
+      .then((data) => {
         setSuggestions(data.suggestions);
         if (data.autoLinked.length > 0) onConfirmedRef.current();
-        setLoadFailed(false);
+        setFailure(null);
         // An error only makes sense next to a row that is still listed.
         const present = new Set(data.suggestions.map((s) => s.id));
         setErrors((previous) =>
@@ -157,8 +165,8 @@ export function TransferSuggestionsCard({
           )
         );
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setLoadFailed(true);
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setFailure({ error, attempt });
       });
     return () => controller.abort();
   }, [reloadKey, attempt]);
@@ -219,22 +227,20 @@ export function TransferSuggestionsCard({
     }
   };
 
-  if (loadFailed) {
+  if (failure) {
     return (
       <Card id={SUGGESTIONS_ANCHOR}>
         <CardHeader>
           <CardTitle>Sugeridas</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-destructive">
-            No se pudieron cargar las sugerencias.{" "}
-            <button
-              className="underline underline-offset-4"
-              onClick={() => setAttempt((n) => n + 1)}
-            >
-              Reintentar
-            </button>
-          </p>
+          <LoadError
+            error={failure.error}
+            retrying={failure.attempt !== attempt}
+            onRetry={() => setAttempt((n) => n + 1)}
+          >
+            No se pudieron cargar las sugerencias.
+          </LoadError>
         </CardContent>
       </Card>
     );

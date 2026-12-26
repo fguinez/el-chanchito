@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LoadError } from "@/components/ui/load-error";
 import { PendingBadge } from "@/components/transactions/pending-badge";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { formatLocalDate } from "@/lib/monitors/dates";
@@ -87,6 +88,9 @@ interface Transaction {
   /** The category, resolved to a name client-side from GET /api/categories. */
   categoryId: string | null;
 }
+
+const isTransaction = (t: Transaction) =>
+  typeof t.id === "string" && Number.isFinite(t.amount);
 
 type TransactionSortKey =
   | "fecha"
@@ -211,8 +215,9 @@ function ExpensesView() {
   );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [recategorizeFailed, setRecategorizeFailed] = useState(false);
 
-  const categories = useCategories();
+  const { categories, ...categoriesLoad } = useCategories();
   // "Viajes / Japón" for a subcategory, so a filter chip or sort says which.
   const categoriesById = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -227,7 +232,7 @@ function ExpensesView() {
   );
   // Every active product, to name the product and institution filters; the
   // manual form picks among the CLP ones, like the transfers picker.
-  const { institutions: allInstitutions } = useActiveProducts();
+  const { institutions: allInstitutions, ...productsLoad } = useActiveProducts();
   const institutions = useMemo(
     () => onlyCurrency(allInstitutions, CLP),
     [allInstitutions]
@@ -261,13 +266,14 @@ function ExpensesView() {
     rows: transactions,
     hasMore,
     loadedFilterQuery,
-    failed: loadFailed,
+    failed,
+    error: listError,
     loading: listLoading,
     reload,
     loadingMore,
     canLoadMore,
     loadMore,
-  } = useTransactionPages<Transaction>(filterQuery, refreshKey);
+  } = useTransactionPages(filterQuery, refreshKey, isTransaction);
   const spend = useCategorySpend(scopeQuery.toString(), refreshKey, {
     keepPrevious: true,
   });
@@ -277,6 +283,8 @@ function ExpensesView() {
   const listSearching =
     !listLoaded &&
     loadedFilterQuery !== null &&
+    // A first load that failed left no rows to keep.
+    !(failed === "load" && transactions.length === 0) &&
     withoutSearch(loadedFilterQuery) === withoutSearch(filterQuery);
   /** Rows are on screen: the summary and the count describe them meanwhile. */
   const rowsShown = listLoaded || listSearching;
@@ -285,6 +293,10 @@ function ExpensesView() {
     loadedFilterQuery === null
       ? null
       : new URLSearchParams(loadedFilterQuery).get("q");
+
+  /** The last load failed; with rows on screen, they may be out of date. */
+  const loadFailed = listLoaded && failed === "load";
+  const noRows = loadFailed && transactions.length === 0;
 
   /** Sets (or, with null, removes) URL filters, keeping every other param
    *  (`?txn=` included). */
@@ -378,7 +390,7 @@ function ExpensesView() {
         : `en las ${transactions.length} transacciones cargadas`;
   /** A summary figure, or a placeholder until the first page arrives. */
   const summaryValue = (value: number) =>
-    rowsShown ? formatCLP(value) : "...";
+    noRows ? "Sin cargar" : rowsShown ? formatCLP(value) : "...";
 
   const handleAdd = async () => {
     if (!description.trim()) {
@@ -427,12 +439,18 @@ function ExpensesView() {
   };
 
   const recategorize = async (id: string, categoryId: string) => {
-    const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ categoryId: categoryId || null }),
-    });
-    if (res.ok) refresh();
+    setRecategorizeFailed(false);
+    try {
+      const res = await fetch(`/api/transactions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryId: categoryId || null }),
+      });
+      if (!res.ok) throw new Error("failed");
+      refresh();
+    } catch {
+      setRecategorizeFailed(true);
+    }
   };
 
   // Peso totals over CLP rows only: a USD amount is not pesos. Rows an
@@ -462,7 +480,6 @@ function ExpensesView() {
     [categoryName]
   );
 
-  const listEmpty = transactions.length === 0;
   const { sorted, sort, toggleSort } = useSortableData(transactions, getValue);
   // Bridge the generic header's string key to our typed key union.
   const handleSort = (key: string) => toggleSort(key as TransactionSortKey);
@@ -608,6 +625,15 @@ function ExpensesView() {
               {formError}
             </p>
           )}
+          {productsLoad.error != null && (
+            <LoadError
+              className="mt-3"
+              error={productsLoad.error}
+              onRetry={productsLoad.reload}
+            >
+              No se pudieron cargar los productos.
+            </LoadError>
+          )}
         </CardContent>
       </Card>
 
@@ -667,9 +693,9 @@ function ExpensesView() {
           className={cn("transition-opacity duration-200", spend.stale && "opacity-60")}
         >
           {spend.error ? (
-            <p className="text-sm text-muted-foreground">
+            <LoadError retrying={spend.refreshing} onRetry={refresh}>
               No se pudieron cargar los gastos por categoría.
-            </p>
+            </LoadError>
           ) : !spend.data ? (
             <p className="text-sm text-muted-foreground">Cargando...</p>
           ) : (
@@ -700,9 +726,11 @@ function ExpensesView() {
             <div>
               <CardTitle>Transacciones {periodLabel}</CardTitle>
               <CardDescription>
-                {rowsShown
-                  ? `${transactions.length} transacciones`
-                  : "Cargando..."}
+                {noRows
+                  ? "Sin cargar"
+                  : rowsShown
+                    ? `${transactions.length} transacciones`
+                    : "Cargando..."}
               </CardDescription>
             </div>
             <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
@@ -737,9 +765,35 @@ function ExpensesView() {
             listSearching && "opacity-60"
           )}
         >
+          {categoriesLoad.error != null && (
+            <LoadError
+              className="mb-3"
+              error={categoriesLoad.error}
+              onRetry={categoriesLoad.reload}
+            >
+              No se pudieron cargar las categorías.
+            </LoadError>
+          )}
+          {recategorizeFailed && (
+            <p role="alert" className="mb-3 text-sm text-destructive">
+              No se pudo cambiar la categoría.
+            </p>
+          )}
+          {loadFailed && (
+            <LoadError
+              className="mb-3"
+              error={listError}
+              retrying={listLoading}
+              onRetry={reload}
+            >
+              {noRows
+                ? "No se pudieron cargar las transacciones."
+                : "No se pudieron actualizar las transacciones; lo que ves puede estar desactualizado."}
+            </LoadError>
+          )}
           {!rowsShown ? (
             <p className="text-muted-foreground">Cargando...</p>
-          ) : listEmpty && loadFailed ? null : listEmpty ? (
+          ) : noRows ? null : transactions.length === 0 ? (
             <p className="text-muted-foreground">
               {shownSearch
                 ? `Sin resultados para «${shownSearch}» ${
@@ -858,24 +912,17 @@ function ExpensesView() {
               </TableBody>
             </Table>
           )}
-          {listLoaded && loadFailed && (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-              <p role="alert" className="text-sm text-destructive">
-                {loadFailed === "page"
-                  ? "No se pudieron cargar más transacciones."
-                  : "No se pudieron cargar las transacciones."}
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={loadFailed === "page" ? loadMore : reload}
-                disabled={listLoading || loadingMore}
-              >
-                Reintentar
-              </Button>
-            </div>
+          {listLoaded && failed === "page" && (
+            <LoadError
+              className="mt-4 justify-center"
+              error={listError}
+              retrying={loadingMore || listLoading}
+              onRetry={loadMore}
+            >
+              No se pudieron cargar más transacciones.
+            </LoadError>
           )}
-          {hasMore && !(listLoaded && loadFailed) && (
+          {hasMore && !(listLoaded && failed) && (
             <div className="mt-4 flex justify-center">
               <Button
                 variant="outline"

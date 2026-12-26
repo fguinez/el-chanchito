@@ -22,16 +22,19 @@ interface Pages<T> {
   loadId: number;
   /** What failed since: that load, or the page after `rows`. */
   failed: "load" | "page" | null;
+  /** What it threw. */
+  error: unknown;
 }
 
 /**
  * The transactions matching `filterQuery`. A new filter set starts over on the
  * first page; a new `refreshKey` reloads as many rows as are on screen, which
- * stay there meanwhile.
+ * stay there meanwhile. `isRow` must keep its identity between renders.
  */
 export function useTransactionPages<T extends TransactionPosition>(
   filterQuery: string,
-  refreshKey: number
+  refreshKey: number,
+  isRow?: (row: T) => boolean
 ) {
   const [pages, setPages] = useState<Pages<T>>({
     rows: [],
@@ -39,6 +42,7 @@ export function useTransactionPages<T extends TransactionPosition>(
     filterQuery: null,
     loadId: -1,
     failed: null,
+    error: null,
   });
   // Each load from the top has its own id, so leaving a filter set and coming
   // back before the answer still counts as pending. A change starts one in the
@@ -66,11 +70,12 @@ export function useTransactionPages<T extends TransactionPosition>(
       after: null,
       count: wanted.current.count,
       signal,
+      isRow,
     })
       .then((page) => {
         if (signal.aborted) return;
         setLoadingMore(false);
-        setPages({ ...page, filterQuery, loadId: id, failed: null });
+        setPages({ ...page, filterQuery, loadId: id, failed: null, error: null });
       })
       .catch((error) => {
         if (signal.aborted) return;
@@ -84,11 +89,12 @@ export function useTransactionPages<T extends TransactionPosition>(
           filterQuery,
           loadId: id,
           failed: "load",
+          error,
         }));
       });
     // Also drops a "Cargar más" started since.
     return () => request.current?.abort();
-  }, [load]);
+  }, [load, isRow]);
 
   const settled = pages.loadId === load.id;
   const last = pages.rows.at(-1);
@@ -105,7 +111,12 @@ export function useTransactionPages<T extends TransactionPosition>(
     const { signal } = controller;
     request.current = controller;
     setLoadingMore(true);
-    fetchTransactionRows<T>(filterQuery, { after: last, count: PAGE_SIZE, signal })
+    fetchTransactionRows<T>(filterQuery, {
+      after: last,
+      count: PAGE_SIZE,
+      signal,
+      isRow,
+    })
       .then((page) => {
         if (signal.aborted) return;
         setLoadingMore(false);
@@ -114,6 +125,7 @@ export function useTransactionPages<T extends TransactionPosition>(
           rows: appendRows(current.rows, page.rows),
           hasMore: page.hasMore,
           failed: null,
+          error: null,
         }));
       })
       .catch((error) => {
@@ -121,9 +133,9 @@ export function useTransactionPages<T extends TransactionPosition>(
         console.error(error);
         wanted.current = { filterQuery, count: shown };
         setLoadingMore(false);
-        setPages((current) => ({ ...current, failed: "page" }));
+        setPages((current) => ({ ...current, failed: "page", error }));
       });
-  }, [canLoadMore, filterQuery, last, shown]);
+  }, [canLoadMore, filterQuery, last, shown, isRow]);
 
   /** Loads from the top again, as many rows as are shown. */
   const reload = useCallback(
@@ -140,6 +152,7 @@ export function useTransactionPages<T extends TransactionPosition>(
     /** What failed last: "load" is retried with `reload`, "page" with
      *  `loadMore`. */
     failed: pages.failed,
+    error: pages.error,
     /** A load from the top is in flight. */
     loading: !settled,
     reload,

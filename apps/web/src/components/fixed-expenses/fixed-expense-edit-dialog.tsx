@@ -17,6 +17,7 @@ import {
 import { SELECT_CLASS } from "@/components/ui/native-select";
 import { formatClpInput } from "@/lib/clp-input";
 import { cn } from "@/lib/utils";
+import { readApiError } from "@/components/categories/shared";
 import { FIXED_EXPENSE_KINDS, type FixedExpenseKind } from "@/lib/db/schema";
 import {
   FIXED_EXPENSE_KIND_LABELS,
@@ -90,8 +91,7 @@ export function FixedExpenseEditDialog({
         return;
       }
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? "No se pudo guardar el item");
+        setError(await readApiError(res, "No se pudo guardar el item"));
         return;
       }
       setOpen(false);
@@ -245,7 +245,11 @@ export function FixedExpenseEditDialog({
             Ambas fechas son opcionales y se incluyen en la vigencia.
           </p>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive dark:text-destructive-foreground">
+              {error}
+            </p>
+          )}
           <DialogFooter>
             <Button type="submit" disabled={saving}>
               {saving ? "Guardando…" : "Guardar cambios"}

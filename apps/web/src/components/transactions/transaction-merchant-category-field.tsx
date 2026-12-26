@@ -6,6 +6,7 @@ import { Pencil, Store } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MerchantCategorySelect } from "@/components/transactions/merchant-category-select";
+import { getJson } from "@/lib/api-json";
 import type { TransactionDetail } from "@/app/api/transactions/[id]/route";
 import {
   merchantCategoryText,
@@ -61,11 +62,13 @@ export function TransactionMerchantCategoryField({
     setEditing(true);
     if (catalog) return;
     try {
-      const res = await fetch("/api/merchant-categories");
-      if (!res.ok) throw new Error("failed");
-      setCatalog((await res.json()) as MerchantCategoryCatalog);
+      setCatalog(
+        await getJson<MerchantCategoryCatalog>("/api/merchant-categories", (body) =>
+          [body.codes, body.groups].every(Array.isArray)
+        )
+      );
     } catch {
-      setError("No se pudo cargar la lista de rubros.");
+      setError("No se pudo cargar la lista de rubros: cancela y vuelve a intentarlo.");
     }
   };
 
