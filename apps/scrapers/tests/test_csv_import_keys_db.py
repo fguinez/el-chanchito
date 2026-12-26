@@ -127,6 +127,14 @@ class TestCsvImportKeys:
 
         assert self._rekey(db_conn)[row_id] == _new_key("COMPRA DEMO")
 
+    def test_slashed_date_keys_like_the_importer(self, db_conn, product_id):
+        """The first imports keyed a YYYY/MM/DD date as the file wrote it."""
+        raw = f"{DATE.replace('-', '/')}|COMPRA DEMO|-999999".encode()
+        old_key = "csv_" + base64.urlsafe_b64encode(raw).decode().rstrip("=")[:24]
+        row_id = self._seed(db_conn, product_id, "COMPRA DEMO", old_key)
+
+        assert self._rekey(db_conn)[row_id] == _new_key("COMPRA DEMO")
+
     def test_edited_amount_follows_the_current_one(self, db_conn, product_id):
         """The known limit: nothing records the original amount."""
         row_id = self._seed(

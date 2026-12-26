@@ -12,7 +12,10 @@
 --
 -- The key must come from the values in the file, not from later edits:
 --   * date: read back from the old key, which always holds it whole, so a row
---     whose date was edited still gets its original key;
+--     whose date was edited still gets its original key. The first imports sent
+--     YYYY/MM/DD dates as written and the importer now sends YYYY-MM-DD, hence
+--     the replace(). Dates they sent with a time or without padding are not
+--     recognized, and those rows keep their old key;
 --   * description: the stored one, which edits have left alone since V034. The
 --     old parser kept the doubled quotes of an escaped quote and the new one
 --     does not, hence the replace(). A description the old parser cut at a
@@ -47,7 +50,7 @@ new_keys AS (
                   ) - 1 AS external_id
     FROM (
         SELECT *,
-               original_date || '|' || replace(description, '""', '"')
+               replace(original_date, '/', '-') || '|' || replace(description, '""', '"')
                    || '|' || amount AS content
         FROM old_keys
         -- Only rows whose old key their content still produces.
