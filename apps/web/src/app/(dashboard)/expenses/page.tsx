@@ -916,7 +916,7 @@ function ExpensesView() {
             <LoadError
               className="mt-4 justify-center"
               error={listError}
-              retrying={loadingMore}
+              retrying={loadingMore || listLoading}
               onRetry={loadMore}
             >
               No se pudieron cargar más transacciones.
