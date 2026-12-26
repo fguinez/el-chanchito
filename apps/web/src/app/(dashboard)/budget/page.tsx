@@ -578,7 +578,7 @@ export default function BudgetPage() {
               Todavía no hay items. Agrega uno arriba.
             </p>
           ) : (
-            <Table>
+            <Table aria-label="Items del presupuesto">
               <TableHeader>
                 <TableRow>
                   <SortableTableHead label="Item" {...sortProps("item")} />

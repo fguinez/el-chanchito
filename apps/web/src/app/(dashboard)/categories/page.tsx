@@ -82,7 +82,7 @@ function CategoriesView() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 max-[24rem]:flex-wrap">
         <div className="max-w-2xl">
           <h2 className="text-2xl font-bold">Categorías</h2>
           <p className="text-sm text-muted-foreground">
@@ -95,7 +95,7 @@ function CategoriesView() {
             transacciones existentes, sin cambiar lo que editaste a mano.
           </p>
         </div>
-        <div className="flex flex-col items-end gap-1">
+        <div className="flex flex-col items-end gap-1 max-[24rem]:items-start">
           <Button
             size="sm"
             onClick={handleCategorize}

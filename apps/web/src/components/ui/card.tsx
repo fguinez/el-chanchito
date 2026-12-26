@@ -15,12 +15,18 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** Below 24rem a `CardAction` goes under the title and description, where it
+ *  would squeeze them or stick out of the card. */
+const ACTION_BELOW_ON_NARROW_PHONES =
+  "max-[24rem]:has-data-[slot=card-action]:grid-cols-1 max-[24rem]:*:data-[slot=card-action]:col-start-1 max-[24rem]:*:data-[slot=card-action]:row-auto max-[24rem]:*:data-[slot=card-action]:justify-self-start"
+
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-header"
       className={cn(
         "@container/card-header grid auto-rows-min grid-rows-[auto_auto] items-start gap-2 px-6 has-data-[slot=card-action]:grid-cols-[1fr_auto] [.border-b]:pb-6",
+        ACTION_BELOW_ON_NARROW_PHONES,
         className
       )}
       {...props}
