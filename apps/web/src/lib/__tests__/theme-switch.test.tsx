@@ -213,7 +213,7 @@ describe("globals.css", () => {
   it("raises in dark every dark text shade used without a dark: variant", () => {
     const src = path.resolve(__dirname, "../..");
     const shades = readdirSync(src, { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".tsx") && !file.includes("__tests__"))
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes("__tests__"))
       .flatMap((file) => readFileSync(path.join(src, file), "utf8").match(/(["'`])[^"'`]*\1/g) ?? [])
       .filter((classes) => !classes.includes("dark:text-"))
       .flatMap((classes) => [...classes.matchAll(/\btext-([a-z]+-[6-9]00)\b/g)].map(([, shade]) => shade));

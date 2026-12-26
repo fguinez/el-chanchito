@@ -24,11 +24,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
+    // The scroll padding is the height of the small-screen top bar: Next reads it
+    // to tell whether a new page's top is hidden and must be scrolled to.
     <html
       lang="es"
       // themeScript sets the theme's class and data attribute before hydration.
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased max-md:scroll-pt-14`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript() }} />

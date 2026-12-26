@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DashboardLayout from "@/app/(dashboard)/layout";
+import RootLayout from "@/app/layout";
 import { Sidebar } from "@/components/layout/sidebar";
 
 // The dashboard navigation below `md`. jsdom applies no CSS, so both layouts
@@ -20,6 +21,10 @@ const nav = vi.hoisted(() => ({ pathname: "/", replace: vi.fn(), refresh: vi.fn(
 vi.mock("next/navigation", () => ({
   usePathname: () => nav.pathname,
   useRouter: () => ({ replace: nav.replace, refresh: nav.refresh }),
+}));
+vi.mock("next/font/google", () => ({
+  Geist: () => ({ variable: "" }),
+  Geist_Mono: () => ({ variable: "" }),
 }));
 
 let crossBreakpoint: () => void;
@@ -164,5 +169,12 @@ describe("Sidebar on small screens", () => {
     const main = screen.getByRole("main").classList;
     expect(main).toContain("relative");
     expect(main).toContain("overflow-y-auto");
+  });
+
+  it("reserves the top bar's height when Next checks if a new page's top is hidden", async () => {
+    await renderSidebar();
+
+    expect(menuButton().closest("header")!.classList).toContain("h-14");
+    expect(RootLayout({ children: null }).props.className).toContain("max-md:scroll-pt-14");
   });
 });
