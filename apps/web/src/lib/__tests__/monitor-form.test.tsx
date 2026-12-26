@@ -8,10 +8,14 @@ import { MonitorForm } from "@/components/monitors/MonitorForm";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
 
+let previews = 0;
+let previewOk = false;
 const saved: { currency: string; expressions: string[] }[] = [];
 
 beforeEach(() => {
   saved.length = 0;
+  previews = 0;
+  previewOk = false;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === "/api/monitors" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
@@ -32,6 +36,11 @@ beforeEach(() => {
       return Response.json({
         institutions: [{ slug: "banco-de-prueba", name: "Banco de Prueba", products }],
       });
+    }
+    previews += 1;
+    if (previewOk) {
+      const evaluation = { status: "ok", value: 1, thresholds: [], adjustment: 0 };
+      return Response.json({ monitor: { thresholds: [] }, evaluation });
     }
     return Response.json({ error: "sin vista previa" }, { status: 400 });
   });
@@ -121,5 +130,47 @@ describe("MonitorForm amounts", () => {
     expect(amountBox().value).toBe("1.5");
     save();
     expect(screen.getAllByText(/sin decimales/)).not.toHaveLength(0);
+  });
+
+  it.each(["1.234", "12.125"])(
+    "refuses %j dollars as pesos instead of reading thousands",
+    async (text) => {
+      await open();
+      pick("USD", "USD");
+      type(amountBox(), text);
+      pick("USD", "CLP");
+      save();
+
+      expect(screen.getAllByText(/sin decimales/)).not.toHaveLength(0);
+      expect(saved).toEqual([]);
+
+      pick("USD", "USD");
+      save();
+      await waitFor(() => expect(saved).toHaveLength(1));
+      expect(Number(saved[0].expressions[0])).toBe(Number(text));
+    }
+  );
+
+  it("keeps a save error when the preview answers after it", async () => {
+    previewOk = true;
+    await open();
+    type(screen.getByPlaceholderText("Deuda tarjetas vs cuenta"), "");
+    type(amountBox(), "45000");
+    fireEvent.blur(amountBox());
+    save();
+    // The preview's own panel, so its answer has been applied.
+    await screen.findByText("$1");
+
+    expect(screen.getAllByText("El nombre es obligatorio")).not.toHaveLength(0);
+  });
+
+  it("does not take leaving an amount box as an edit", async () => {
+    await open();
+    type(amountBox(), "45.000");
+    await waitFor(() => expect(previews).toBe(1));
+    fireEvent.blur(amountBox());
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    expect(previews).toBe(1);
   });
 });
