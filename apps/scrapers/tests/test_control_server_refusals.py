@@ -74,6 +74,13 @@ def _read_response(sock: socket.socket) -> tuple[int, bytes]:
     return int(head.split()[1]), body
 
 
+def _assert_not_reset(sock: socket.socket) -> None:
+    """A reset can land just after the server closes, so give it time to show."""
+    for _ in range(10):
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+        Event().wait(0.02)
+
+
 def _wait_state(logins: InteractiveLogins, state: str) -> None:
     for _ in range(500):
         if logins.status("fintual")[1]["state"] == state:
@@ -113,7 +120,7 @@ def test_a_client_still_sending_is_answered_and_not_reset(
 
     assert (answered, server.closed.wait(10)) == (status, True)
     assert body
-    assert client.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+    _assert_not_reset(client)
 
 
 def test_a_client_that_sends_everything_first_gets_the_refusal(monkeypatch, server, client):
@@ -125,30 +132,31 @@ def test_a_client_that_sends_everything_first_gets_the_refusal(monkeypatch, serv
     client.sendall(b"x" * size)
 
     assert (_read_response(client)[0], server.closed.wait(10)) == (403, True)
-    assert client.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+    _assert_not_reset(client)
 
 
 @pytest.mark.parametrize(
-    ("path", "headers", "status"),
+    ("path", "headers", "status", "error"),
     [
-        ("/login/fintual", (ORIGIN, "Transfer-Encoding: chunked"), 403),
-        ("/login/fintual", (ORIGIN, "Content-Length: unknown"), 403),
-        ("/login/fintual/code", ("Transfer-Encoding: chunked",), 400),
+        ("/login/fintual", (ORIGIN, "Transfer-Encoding: chunked"), 403, "browser requests"),
+        ("/login/fintual", (ORIGIN, "Content-Length: unknown"), 403, "browser requests"),
+        ("/login/fintual/code", ("Transfer-Encoding: chunked",), 400, "invalid JSON body"),
     ],
 )
 def test_a_body_of_unknown_length_is_taken_until_the_client_ends(
-    monkeypatch, server, client, path, headers, status
+    monkeypatch, server, client, path, headers, status, error
 ):
     """Without a usable Content-Length the body ends when the client says so."""
     monkeypatch.setattr(main, "_DISCARD_SECONDS", 30)
     client.sendall(_head(f"POST {path}", JSON, *headers) + b"x" * 2048)
 
-    answered, _ = _read_response(client)
+    answered, body = _read_response(client)
     client.sendall(b"x" * 2048)
     client.shutdown(socket.SHUT_WR)
 
     assert (answered, server.closed.wait(10)) == (status, True)
-    assert client.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+    assert error in json.loads(body)["error"]
+    _assert_not_reset(client)
 
 
 def test_a_huge_body_is_cut_at_the_size_limit(monkeypatch, server, client):
@@ -197,3 +205,16 @@ def test_the_body_of_a_refused_request_is_never_used(logins, codes, server, clie
     _wait_state(logins, "succeeded")
 
     assert (answered, closed, state, codes) == (403, True, "awaiting_code", ["111111"])
+
+
+def test_a_body_a_route_read_is_not_waited_for_again(monkeypatch, logins, server, client):
+    """An accepted code closes at once instead of holding the thread."""
+    monkeypatch.setattr(main, "_DISCARD_SECONDS", 30)
+    logins.start("fintual")
+    _wait_state(logins, "awaiting_code")
+    body = json.dumps({"code": "000000"}).encode()
+    client.sendall(_head("POST /login/fintual/code", JSON, f"Content-Length: {len(body)}") + body)
+
+    answered, _ = _read_response(client)
+
+    assert (answered, server.closed.wait(10)) == (202, True)

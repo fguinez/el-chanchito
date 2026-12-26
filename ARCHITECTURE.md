@@ -1850,7 +1850,8 @@ Browser → web POST /api/institutions/refresh {institution?}
   do). The server then discards that body, never using it, before closing:
   closing on unread data resets the connection and the client can lose the
   answer. Discarding stops after 1 MiB or 2 s in total, so the huge or slow body
-  of a refused request cannot hold a thread.
+  of a refused request cannot hold a thread; past that, or when the request
+  itself does not parse, the client can still be reset.
 - The server runs on a daemon thread and binds `SCRAPER_CONTROL_HOST`, which
   defaults to `127.0.0.1` (host-dev); Compose sets `0.0.0.0` inside the
   container so `web` can reach it. It's an **unauthenticated** trigger: keep it
