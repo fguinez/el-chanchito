@@ -107,9 +107,10 @@ def test_when_the_startup_run_happens(writer, monkeypatch, raw, hours, runs):
     assert scraper.runs == runs
 
 
-@pytest.mark.parametrize("status", ["error", "partial", "needs_sign_in"])
+@pytest.mark.parametrize("status", ["error", "partial", "needs_sign_in", "running"])
 def test_a_later_run_that_did_not_succeed_runs(writer, status):
-    """A skip would hide it on the dashboard behind "nothing is broken"."""
+    """A skip would hide it on the dashboard behind "nothing is broken". One
+    still `running` was killed, maybe after saving a new account's marker."""
     writer.last.return_value = _success(1, status)
     scraper = _Scraper()
 

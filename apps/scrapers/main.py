@@ -512,7 +512,8 @@ def _startup_skip_reason(slug: str, scraper: BaseScraper) -> str | None:
     restarts, not the daily job, caused most of them. A RUT other than the
     cached session's runs: the last success was another account's. So does a
     failed or partial run after the last success, which a skip would hide from
-    the dashboard.
+    the dashboard, and one cut short, which may have logged in to another
+    account (and saved its marker) before reading anything.
     """
     if slug != "banchile":
         return None

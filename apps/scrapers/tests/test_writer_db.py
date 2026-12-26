@@ -3084,15 +3084,14 @@ class TestScraperRuns:
         )
         assert run["finished_at"] > run["started_at"]
 
-    @pytest.mark.parametrize("status", ["success", "partial", "error", "needs_sign_in"])
+    @pytest.mark.parametrize("status", ["success", "partial", "error", "needs_sign_in", "running"])
     def test_the_last_outcome_is_that_scrapers_newest(self, db_conn, status):
-        """Later skipped or unfinished runs, and other scrapers' and methods',
-        don't count."""
+        """Later skipped runs, and other scrapers' and methods', don't count;
+        an unfinished one does."""
         runs = [
             ("web", "banchile", "2026-01-01", "success"),
             ("web", "banchile", "2026-01-02", status),
             ("web", "banchile", "2026-01-05", "skipped"),
-            ("web", "banchile", "2026-01-06", "running"),
             ("fintself", "banchile", "2026-01-07", "success"),
             ("web", "santander", "2026-01-08", "success"),
         ]
@@ -3105,8 +3104,8 @@ class TestScraperRuns:
 
         assert last_run_outcome("web", "banchile") == (status, datetime(2026, 1, 2, tzinfo=UTC))
 
-    def test_no_outcome_yet_is_none(self, db_conn):
-        start_scraper_run("web", "banchile")
+    def test_no_run_yet_is_none(self, db_conn):
+        finish_scraper_run(start_scraper_run("web", "banchile"), "skipped")
 
         assert last_run_outcome("web", "banchile") is None
 

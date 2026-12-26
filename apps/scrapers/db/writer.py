@@ -87,15 +87,15 @@ def finish_scraper_run(
 
 @with_db_retry
 def last_run_outcome(method: str, institution: str) -> tuple[str, datetime] | None:
-    """(status, started_at) of the newest run that read or failed to, or None.
-    `skipped` runs read nothing, and `running` ones have no outcome yet (or
-    never will, if the process was killed)."""
+    """(status, started_at) of the newest run that wasn't `skipped`, or None.
+    `running` counts: a killed process leaves it behind, and that run may have
+    logged in without reading anything."""
     pool = get_pool()
     with pool.connection() as conn:
         row = conn.execute(
             """
             SELECT status, started_at FROM scraper_runs
-            WHERE method = %s AND institution = %s AND status NOT IN ('skipped', 'running')
+            WHERE method = %s AND institution = %s AND status <> 'skipped'
             ORDER BY started_at DESC
             LIMIT 1
             """,

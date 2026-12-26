@@ -722,7 +722,8 @@ startup run skips BanChile when its last `success` run started less than
 `BANCHILE_STARTUP_MIN_AGE_HOURS` ago (default 12, `0` disables;
 `_startup_skip_reason` in `main.py`). The skip is recorded as a `skipped` run
 with its reason. A `partial` or failed run after that success makes it run (a
-skip would hide it on the dashboard), and so do an account marker of another RUT
+skip would hide it on the dashboard), and so do a run cut short after it (still
+`running`: it may have logged in to a new account without reading it), an account marker of another RUT
 (it outlives its session until a login succeeds, so a RUT change shows even
 after a run the cooldown refused), an invalid value and any failure of the check. Manual refreshes, the daily job and
 `SCRAPER_MODE=once` are not affected. The daily job still counts from the process

@@ -827,7 +827,7 @@ Schedule per scraper:
 enabled scraper once at startup, then follows the schedule. Banco de Chile is the
 exception: its startup run is skipped (`omitido`) when its last successful run is
 less than `BANCHILE_STARTUP_MIN_AGE_HOURS` old (default 12, `0` always runs it)
-and no later run failed or was partial, so restarts don't log in to the bank each time. **Actualizar** still refreshes it.
+and no later run failed, was partial or was cut short, so restarts don't log in to the bank each time. **Actualizar** still refreshes it.
 
 ### Checking scraper status
 
