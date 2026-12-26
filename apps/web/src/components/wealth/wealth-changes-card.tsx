@@ -295,8 +295,11 @@ export function WealthChangesCard({
   const loading =
     !!from && (result?.period.from !== from || result.period.to !== to);
   const dates = draft ?? { from: from ?? "", to: to ?? "" };
-  // Editing a date hides the error about the previous ones.
-  const failure = !loading && !draft && result && "error" in result ? result : null;
+  // Editing a date hides the refusal of the previous one, not a failed load.
+  const failure =
+    !loading && result && "error" in result && !(draft && result.field)
+      ? result
+      : null;
   const error = formError?.message ?? failure?.error ?? null;
   const badField = (formError ?? failure)?.field ?? null;
 

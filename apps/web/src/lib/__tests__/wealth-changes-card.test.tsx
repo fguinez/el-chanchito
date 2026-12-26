@@ -177,6 +177,14 @@ describe("WealthChangesCard", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
+  it("reports a failed load while a date is being edited", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    show();
+    fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2026-05-10" } });
+
+    await screen.findByText(/No se pudo cargar/);
+  });
+
   it("reloads the chart only when it shows other totals for those dates", async () => {
     const same = show();
     await screen.findByRole("list", { name: "Cambios de registro" });
