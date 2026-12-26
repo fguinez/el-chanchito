@@ -104,6 +104,10 @@ describe("GET /api/transactions filters", () => {
     ["?from=2026-02-01&to=2026-01-01", "to"],
     ["?categoryId=food", "categoryId"],
     [`?q=${"a".repeat(201)}`, "q"],
+    ["?limit=501", "limit"],
+    ["?after=2026-01-15", "after.createdAt"],
+    [`?after=2026-02-30_2026-01-20T12:00:00.000Z_${CATEGORY}`, "after.transactionDate"],
+    ["?after=2026-01-15_2026-01-20T12:00:00.000Z_1", "after.id"],
   ])("rejects %s on %s before querying", async (query, field) => {
     const res = await get(query);
     expect(res.status).toBe(400);

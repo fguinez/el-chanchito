@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -14,6 +15,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { SELECT_CLASS } from "@/components/ui/native-select";
+import { formatClpInput } from "@/lib/clp-input";
 import { cn } from "@/lib/utils";
 import { FIXED_EXPENSE_KINDS, type FixedExpenseKind } from "@/lib/db/schema";
 import {
@@ -34,7 +36,7 @@ export function FixedExpenseEditDialog({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(expense.name);
   const [kind, setKind] = useState<FixedExpenseKind>(expense.kind);
-  const [amount, setAmount] = useState(String(expense.amount));
+  const [amount, setAmount] = useState(formatClpInput(expense.amount));
   const [isShared, setIsShared] = useState(expense.isShared);
   const [sharedRatio, setSharedRatio] = useState(ratioInput(expense.sharedRatio));
   const [activeFrom, setActiveFrom] = useState(expense.activeFrom ?? "");
@@ -48,7 +50,7 @@ export function FixedExpenseEditDialog({
     // Start every opening from the expense as it is now.
     setName(expense.name);
     setKind(expense.kind);
-    setAmount(String(expense.amount));
+    setAmount(formatClpInput(expense.amount));
     setIsShared(expense.isShared);
     setSharedRatio(ratioInput(expense.sharedRatio));
     setActiveFrom(expense.activeFrom ?? "");
@@ -125,7 +127,7 @@ export function FixedExpenseEditDialog({
         </DialogHeader>
 
         {/* parseFixedExpenseForm validates; the browser's step checks would
-            refuse a stored 0.6550 ratio or a decimal amount. */}
+            refuse a stored 0.6550 ratio. */}
         <form noValidate onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor={`${idPrefix}-name`} className="text-sm font-medium">
@@ -166,12 +168,11 @@ export function FixedExpenseEditDialog({
               >
                 Monto (CLP)
               </label>
-              <Input
+              <ClpInput
                 id={`${idPrefix}-amount`}
-                type="number"
                 className="w-40"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onValueChange={setAmount}
               />
             </div>
           </div>

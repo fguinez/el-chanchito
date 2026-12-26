@@ -9,9 +9,9 @@
 // income is 0.
 
 import { FIXED_EXPENSE_KINDS, type FixedExpenseKind } from "./db/schema";
+import { parseClpInput } from "./clp-input";
 import {
   DEFAULT_SHARED_RATIO,
-  INT32_MAX,
   fixedExpensePersonalAmount,
   fixedExpenseStatus,
   isCalendarDate,
@@ -128,8 +128,8 @@ export function budgetSummary(
 /**
  * The add form's values as a draft to preview, or null while there is
  * nothing to show. The amount is read as parseFixedExpenseForm reads it
- * (Number, rounded, int32), and only one above 0 previews: 0 has nothing to
- * draw, and the form refuses a negative one. An empty name reads as "Nuevo
+ * (parseClpInput), and only one above 0 previews: 0 has nothing to draw, and
+ * the form refuses a negative one. An empty name reads as "Nuevo
  * item"; a shared draft with a half-typed ratio previews at the default
  * ratio; bad dates count as no bound (the form will refuse them on Agregar).
  */
@@ -142,11 +142,8 @@ export function budgetDraft(input: {
   activeFrom: string;
   activeTo: string;
 }): BudgetDraft | null {
-  const rawAmount = input.amount.trim();
-  const amount = Math.round(Number(rawAmount));
-  if (!rawAmount || !Number.isFinite(amount) || amount <= 0 || amount > INT32_MAX) {
-    return null;
-  }
+  const amount = parseClpInput(input.amount);
+  if (!amount.ok || amount.value <= 0) return null;
 
   let sharedRatio: string | null = null;
   if (input.isShared) {
@@ -162,7 +159,7 @@ export function budgetDraft(input: {
   return {
     name: input.name.trim() || "Nuevo item",
     kind: input.kind,
-    amount,
+    amount: amount.value,
     isShared: input.isShared,
     sharedRatio,
     activeFrom: bound(input.activeFrom),
@@ -174,43 +171,16 @@ export type IncomeParse =
   | { ok: true; value: number }
   | { ok: false; reason: "format" | "range" };
 
-/** Whole pesos: plain digits, or "." thousands groups ("2.500.000"); no
- *  leading zero, so "0.500" (a decimal, not 500) is refused. */
-const INCOME_FORMAT = /^(0|[1-9]\d*)$|^[1-9]\d{0,2}(\.\d{3})+$/;
-/** The start of an INCOME_FORMAT text, as it reads while being typed
- *  ("2.5" on the way to "2.500.000"). */
-const INCOME_PREFIX = /^(0|[1-9]\d*)$|^[1-9]\d{0,2}(\.\d{3})*(\.\d{0,2})?$/;
-
-function compactIncome(raw: string): string {
-  return raw.replace(/[$\s]/g, "");
-}
-
 /**
- * The income field's text as whole CLP. Empty means 0; "$" and spaces are
- * ignored, so "2.500.000", "$ 2.500.000" and "2500000" all read as 2500000.
- * Anything else (decimals, a leading zero, a sign) fails with "format";
- * past the int32 column with "range".
+ * The income field's text as whole CLP (see parseClpInput), except that empty
+ * means 0 and a negative income fails with "format".
  */
 export function parseIncomeInput(raw: string): IncomeParse {
-  const text = compactIncome(raw);
-  if (!text) return { ok: true, value: 0 };
-  if (!INCOME_FORMAT.test(text)) return { ok: false, reason: "format" };
-  const value = Number(text.replace(/\./g, ""));
-  return value <= INT32_MAX
-    ? { ok: true, value }
-    : { ok: false, reason: "range" };
-}
-
-/** Whether the text is valid or still on its way to a valid amount, so the
- *  field holds back its error while the user types. */
-export function isIncomePrefix(raw: string): boolean {
-  const text = compactIncome(raw);
-  return !text || INCOME_PREFIX.test(text);
-}
-
-/** Whole CLP with es-CL thousands separators and no symbol ("2.500.000"). */
-export function formatIncomeInput(value: number): string {
-  return new Intl.NumberFormat("es-CL", { maximumFractionDigits: 0 }).format(
-    value
-  );
+  const parsed = parseClpInput(raw);
+  if (parsed.ok) {
+    return parsed.value < 0 ? { ok: false, reason: "format" } : parsed;
+  }
+  return parsed.reason === "empty"
+    ? { ok: true, value: 0 }
+    : { ok: false, reason: parsed.reason };
 }

@@ -16,6 +16,10 @@ import {
   UNCATEGORIZED_PARAM,
 } from "@/lib/category-spend";
 import { SEARCH_QUERY_MAX_LENGTH } from "@/lib/transaction-search";
+import {
+  MAX_TRANSACTIONS_LIMIT,
+  splitTransactionCursor,
+} from "@/lib/transactions-page";
 import { MARKET_RATES_MAX_YEARS } from "@/lib/fx-history";
 import { merchantCategoryCodeSchema } from "@/lib/merchant-category";
 
@@ -157,8 +161,16 @@ export const csvRowSchema = z.object({
   date: isoDate,
 });
 
-/** Largest page GET /api/transactions returns. */
-export const MAX_TRANSACTIONS_LIMIT = 500;
+/** Where a page resumes: the last row held, as
+ *  transactionCursor writes it (`<transactionDate>_<createdAt>_<id>`). */
+const transactionCursorSchema = z
+  .string()
+  .transform(splitTransactionCursor)
+  .pipe(z.object({
+      transactionDate: isoDate,
+      createdAt: z.iso.datetime(),
+      id: rowId,
+    }));
 
 /** One category (lowercased uuid) or `none` for the uncategorized rows. */
 const categoryFilter = z.union([
@@ -186,7 +198,8 @@ const WINDOW_ORDER_ERROR = {
 /** GET /api/transactions query string. Every filter is optional and they
  *  combine: `month` is the budget month (scheduled_month), `from`/`to` an
  *  inclusive transaction_date window (either side may be open), `q` a
- *  description search. */
+ *  description search. `after` and `limit` page through the result (see
+ *  lib/transactions-page). */
 export const listTransactionsQuerySchema = z
   .object({
     month: month.optional(),
@@ -198,6 +211,7 @@ export const listTransactionsQuerySchema = z
     institution: institutionSlug.optional(),
     categoryId: categoryFilter.optional(),
     q: searchQuerySchema,
+    after: transactionCursorSchema.optional(),
     limit: z.coerce
       .number()
       .int()

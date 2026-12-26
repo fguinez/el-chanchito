@@ -9,8 +9,14 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ClpInput } from "@/components/ui/clp-input";
 import { Input } from "@/components/ui/input";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import {
+  CLP_INPUT_ERRORS,
+  formatClpInput,
+  parseClpInput,
+} from "@/lib/clp-input";
 import { parseNumberInput } from "@/lib/utils";
 import { AUTOMATION_TEXT_MAX_LENGTH, trimSpaces } from "@/lib/automations/schema";
 import type { TransactionDetail } from "@/app/api/transactions/[id]/route";
@@ -23,6 +29,36 @@ import {
 /** "YYYY-MM-DD" -> "YYYY-MM" for an <input type="month">, "" when unset. */
 function toMonthInput(day: string | null): string {
   return day ? day.slice(0, 7) : "";
+}
+
+/** The PATCH route's bound on an amount (moneyAmount in lib/api/schemas). */
+const MAX_AMOUNT = 1e13;
+
+/** Digits with at most two decimals. It checks the text, not the number, so
+ *  the zeros of "45.000" count. */
+const DECIMAL_FORMAT = /^-?\d+(\.\d{1,2})?$/;
+
+/** The amount box's text as a magnitude in the row's currency: whole pesos, or
+ *  up to two decimals after a "." elsewhere (USD cents, V023). More decimals
+ *  are refused: "45.000" there may well mean 45000. */
+function parseMagnitude(
+  text: string,
+  isClp: boolean
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (isClp) {
+    const parsed = parseClpInput(text, MAX_AMOUNT);
+    return parsed.ok
+      ? { ok: true, value: Math.abs(parsed.value) }
+      : { ok: false, error: CLP_INPUT_ERRORS[parsed.reason] };
+  }
+  const value = DECIMAL_FORMAT.test(text.trim()) ? parseNumberInput(text) : null;
+  if (value === null) {
+    return {
+      ok: false,
+      error: "Escribe el monto con punto y hasta dos decimales (ej: 1234.56)",
+    };
+  }
+  return { ok: true, value: Math.abs(value) };
 }
 
 export function TransactionEditForm({
@@ -46,7 +82,11 @@ export function TransactionEditForm({
     ? (txn.customDescription ?? "")
     : txn.description;
   const [description, setDescription] = useState(initialDescription);
-  const [amount, setAmount] = useState(String(Math.abs(txn.amount)));
+  const isClp = txn.product.currency === "CLP";
+  const initialAmount = isClp
+    ? formatClpInput(Math.abs(txn.amount))
+    : String(Math.abs(txn.amount));
+  const [amount, setAmount] = useState(initialAmount);
   const [isExpense, setIsExpense] = useState(txn.amount < 0);
   const [transactionDate, setTransactionDate] = useState(txn.transactionDate);
   const [scheduledMonth, setScheduledMonth] = useState(
@@ -73,19 +113,22 @@ export function TransactionEditForm({
   const [error, setError] = useState<string | null>(null);
 
   const save = async () => {
-    const parsedAmount = parseNumberInput(amount);
     // A scraped row may leave the box empty (that clears the custom override and
     // restores the bank's text); a manual row still needs a description.
-    if ((!scraped && !description.trim()) || parsedAmount === null) {
-      setError("Revisa la descripción y el monto");
+    if (!scraped && !description.trim()) {
+      setError("Escribe una descripción");
       return;
     }
-    // CLP rows are whole pesos; other currencies (USD, V023) keep their cents.
+    // An untouched box keeps the stored figure exactly as it is.
     const magnitude =
-      txn.product.currency === "CLP"
-        ? Math.round(Math.abs(parsedAmount))
-        : Math.round(Math.abs(parsedAmount) * 100) / 100;
-    const signedAmount = (isExpense ? -1 : 1) * magnitude;
+      amount === initialAmount
+        ? { ok: true as const, value: Math.abs(txn.amount) }
+        : parseMagnitude(amount, isClp);
+    if (!magnitude.ok) {
+      setError(magnitude.error);
+      return;
+    }
+    const signedAmount = (isExpense ? -1 : 1) * magnitude.value;
 
     // Only the fields that changed, so an unchanged category is not re-marked.
     const body: Record<string, unknown> = {};
@@ -181,14 +224,27 @@ export function TransactionEditForm({
 
       <div className="flex items-end gap-2">
         <div className="flex-1">
-          <label className="mb-1 block text-sm text-muted-foreground">
+          <label
+            htmlFor="transaction-amount"
+            className="mb-1 block text-sm text-muted-foreground"
+          >
             Monto ({txn.product.currency})
           </label>
-          <Input
-            type="number"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
+          {isClp ? (
+            <ClpInput
+              id="transaction-amount"
+              value={amount}
+              onValueChange={setAmount}
+            />
+          ) : (
+            <Input
+              id="transaction-amount"
+              type="number"
+              step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          )}
         </div>
         <div className="flex gap-1">
           <Button

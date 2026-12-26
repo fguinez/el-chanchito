@@ -1791,6 +1791,18 @@ do not, so the re-key path above still sees the tombstoned row. A non-null
 `categoryId` set by hand also sets `is_manually_categorized`, so the choice
 survives the auto-categorization backfill.
 
+### Paging the transaction list
+
+`GET /api/transactions` returns at most 500 rows (`limit`, default 50) in a
+total order: `transaction_date`, then `created_at`, then `id`, all descending.
+`after` resumes the list below the last row the client holds (keyset paging,
+not an offset), so rows a scraper inserts meanwhile neither repeat nor hide
+others. The cursor is `<transactionDate>_<createdAt>_<id>`, built from the row's
+own fields by `lib/transactions-page.ts`; `created_at` is compared cut to the
+millisecond, the precision its JSON carries. On Gastos, "Cargar más" appends one
+page of 50, and an edit reloads as many rows as are on screen, in several
+requests when they are 500 or more.
+
 ### Card billing status (V044)
 
 A credit card movement is either still "por facturar" or already billed on a
@@ -2361,6 +2373,9 @@ el-chanchito/
 │   │   │   │   ├── networth.ts       # Asset/debt derivation per kind
 │   │   │   │   ├── rates.ts          # CLP conversion (Buda public tickers)
 │   │   │   │   ├── budget.ts         # Presupuesto split (per kind, Sobra, draft)
+│   │   │   │   ├── clp-input.ts      # The parser behind every typed CLP amount ("45.000" is 45000)
+│   │   │   │   ├── transactions-page.ts
+│   │   │   │   │                     # Cursor paging over GET /api/transactions
 │   │   │   │   ├── budget-engine.ts  # Wealth + fixed-expense helpers
 │   │   │   │   └── utils.ts          # cn(), formatCLP()
 │   │   │   └── proxy.ts              # Auth enforcement (Next 16 proxy)

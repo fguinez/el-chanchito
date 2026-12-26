@@ -405,7 +405,7 @@ For the email parser, you need a Gmail App Password (not your regular password):
 | **Monitores** | `/monitors` | Formula alerts over product values; each monitor's page (`/monitors/[id]`) charts its history and manages its monthly variaciones |
 | **Historial** | `/history` | Net-worth timeline (patrimonio, deuda, ahorro) computed from product balances, plus legacy snapshots |
 | **Instituciones** | `/institutions` | Every scraped product grouped by institution, with on-demand refresh; drill into `/institutions/[institution]` and `/institutions/[institution]/[product]` for balance history and movements |
-| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`), manual entry form, CSV import |
+| **Gastos** | `/expenses` | Transaction list (searchable by original or displayed description; the search stays in the URL as `?q=`; "Cargar más" adds 50 rows at a time until the last one), manual entry form, CSV import |
 | **Categorías** | `/categories` | Categories (with subcategories), spend per category and category suggestions |
 | **Automatizaciones** | `/automations` | Rules that fill empty transaction fields (category, description, note, internal-transfer flag, location, rubro) from conditions on the transaction; `/aliases` redirects here |
 | **Presupuesto** | `/budget` | Monthly income split into budget items (Gasto fijo, Consumo estimado, Ahorro, with an optional shared ratio) and what is left over, as a live donut; `/fixed` redirects here |
@@ -418,7 +418,11 @@ For the email parser, you need a Gmail App Password (not your regular password):
 1. Open the dashboard at `http://localhost:3000`
 2. The **Inicio** page lists the monitors in warning or alert (or says all is in
    order) and the latest run of each scraper
-3. Add manual expenses in **Gastos** or let scrapers import them automatically
+3. Add manual expenses in **Gastos** or let scrapers import them automatically.
+   Peso amounts can be typed as `45.000`, `45000` or `$ 45.000`, there and in
+   **Presupuesto** and **Transferencias**; one that could be a decimal, like
+   `45.00`, is refused. An amount in another currency keeps its decimals, after a
+   point (`1234.56`)
 4. When a one-off transaction should not count against a monitor this month (a reimbursed expense, a one-off purchase), add it as a variación on the monitor's page (see [Monitors and variaciones](#monitors-and-variaciones))
 5. Check **Monitores** for every monitor and its day-by-day history
 
@@ -441,7 +445,9 @@ A monitor is one equation over product values (for example, the checking
 balance minus what the cards owe) compared against an alert threshold and an
 optional warning one. Thresholds can ramp through the month; the "Rampa
 mensual" preset builds `base - descuento * (DAY_OF_MONTH() - 1)`. Create them
-from **Monitores > Nuevo monitor**.
+from **Monitores > Nuevo monitor**. In a CLP monitor the "Monto fijo" and "Rampa
+mensual" amounts are typed like any other peso amount (`45.000` is 45000);
+inside an expression "." is the decimal point, so write `45000` there.
 
 **Variaciones** are transactions a monitor ignores for the month, like the
 "Variaciones" column of the old planning sheet: a reimbursed expense, a
@@ -1321,7 +1327,7 @@ All API routes are under `/api/`:
 | PUT/DELETE | `/api/credentials/[slug]` | PUT `{ fields: { key: value } }` seals and stores some or all fields (`503` with a `reason` while the scraper service cannot confirm the active key; a retryable `409` if the key rotated twice under the request); DELETE forgets every field, or one with `?field=`. Both answer `applied` (whether the scraper service picked the change up; `null` when unreachable) |
 | GET | `/api/scrapers` | Latest run per scraper |
 | GET | `/api/scrapers/available` | Enabled scraper slugs, from the scraper service |
-| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents) |
+| GET/POST | `/api/transactions` | Transactions (list, create; create takes an optional `location`); the list filters by `month`, `from`/`to`, `productId`, `institution`, `categoryId` and `q` (every word in the original or the displayed description, ignoring case and accents), and pages with `limit` (default 50, at most 500) and `after` (`<transactionDate>_<createdAt>_<id>` of the last row received) |
 | GET/PATCH/DELETE | `/api/transactions/[id]` | One transaction with product, institution, category, location and notes; PATCH edits `description`/`customDescription`, `amount`, `transactionDate`, `scheduledMonth`, `categoryId`, `isInternalTransfer`, `productId`, `location`, `notes` (trimmed, max 2000 chars, blank or `null` clears) and `assignedMerchantCategoryCode` (a known 4-digit code, or `null` to clear; 400 when the row has a reported code or the code is unknown); DELETE soft-deletes imported (scraped or CSV) rows and hard-deletes manual ones |
 | POST | `/api/transactions/[id]/category-rule` | `{ categoryId, onlyIfUncategorized? }`: categorizes the row (manual), creates or reuses a category automation with an exact condition on its original description (ranked above the other category automations), and gives the category to every other row with that description not categorized by hand (with `onlyIfUncategorized`, only to rows without one); returns `{ automation, created, updatedCount, transactionUpdated }` |
 | POST | `/api/import` | CSV import; answers `{ imported, duplicates, skipped, total }` (rows added, already stored, invalid, received) |
