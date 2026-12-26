@@ -1056,7 +1056,8 @@ until you add one to Presupuesto.
   transactions as close together) cover those days. Otherwise the row says what is not
   known, and once the data is two months behind, the page only counts the
   charge. A pending charge,
-  or the same name on another card, counts as arrived. After a second month
+  the same name on another card, or a longer or shorter version of the name for
+  about the same amount on the same product, counts as arrived. After a second month
   without it, the charge leaves the list.
 - **Agregar a Presupuesto** opens a budget item with the name, the monthly
   amount in pesos and the type filled in; it is saved when you press "Agregar".

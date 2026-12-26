@@ -88,10 +88,10 @@ const RETAIL_MCC = /^5(?!96|81[5-8])[2-9]\d\d$/;
 const RETAIL_NAME =
   /\b(super|supermercados?|hiper|hipermercados?|minimarket|almacen|farmacias?|restaurante?|panaderia|cafeteria|lider|jumbo|tottus|unimarc|acuenta|santa isabel|cruz verde|salcobrand|ahumada|copec|shell|petrobras|aramco)\b/;
 
-/** What bills by use or by index: telecom, tolls, utilities, insurance, rent and
- *  schools, by code or by name. An amount that moves a lot needs it, or any
- *  monthly habit at one shop would pass. */
-const BILL_MCC = /^(4784|48[1-9]\d|4900|5960|6300|6513|82\d\d)$/;
+/** What bills by use or by index: telecom (but not 4829, wire transfers),
+ *  tolls, utilities, insurance, rent and schools, by code or by name. An amount
+ *  that moves a lot needs it, or any monthly habit at one shop would pass. */
+const BILL_MCC = /^(4784|48(?!29)[1-9]\d|4900|5960|6300|6513|82\d\d)$/;
 const BILL_NAME =
   /\b(luz|electric\w*|energia|gas|aguas?|sanitari\w*|calefaccion|telefon\w*|telecom\w*|movil|celular|internet|fibra|cable|seguros?|isapre|salud|colegio|jardin|universidad|arriendo|condominio|gastos? comun(es)?|autopistas?|tag|enel|cge|chilquinta|saesa|frontel|essbio|esval|metrogas|lipigas|abastible|gasco|entel|movistar|wom|claro|vtr|gtd)\b/;
 
@@ -276,6 +276,11 @@ function withinSpread(prices: readonly number[], spread: number): boolean {
   return prices.every((p) => Math.abs(p - mid) <= spread * mid);
 }
 
+/** What the merchant charged, in its own currency when known. */
+function priceOf(row: ChargeRow): number {
+  return Math.abs(row.originalCurrency ? (row.originalAmount ?? row.amount) : row.amount);
+}
+
 interface Series extends Cadence {
   charges: Charge[];
   variable: boolean;
@@ -410,7 +415,7 @@ function countedCharges(rows: readonly ChargeRow[], refunds: readonly ChargeRow[
     .map((row) => ({
       row,
       day: toDayNumber(row.date),
-      price: Math.abs(row.originalCurrency ? (row.originalAmount ?? row.amount) : row.amount),
+      price: priceOf(row),
     }))
     .sort((a, b) => a.day - b.day || a.row.id.localeCompare(b.row.id));
   const refunded = new Set<Charge>();
@@ -440,13 +445,51 @@ function nameFrom(row: ChargeRow): string {
     .join(" ");
 }
 
+/** The same word, or one cut short or glued to a prefix ("dlstreaming"). */
+function sameWord(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return a === b || (short.length >= 4 && (long.startsWith(short) || long.endsWith(short)));
+}
+
+/** Whether a movement is probably the series' next charge under a longer or
+ *  shorter text (a city added, a name cut): same product, about the same price,
+ *  and one name holds every word of the other. */
+function isRenamed(row: ChargeRow, series: Series): boolean {
+  const last = series.charges.at(-1)!;
+  if (
+    row.productId !== last.row.productId ||
+    row.currency !== last.row.currency ||
+    row.date <= last.row.date
+  ) {
+    return false;
+  }
+  // Only one of the two texts may come with the merchant's own currency.
+  const price =
+    row.originalCurrency === last.row.originalCurrency
+      ? priceOf
+      : (charge: ChargeRow) => Math.abs(charge.amount);
+  const close = series.variable
+    ? withinSpread([...series.charges.map((c) => price(c.row)), price(row)], VARIABLE.spread)
+    : samePrice(price(row), price(last.row));
+  if (!close) return false;
+  const [short, long] = [row, last.row]
+    .map((r) => descriptionTokens(nameKey(r)))
+    .sort((a, b) => a.length - b.length);
+  return (
+    short.every((token) => long.some((other) => sameWord(token, other))) &&
+    short.some((token) => !SHARED_NAME_WORDS.has(token))
+  );
+}
+
 /** Where the series stands, or null when it ended. `others` are the movements
- *  with its name that belong to no series. */
+ *  that may be its charge and belong to no series; `otherStretches` are the
+ *  days its product's other source read. */
 function standing(
   series: Series,
   others: readonly ChargeRow[],
   today: string,
-  stretches: readonly Stretch[]
+  stretches: readonly Stretch[],
+  otherStretches: readonly Stretch[]
 ): Pick<RecurringCharge, "status" | "expectedDate"> | null {
   const now = toDayNumber(today);
   const dueIn = (month: number) => dayInMonth(month, series.day);
@@ -460,9 +503,9 @@ function standing(
     );
   const late = (month: number) => now > dueIn(month) + MISSING_MARGIN_DAYS;
   /** Every day the charge could have come on was read. */
-  const covered = (month: number) =>
+  const covered = (month: number, by = stretches) =>
     late(month) &&
-    stretches.some(
+    by.some(
       ({ from, to }) =>
         toDayNumber(from) <= dueIn(month) - ARRIVAL_WINDOW.before &&
         toDayNumber(to) > dueIn(month) + MISSING_MARGIN_DAYS
@@ -483,8 +526,10 @@ function standing(
   if (late(due + 2)) {
     // Months late. With recent data it ended; else nobody knows.
     const lastRead = stretches.at(-1)?.to;
-    const current = lastRead !== undefined && now - toDayNumber(lastRead) <= STALE_DAYS;
-    return current ? null : { status: "stale", expectedDate };
+    let ended = lastRead !== undefined && now - toDayNumber(lastRead) <= STALE_DAYS;
+    // The product's other source can also have read a month without it.
+    for (let month = due; !ended && late(month); month++) ended = covered(month, otherStretches);
+    return ended ? null : { status: "stale", expectedDate };
   }
   if (covered(due)) return covered(due + 1) ? null : { status: "missing", expectedDate };
   return { status: late(due) ? "unknown" : "ok", expectedDate };
@@ -506,7 +551,7 @@ export function detectRecurringCharges(
     nameKey
   );
   byName.delete("");
-  for (const [name, named] of byName) {
+  const detected = [...byName].map(([name, named]) => {
     const sharedName = descriptionTokens(name).every((token) => SHARED_NAME_WORDS.has(token));
     const groups = Map.groupBy(named, (row) => `${row.productId} ${row.currency}`);
     const found = [...groups.values()].flatMap((group) =>
@@ -517,13 +562,19 @@ export function detectRecurringCharges(
         ).values(),
       ].flatMap((charges) => findSeries(charges, sharedName))
     );
-    const taken = new Set(found.flatMap((series) => series.charges.map((c) => c.row)));
-    const others = named.filter((row) => !taken.has(row));
+    return { named: new Set(named), found };
+  });
+  const taken = new Set(
+    detected.flatMap(({ found }) => found.flatMap((series) => series.charges.map((c) => c.row)))
+  );
+  const free = [...byName.values()].flat().filter((row) => !taken.has(row));
+  for (const { named, found } of detected) {
     for (const series of found) {
       const last = series.charges.at(-1)!.row;
-      const covers = coverage.get(last.productId);
-      const stretches = (last.scraped ? covers?.scraped : covers?.entered) ?? [];
-      const state = standing(series, others, today, stretches);
+      const { scraped, entered } = coverage.get(last.productId) ?? { scraped: [], entered: [] };
+      const [stretches, otherStretches] = last.scraped ? [scraped, entered] : [entered, scraped];
+      const others = free.filter((row) => named.has(row) || isRenamed(row, series));
+      const state = standing(series, others, today, stretches, otherStretches);
       if (!state) continue;
       const amounts = series.charges.map((c) => -c.row.amount);
       const recent = amounts.slice(-12);

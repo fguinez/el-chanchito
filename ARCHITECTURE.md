@@ -1810,7 +1810,8 @@ groups them by `normalizeDescription`, product and currency.
   stretches of `csv_import` rows with the same limit; a `manual` row covers
   nothing. A charge months late leaves the list; when the product's data is also
   over 60 days old it is `stale` and still counted. Pending, internal-transfer and hand-deleted rows are no evidence of a series
-  but do prove an arrival.
+  but do prove an arrival, and so does a movement of the same product and about
+  the same price whose name adds or drops words.
 - **Presupuesto**: items match by name, and by amount when the name matches
   only in part. There is no stored link, so renaming an item to something
   unrelated loses the match.

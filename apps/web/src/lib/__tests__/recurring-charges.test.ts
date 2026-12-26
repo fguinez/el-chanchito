@@ -259,6 +259,14 @@ describe("detectRecurringCharges", () => {
   );
 
   // A big shop near payday, months apart and for similar amounts.
+  it("does not call monthly wire transfers a bill", () => {
+    const amounts = [50000, 60000, 45000, 55000, 62000, 40000];
+    const sent = (mcc: string) => monthly("ENVIO FICTICIO", [1, 2, 3, 4, 5, 6], 5, amounts, { mcc });
+
+    expect(detect(sent("4829"))).toEqual([]);
+    expect(detect(sent("4814"))).toHaveLength(1);
+  });
+
   it("does not call a monthly supermarket trip a bill", () => {
     const trips = [
       ["2026-01-04", 58_000], ["2026-02-06", 71_000], ["2026-03-05", 64_000],
@@ -366,6 +374,55 @@ describe("a charge that did not arrive", () => {
   it("leaves the list after a second month without it", () => {
     expect(statusOn("2026-07-12")).toEqual(["missing"]);
     expect(statusOn("2026-07-13")).toEqual([]);
+  });
+
+  it("is not claimed when it came under a longer or shorter text", () => {
+    const before = monthly("STREAMING FICTICIO SANTIAGO", [1, 2, 3, 4, 5], 5, 9990);
+
+    const renamed = [...before, charge("DL*STREAMING FICTICIO", "2026-06-05", 9990)];
+    expect(detect(renamed)[0].status).toBe("ok");
+    const cut = [...before, charge("DLSTREAMING FICTI", "2026-06-05", 9990)];
+    expect(detect(cut)[0].status).toBe("ok");
+    const inDollars = { originalAmount: -9.99, originalCurrency: "USD" };
+    const withOriginal = [...before, charge("STREAMING FICTICIO", "2026-06-05", 9990, inDollars)];
+    expect(detect(withOriginal)[0].status).toBe("ok");
+    const otherPrice = [...before, charge("STREAMING FICTICIO", "2026-06-05", 4990)];
+    expect(detect(otherPrice)[0].status).toBe("missing");
+    const otherShop = [...before, charge("TIENDA SANTIAGO", "2026-06-05", 9990)];
+    expect(detect(otherShop)[0].status).toBe("missing");
+  });
+
+  it("is still claimed when the similar name is a subscription of its own", () => {
+    const rows = [
+      ...monthly("STREAMING FICTICIO MUSICA", [1, 2, 3, 4, 5], 5, 9990),
+      ...monthly("STREAMING FICTICIO", [1, 2, 3, 4, 5, 6], 5, 9990),
+    ];
+
+    expect(detect(rows).map((c) => c.status).sort()).toEqual(["missing", "ok"]);
+  });
+
+  it("ends, not stale, when another source keeps reading the product", () => {
+    const rows = monthly("STREAMING FICTICIO", [1, 2, 3], 5, 9990, { scraped: false });
+
+    expect(detect(rows, { today: "2026-12-18", entered: "2026-03-31" })).toEqual([]);
+    expect(
+      detect(rows, { today: "2026-12-18", scraped: null, entered: "2026-03-31" })[0].status
+    ).toBe("stale");
+  });
+
+  it("stays stale when the other source read none of the missing months", () => {
+    const rows = monthly("STREAMING FICTICIO", [1, 2, 3], 5, 9990);
+    const coverage = new Map([
+      [
+        "card",
+        {
+          scraped: [{ from: "2025-01-01", to: "2026-03-20" }],
+          entered: [{ from: "2026-11-20", to: "2026-11-20" }],
+        },
+      ],
+    ]);
+
+    expect(detectRecurringCharges(rows, { today: "2026-12-18", coverage })[0].status).toBe("stale");
   });
 
   it("leaves the list when only unrelated purchases follow", () => {
