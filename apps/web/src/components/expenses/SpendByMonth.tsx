@@ -35,7 +35,9 @@ import { SpendBreakdownNote } from "@/components/charts/spend-breakdown";
 import { RubroCoverageNote } from "@/components/charts/spend-dimension";
 import { useCategorySpend } from "@/components/charts/use-category-spend";
 import {
+  REFUNDED_MESSAGE,
   categoryDetailHref,
+  isNetOfRefunds,
   monthWindow,
   rubroCoverageOfGroups,
   rubroDetailHref,
@@ -201,7 +203,9 @@ export function SpendByMonth({
             <Loading />
           ) : matrix.rows.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Sin gastos en los últimos {range} meses.
+              {shownGroups.some(isNetOfRefunds)
+                ? REFUNDED_MESSAGE
+                : `Sin gastos en los últimos ${range} meses.`}
             </p>
           ) : (
             <Table>

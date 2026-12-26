@@ -1028,8 +1028,8 @@ function PeriodTotals({
       )}
       {data && unassigned && data.income > 0 && (
         <p className="text-xs text-muted-foreground">
-          En «Sin {unassigned}», los totales de las tablas y los gráficos son brutos: no
-          descuentan estos ingresos.
+          Fuera de los paneles de detalle, el gasto «Sin {unassigned}» es bruto: no
+          descuenta estos ingresos.
         </p>
       )}
     </div>

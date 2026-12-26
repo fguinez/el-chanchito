@@ -82,9 +82,10 @@ describe("spendBreakdown", () => {
   });
 
   it("has nothing to explain without refunds, float noise aside", () => {
-    const cents = Array.from({ length: 10 }, (_, i) => row(i % 2 ? "food" : "fun", -0.1));
+    const cents = [row("food", -0.1), row("fun", -0.2), row("salary", -0.3)];
     const summary = summarizeSpend(cents, info);
 
+    expect(summary.expenses).toBeGreaterThan(summary.total);
     expect(isNetOfRefunds(summary)).toBe(false);
     expect(spendBreakdown([summary]).refunds).toBeCloseTo(0);
   });

@@ -260,6 +260,17 @@ describe("a refund in a later month", () => {
   });
 });
 
+describe("the month tabs", () => {
+  it("tell expenses that were all refunded from no expenses", async () => {
+    rows = [row(FOOD, -40_000), row(FOOD, 40_000)];
+    render(<SpendByMonth />);
+
+    // The bars and the table.
+    expect(await screen.findAllByText(/^Las devoluciones cubren todos los gastos/)).toHaveLength(2);
+    expect(screen.queryByText(/^Sin gastos/)).toBeNull();
+  });
+});
+
 describe("Inicio", () => {
   it("breaks its month down too", async () => {
     render(<CategoryTrendsCard />);
@@ -270,7 +281,7 @@ describe("Inicio", () => {
 
 describe("the panel", () => {
   const NOTE =
-    "En «Sin categoría», los totales de las tablas y los gráficos son brutos: no descuentan estos ingresos.";
+    "Fuera de los paneles de detalle, el gasto «Sin categoría» es bruto: no descuenta estos ingresos.";
 
   it("says that Sin categoría is gross elsewhere", async () => {
     nav.query = "category=none&period=3m";
