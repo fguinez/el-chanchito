@@ -295,21 +295,22 @@ export function WealthChangesCard({
   const loading =
     !!from && (result?.period.from !== from || result.period.to !== to);
   const dates = draft ?? { from: from ?? "", to: to ?? "" };
-  const error =
-    formError?.message ??
-    (!loading && result && "error" in result ? result.error : null);
-  const badField =
-    formError !== null
-      ? formError.field
-      : !loading && result && "field" in result
-        ? result.field
-        : null;
+  // Editing a date hides the error about the previous ones.
+  const failure = !loading && !draft && result && "error" in result ? result : null;
+  const error = formError?.message ?? failure?.error ?? null;
+  const badField = (formError ?? failure)?.field ?? null;
+
+  // A failed answer is dropped, so asking for the same dates shows "Cargando…".
+  const ask = () => {
+    setResult((shown) => (shown && "error" in shown ? null : shown));
+    setAttempt((n) => n + 1);
+  };
 
   const choosePreset = (label: string) => {
     setChoice(label);
     setDraft(null);
     setFormError(null);
-    setAttempt((n) => n + 1);
+    ask();
   };
 
   const applyDates = (event: FormEvent) => {
@@ -328,7 +329,7 @@ export function WealthChangesCard({
       setFormError(null);
       setChoice(dates);
       setDraft(null);
-      setAttempt((n) => n + 1);
+      ask();
     }
   };
 

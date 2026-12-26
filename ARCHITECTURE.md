@@ -1391,9 +1391,10 @@ without a point reads the latest one before it.
   amount, which a later deposit would hide. A stock is not split when units and
   money do not move together, or when the price paid is over 10% outside the
   share prices observed around it (shares transferred, a merger). Two limits: a
-  transfer small enough to stay within that 10% counts as a return, and so does
-  a deposit the institution adds to the value before adding it to `deposited`,
-  with a `profit` to match, until it catches up.
+  transfer small enough to stay within that 10% counts as a return, and an
+  institution that does not update the value and `deposited` together, but
+  reports a matching `profit`, turns a deposit into a return or a loss in a
+  period that starts or ends between the two updates.
 - **Closed and stale:** snapshots are only stored on change, so
   `products.balance_as_of` tells a balance that stopped being read
   (`lastCheckedOn`) from one that did not move. It only holds the last check, so

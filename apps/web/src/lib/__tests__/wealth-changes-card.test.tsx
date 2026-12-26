@@ -137,6 +137,10 @@ describe("WealthChangesCard", () => {
     expect(from.getAttribute("aria-invalid")).toBe("true");
     expect(from.getAttribute("aria-describedby")).toBe(reason.id);
     expect(screen.queryByRole("list")).toBeNull();
+
+    fireEvent.change(from, { target: { value: "2026-01-10" } });
+    expect(screen.getByRole("alert").textContent).toBe("");
+    expect(from.getAttribute("aria-invalid")).toBeNull();
   });
 
   it.each([
@@ -167,6 +171,8 @@ describe("WealthChangesCard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "1 mes" }));
 
+    expect(screen.getByRole("alert").textContent).toBe("");
+    expect(screen.getByRole("status").textContent).toBe("Cargando…");
     await screen.findByRole("list", { name: "Cambios de registro" });
     expect(screen.getByRole("alert").textContent).toBe("");
   });

@@ -419,7 +419,12 @@ function compareDays(
       const contributedClp =
         contributed === null ? null : toClp(after.currency, contributed, rates);
       if (contributedClp !== null) {
-        const contributions = Math.round(contributedClp);
+        const returned =
+          Number(after.balance) - Number(before.balance) - contributed!;
+        // `change` may be rounded the other way: with nothing returned, that
+        // peso is not a return.
+        const contributions =
+          Math.abs(returned) < 0.005 ? change : Math.round(contributedClp);
         const returns = change - contributions;
         // A deposit and a loss that cancel out are still worth telling.
         if (contributions !== 0 || returns !== 0) {

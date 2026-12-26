@@ -397,6 +397,23 @@ describe("contributions and returns", () => {
     });
   });
 
+  it("never turns a rounded peso of a USD purchase into a return", () => {
+    const bought = (productId: string) =>
+      [stock(at(1), 10, 10, 10), stock(at(20), 11, 11, 11)].map((row) => ({
+        ...row,
+        productId,
+      }));
+    const changes = changesOf([...bought("a"), ...bought("b")], {
+      rates: { ...book, provider: { CLP: 1, USD: 987.6543 } },
+    });
+
+    // 987,65 each and 1.975 together: one of the rows rounds down.
+    expect(changes.rows.map((row) => row.split)).toEqual([
+      { contributions: 988, returns: 0 },
+      { contributions: 987, returns: 0 },
+    ]);
+  });
+
   it("reads a sold stock's proceeds as a withdrawal", () => {
     const changes = changesOf([stock(at(1), 100, 80, 1), stock(at(20), 0, -25, 0)]);
 
