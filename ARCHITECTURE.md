@@ -2225,13 +2225,14 @@ series colors, nor pairs that only a component makes. Besides the tokens, it:
   variant. Any other shade from 600 up needs one. A solid fill that must
   keep its exact color, such as a chart's legend, uses the hex value.
 - restyles the text of recharts' legend and default tooltip, plus its axes, grid
-  and tooltip box in dark, so a chart needs no theme code of its own. A series color needs 3:1 against
-  both backgrounds.
+  and tooltip box in dark, so a chart needs no theme code of its own. A series
+  color needs 3:1 against both backgrounds.
 
-Fading text with `opacity` breaks that contrast in light, where the grays have no
-margin left. An inactive row or card uses `text-muted-foreground`, plus
-`grayscale` where it holds other colors. Only passing states, such as a list that
-is reloading, still fade.
+Fading gray text with `opacity` breaks that contrast in light, where the grays
+have no margin left. An inactive or resolved row or card uses
+`text-muted-foreground`. An inactive one also puts `grayscale` on its text and
+badges; a monitor's small chart keeps its colors. Gray text fades only in passing
+states, such as a list that is reloading.
 
 ## Testing and CI
 
