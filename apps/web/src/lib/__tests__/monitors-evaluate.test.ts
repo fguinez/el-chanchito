@@ -735,15 +735,16 @@ describe("variaciones: thresholdShift and adjustmentOnDate", () => {
     });
 
     it.each([
-      ["not in the transaction's month", "2026-08-01", new Date(2026, 6, 31), 0],
-      ["from the first day of its month", "2026-08-01", new Date(2026, 7, 1), -999999],
-      ["until the end of its month", "2026-08-01", new Date(2026, 7, 31), -999999],
-      ["not after its month", "2026-08-01", new Date(2026, 8, 1), 0],
-      ["on an earlier month too", "2026-06-01", new Date(2026, 5, 1), -999999],
-      ["from its date when the month is its own", "2026-07-01", new Date(2026, 6, 29), 0],
-    ])("with its own month: %s", (_label, effectiveMonth, date, expected) => {
-      const moved = [txn(CHECKING_ID, "2026-07-30", -999999, { effectiveMonth })];
-      expect(adjustmentOnDate(moved, expr, null, ctx({ date }))).toEqual({
+      ["not before its transaction", "2026-08-15", new Date(2026, 6, 29), 0],
+      ["from its transaction's date", "2026-08-15", new Date(2026, 6, 30), -999999],
+      ["across the month change", "2026-08-15", new Date(2026, 7, 1), -999999],
+      ["on its last day", "2026-08-15", new Date(2026, 7, 15, 23, 30), -999999],
+      ["not after it", "2026-08-15", new Date(2026, 7, 16), 0],
+      ["not past an end within its own month", "2026-07-30", new Date(2026, 6, 31), 0],
+      ["never when it ends before it starts", "2026-07-10", new Date(2026, 6, 30), 0],
+    ])("with an end date: %s", (_label, endDate, date, expected) => {
+      const ranged = [txn(CHECKING_ID, "2026-07-30", -999999, { endDate })];
+      expect(adjustmentOnDate(ranged, expr, null, ctx({ date }))).toEqual({
         ok: true,
         value: expected,
       });

@@ -119,7 +119,7 @@ async function selectAdjustments(
       updatedAt: monitorAdjustments.updatedAt,
       productId: transactions.productId,
       transactionDate: transactions.transactionDate,
-      effectiveMonth: monitorAdjustments.effectiveMonth,
+      endDate: monitorAdjustments.endDate,
       amount: transactions.amount,
       // Resolved like every transaction list (custom > alias > scraped); the
       // card's search matches the scraped text too.

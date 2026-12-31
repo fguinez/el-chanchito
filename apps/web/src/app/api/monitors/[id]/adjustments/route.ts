@@ -9,12 +9,17 @@ import {
 } from "@/lib/monitors/catalog";
 import { UUID_RE } from "@/lib/monitors/validate";
 import {
+  END_BEFORE_START,
   isForeignKeyViolation,
   isUniqueViolation,
   parseMonthParam,
 } from "@/lib/monitors/adjustments";
-import { getAdjustmentDay } from "@/lib/monitors/dates";
-import { monitorProductIds, withEffects } from "@/lib/monitors/effects";
+import { getAdjustmentEnd } from "@/lib/monitors/dates";
+import {
+  buildAdjustmentTotals,
+  monitorProductIds,
+  withEffects,
+} from "@/lib/monitors/effects";
 import { createMonitorAdjustmentSchema } from "@/lib/api/schemas";
 import { failureBody, parseJsonBody } from "@/lib/api/validation";
 
@@ -25,8 +30,10 @@ type Context = { params: Promise<{ id: string }> };
  * GET /api/monitors/[id]/adjustments: the monitor's variaciones (linked
  * transactions), oldest transaction day first, each with its transaction's
  * display description, date, amount and product, a `deleted` flag for a
- * soft-deleted transaction, and its current `effect` and `monthToDateEffect`
- * on the alert threshold (monitor currency). `?month=YYYY-MM` keeps one month.
+ * soft-deleted transaction, and its current `effect` on the alert
+ * threshold (monitor currency). `totals` lists what that threshold carries, one
+ * entry per day it changes. `?month=YYYY-MM` keeps the variaciones that cover
+ * part of that month (or are dated in it); `totals` always covers them all.
  */
 export async function GET(request: NextRequest, { params }: Context) {
   try {
@@ -58,20 +65,24 @@ export async function GET(request: NextRequest, { params }: Context) {
       getRateBook(),
       loadMonitorAdjustments(id),
     ]);
-    const adjustments = withEffects(rows, monitor, {
+    const ctx = {
       date: new Date(),
       products: catalog.byId,
       rates,
       currency: monitor.currency,
-    });
+    };
+    const adjustments = withEffects(rows, monitor, ctx);
     const selected = month.value;
     return NextResponse.json({
       adjustments:
         selected == null
           ? adjustments
-          : adjustments.filter((a) =>
-              getAdjustmentDay(a).startsWith(`${selected}-`)
-            ),
+          : adjustments.filter((a) => {
+              const start = a.transactionDate.slice(0, 7);
+              const end = getAdjustmentEnd(a).slice(0, 7);
+              return start === selected || (start < selected && selected <= end);
+            }),
+      totals: buildAdjustmentTotals(rows, monitor, ctx),
     });
   } catch (error) {
     console.error("GET /api/monitors/[id]/adjustments failed:", error);
@@ -81,9 +92,9 @@ export async function GET(request: NextRequest, { params }: Context) {
 
 /**
  * POST /api/monitors/[id]/adjustments: ignore a transaction for this monitor,
- * from `{ transactionId, effectiveMonth? }` (a YYYY-MM-DD day of the month to
- * apply it to, instead of the transaction's own). 400 `{ error, field, issues }` when the
- * transaction does not exist, was deleted, or belongs to a product neither
+ * from `{ transactionId, endDate? }` (the last day to ignore it, instead of its
+ * month's). 400 `{ error, field, issues }` when it ends before its transaction,
+ * or the transaction does not exist, was deleted, or belongs to a product neither
  * the left expression nor any threshold references; 409 when it is already
  * linked; 404 if the monitor is gone. 201 with the stored link.
  */
@@ -95,7 +106,7 @@ export async function POST(request: NextRequest, { params }: Context) {
     }
     const parsed = await parseJsonBody(request, createMonitorAdjustmentSchema);
     if (!parsed.ok) return parsed.response;
-    const { transactionId, effectiveMonth } = parsed.data;
+    const { transactionId, endDate } = parsed.data;
 
     const [monitor] = await db
       .select({ expression: monitors.expression, thresholds: monitors.thresholds })
@@ -108,6 +119,7 @@ export async function POST(request: NextRequest, { params }: Context) {
     const [txn] = await db
       .select({
         productId: transactions.productId,
+        transactionDate: transactions.transactionDate,
         deletedAt: transactions.deletedAt,
       })
       .from(transactions)
@@ -130,10 +142,13 @@ export async function POST(request: NextRequest, { params }: Context) {
         { status: 400 }
       );
     }
+    if (endDate != null && endDate < txn.transactionDate) {
+      return NextResponse.json(failureBody(END_BEFORE_START), { status: 400 });
+    }
 
     const [created] = await db
       .insert(monitorAdjustments)
-      .values({ monitorId: id, transactionId, effectiveMonth })
+      .values({ monitorId: id, transactionId, endDate })
       .returning();
     return NextResponse.json(created, { status: 201 });
   } catch (error) {

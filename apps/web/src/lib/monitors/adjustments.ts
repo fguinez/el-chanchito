@@ -7,7 +7,12 @@
 // adjustmentOnDate) and undo.ts.
 
 import { matchesTransactionSearch } from "@/lib/transaction-search";
-import { getAdjustmentDay } from "./dates";
+import {
+  getAdjustmentEnd,
+  getMonthEnd,
+  getNextDay,
+  type AdjustmentRange,
+} from "./dates";
 import type { MonitorAdjustment } from "./types";
 import type { ValidationResult } from "./validate";
 
@@ -28,6 +33,12 @@ export function parseMonthParam(
   }
   return { ok: true, value: raw };
 }
+
+/** The 400 for an end date before the transaction's own. */
+export const END_BEFORE_START = {
+  error: "Must not be before the transaction's date",
+  field: "endDate",
+};
 
 /** Whether a failed write broke a foreign key (Postgres 23503), e.g. the
  *  monitor was deleted meanwhile. Drizzle wraps the driver error in `cause`. */
@@ -77,70 +88,79 @@ export type ApiMonitorAdjustment = MonitorAdjustmentRow & {
   /** This variación alone; null when deleted or when the monitor has no
    *  data to compute it. */
   effect: number | null;
-  /** All non-deleted variaciones of the same month dated up to this one's
-   *  day, together: what the alert threshold carries from this day on (null
-   *  as above). */
-  monthToDateEffect: number | null;
 };
 
-type GroupableAdjustment = {
-  transactionDate: string;
-  effectiveMonth?: string | null;
-  deleted: boolean;
-  monthToDateEffect: number | null;
-};
+/** What the alert threshold carries from `day` until the next entry's day
+ *  (see effects.ts buildAdjustmentTotals); null without data. */
+export type AdjustmentTotal = { day: string; total: number | null };
+
+type GroupableAdjustment = AdjustmentRange & { deleted: boolean };
 
 export type AdjustmentDay<A extends GroupableAdjustment> = {
-  /** The day its variaciones start applying (see getAdjustmentDay). */
   day: string;
-  /** That day's variaciones, in the order given. */
+  /** The variaciones that start applying that day (on day 1, also the ones
+   *  still in effect from an earlier month), in the order given. */
   entries: A[];
-  /** What the day added to the month's shift; null if it has no data. */
+  /** The ones that no longer apply from that day on. */
+  ended: A[];
+  /** What the day adds to the month's shift, which starts from 0 (so day 1
+   *  includes the ones still in effect); null if it has no data. */
   dayTotal: number | null;
-  /** The month's shift through this day: what every threshold carries from
-   *  this day until the next variación day (see adjustmentOnDate). */
+  /** What the alert threshold carries from this day until the next one
+   *  listed. */
   runningTotal: number | null;
 };
 
-/** One month's (YYYY-MM) variaciones grouped per starting day, oldest day
- *  first; totals come from the server's monthToDateEffect. A day with only
- *  deleted transactions carries the previous day's total. */
+/** One month's (YYYY-MM) variaciones grouped per day they start or stop
+ *  applying, oldest day first, with the server's `totals`. One that covers
+ *  several months is listed in each. */
 export function groupAdjustmentsByDay<A extends GroupableAdjustment>(
   adjustments: readonly A[],
+  totals: readonly AdjustmentTotal[],
   month: string
 ): AdjustmentDay<A>[] {
-  const byDay = new Map<string, A[]>();
+  const first = `${month}-01`;
+  const last = getMonthEnd(first);
+  const byDay = new Map<string, { entries: A[]; ended: A[] }>();
+  const dayOf = (day: string) => {
+    const group = byDay.get(day) ?? { entries: [], ended: [] };
+    byDay.set(day, group);
+    return group;
+  };
   for (const adjustment of adjustments) {
-    const day = getAdjustmentDay(adjustment);
-    if (!day.startsWith(`${month}-`)) continue;
-    const entries = byDay.get(day) ?? [];
-    entries.push(adjustment);
-    byDay.set(day, entries);
+    const start = adjustment.transactionDate;
+    const end = getAdjustmentEnd(adjustment);
+    if (start > last || (start < first && end < first)) continue;
+    dayOf(start < first ? first : start).entries.push(adjustment);
+    if (!adjustment.deleted && start <= end && end < last) {
+      dayOf(getNextDay(end)).ended.push(adjustment);
+    }
   }
 
+  const totalOn = (day: string) => {
+    const step = totals.findLast((t) => t.day <= day);
+    return step ? step.total : 0;
+  };
   let previous: number | null = 0;
   return [...byDay.keys()].sort().map((day) => {
-    const entries = byDay.get(day)!;
-    const live = entries.find((a) => !a.deleted);
-    const runningTotal = live ? live.monthToDateEffect : previous;
+    const runningTotal = totalOn(day);
     const dayTotal =
       runningTotal == null || previous == null
         ? null
         : Number((runningTotal - previous).toFixed(8)) || 0;
     previous = runningTotal;
-    return { day, entries, dayTotal, runningTotal };
+    return { day, ...byDay.get(day)!, dayTotal, runningTotal };
   });
 }
 
 /** The variaciones a search keeps (see lib/transaction-search: each word in
- *  the display or the raw description), grouped by month (YYYY-MM), newest
- *  month first. Each month lists its entries in the month view's order
- *  (groupAdjustmentsByDay: oldest day first, a day's entries in the order
- *  given), so turning the search on or off never reorders a month's rows. */
+ *  the display or the raw description), grouped by their transaction's month
+ *  (YYYY-MM), newest month first. Each month lists its entries in the month
+ *  view's order (groupAdjustmentsByDay: oldest day first, a day's entries in
+ *  the order given). */
 export function searchAdjustmentsByMonth<
   A extends {
     transactionDate: string;
-    effectiveMonth?: string | null;
     description: string;
     rawDescription: string;
   },
@@ -156,7 +176,7 @@ export function searchAdjustmentsByMonth<
     ) {
       continue;
     }
-    const month = getAdjustmentDay(adjustment).slice(0, 7);
+    const month = adjustment.transactionDate.slice(0, 7);
     const entries = byMonth.get(month) ?? [];
     entries.push(adjustment);
     byMonth.set(month, entries);
@@ -169,9 +189,12 @@ export function searchAdjustmentsByMonth<
       // A stable sort: same-day entries keep the order given.
       entries: byMonth
         .get(month)!
-        .sort((a, b) => {
-          const [dayA, dayB] = [getAdjustmentDay(a), getAdjustmentDay(b)];
-          return dayA < dayB ? -1 : dayA > dayB ? 1 : 0;
-        }),
+        .sort((a, b) =>
+          a.transactionDate < b.transactionDate
+            ? -1
+            : a.transactionDate > b.transactionDate
+              ? 1
+              : 0
+        ),
     }));
 }

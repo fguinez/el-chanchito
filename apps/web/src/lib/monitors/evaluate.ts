@@ -11,7 +11,7 @@ import {
   type ProductMetrics,
 } from "@chanchito/product-model";
 import { ratesFor, type RateBook } from "@/lib/rates";
-import { formatLocalDate, getAdjustmentDay } from "./dates";
+import { formatLocalDate, isAdjustmentInRange } from "./dates";
 import { undoDeltas, type UndoDeltas } from "./undo";
 import {
   ExprError,
@@ -70,8 +70,7 @@ function daysInMonth(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
 }
 
-/** The variaciones in effect on `date`: they start (see
- *  getAdjustmentDay) in the same local calendar month, on or before that day,
+/** The variaciones in effect on `date` (a local day): their range covers it
  *  and their transaction is not deleted. */
 export function adjustmentsInEffect(
   adjustments: readonly MonitorAdjustment[] | undefined,
@@ -79,11 +78,7 @@ export function adjustmentsInEffect(
 ): MonitorAdjustment[] {
   if (adjustments == null || adjustments.length === 0) return [];
   const day = formatLocalDate(date);
-  const month = day.slice(0, 7);
-  return adjustments.filter((a) => {
-    const start = getAdjustmentDay(a);
-    return !a.deleted && start.slice(0, 7) === month && start <= day;
-  });
+  return adjustments.filter((a) => !a.deleted && isAdjustmentInRange(a, day));
 }
 
 /** A threshold shift: its value, or why it cannot be computed. `reason` is

@@ -148,6 +148,7 @@ const MONITOR = {
   },
   history: [],
   adjustments: [],
+  adjustmentTotals: [],
   references: [],
 };
 const TRANSACTION_DETAIL = {
@@ -786,9 +787,10 @@ it("says a monitor shown as a figure could not be updated", async () => {
         deleted: false,
         affects: true,
         effect: -1235,
-        monthToDateEffect: -1235,
+        endDate: null,
       },
     ],
+    adjustmentTotals: [],
   };
   try {
     render(<MonitorDetailPage />);

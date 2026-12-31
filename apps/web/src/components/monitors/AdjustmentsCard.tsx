@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   Card,
   CardAction,
@@ -31,15 +31,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadError } from "@/components/ui/load-error";
 import { SearchInput } from "@/components/ui/search-input";
-import { Switch } from "@/components/ui/switch";
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
 import { useSelectedTransaction } from "@/components/transactions/use-selected-transaction";
 import {
   groupAdjustmentsByDay,
   searchAdjustmentsByMonth,
+  type AdjustmentTotal,
 } from "@/lib/monitors/adjustments";
-import { formatLocalDate, getAdjustmentDay } from "@/lib/monitors/dates";
+import { formatLocalDate, getAdjustmentEnd } from "@/lib/monitors/dates";
 import { getJson } from "@/lib/api-json";
 import { cn, formatAmount, formatPlainDateEs } from "@/lib/utils";
 import { descriptionTitle, searchTokens } from "@/lib/transaction-search";
@@ -48,12 +48,14 @@ import {
   type AdjustmentCandidate,
   type ApiAdjustment,
 } from "@/components/monitors/shared";
-
-/** YYYY-MM of `month` shifted by `delta` months. */
-function shiftMonth(month: string, delta: number): string {
-  const [year, monthNumber] = month.split("-").map(Number);
-  return formatLocalDate(new Date(year, monthNumber - 1 + delta, 1)).slice(0, 7);
-}
+import {
+  AdjustmentEndField,
+  EditAdjustmentEndDialog,
+  END_DATE_ERROR,
+  shiftMonth,
+  toEndDate,
+  type EndChoice,
+} from "@/components/monitors/AdjustmentEnd";
 
 /** "septiembre de 2026" for "2026-09". */
 function monthLabel(month: string): string {
@@ -67,16 +69,13 @@ function monthLabel(month: string): string {
 /** Previous/next month arrows around the month's name. */
 function MonthNav({
   month,
-  label,
   onChange,
 }: {
   month: string;
-  /** Names the group when a view has more than one. */
-  label?: string;
   onChange: (month: string) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex items-center gap-1">
+    <div className="flex items-center gap-1">
       <Button
         variant="ghost"
         size="icon-sm"
@@ -113,6 +112,7 @@ async function linkError(res: Response): Promise<string> {
   if (res.status === 404) return "El monitor ya no existe.";
   if (res.status === 409) return "Esa transacción ya es una variación.";
   const data = await res.json().catch(() => null);
+  if (data?.field === "endDate") return END_DATE_ERROR;
   return data?.field === "transactionId"
     ? "Esa transacción ya no está disponible para este monitor."
     : "No se pudo agregar la variación.";
@@ -143,8 +143,8 @@ function AddAdjustmentDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(initialMonth);
-  // The month to apply it to (YYYY-MM); null = the transaction's own.
-  const [effectiveMonth, setEffectiveMonth] = useState<string | null>(null);
+  // Relative choices follow the month shown, which is the transaction's.
+  const [end, setEnd] = useState<EndChoice>({ kind: "month" });
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [state, setState] = useState<CandidatesState>({ status: "loading" });
@@ -193,7 +193,7 @@ function AddAdjustmentDialog({
     setOpen(next);
     if (next) {
       setMonth(initialMonth);
-      setEffectiveMonth(null);
+      setEnd({ kind: "month" });
       setSearch("");
       setQuery("");
       setError(null);
@@ -210,7 +210,7 @@ function AddAdjustmentDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           transactionId: candidate.id,
-          effectiveMonth: effectiveMonth && `${effectiveMonth}-01`,
+          endDate: toEndDate(end, month),
         }),
       });
       if (!res.ok) {
@@ -219,7 +219,7 @@ function AddAdjustmentDialog({
         return;
       }
       setOpen(false);
-      onAdded(effectiveMonth ?? candidate.transactionDate.slice(0, 7));
+      onAdded(candidate.transactionDate.slice(0, 7));
     } catch {
       setError("No se pudo agregar la variación.");
     } finally {
@@ -263,28 +263,13 @@ function AddAdjustmentDialog({
             month={month}
             onChange={(next) => {
               setMonth(next);
+              // A typed date was for the month left behind.
+              if (end.kind === "date") setEnd({ kind: "month" });
               setState({ status: "loading" });
             }}
           />
         </div>
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={effectiveMonth != null}
-              onCheckedChange={(checked) =>
-                setEffectiveMonth(checked ? shiftMonth(month, 1) : null)
-              }
-            />
-            Aplicar en otro mes
-          </label>
-          {effectiveMonth != null && (
-            <MonthNav
-              label="Mes en que aplica"
-              month={effectiveMonth}
-              onChange={setEffectiveMonth}
-            />
-          )}
-        </div>
+        <AdjustmentEndField choice={end} month={month} onChange={setEnd} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div
           className={cn(
@@ -424,9 +409,10 @@ function AdjustmentTransaction({
         institutionName={adjustment.institutionName}
         productName={adjustment.productName}
       />
-      {getAdjustmentDay(adjustment) !== adjustment.transactionDate && (
+      {adjustment.endDate != null && (
         <div className="mt-0.5 text-xs text-muted-foreground">
-          Transacción del {formatPlainDateEs(adjustment.transactionDate)}
+          Del {formatPlainDateEs(adjustment.transactionDate)} al{" "}
+          {formatPlainDateEs(adjustment.endDate)}
         </div>
       )}
     </>
@@ -441,7 +427,10 @@ function AdjustmentEffect({
   adjustment: ApiAdjustment;
   currency: string;
 }) {
-  if (adjustment.deleted) {
+  if (
+    adjustment.deleted ||
+    getAdjustmentEnd(adjustment) < adjustment.transactionDate
+  ) {
     return <span className="text-muted-foreground">no aplica</span>;
   }
   if (!adjustment.affects) {
@@ -456,9 +445,9 @@ function AdjustmentEffect({
 
 /**
  * The monitor's variaciones for one month: transactions it ignores. Each one
- * shifts every threshold, from its day to the end of the month, by what
- * undoing it changes in the expression (its "efecto"); same-day entries show
- * their combined total. A search lists the matching ones of every month
+ * shifts every threshold, from its day to its end date, by what undoing it
+ * changes in the expression (its "efecto"); same-day entries show their
+ * combined total, and one that ends mid-month gets a row the day after. A search lists the matching ones of every month
  * instead, without the day and month totals (they add up the whole month).
  * `onChanged` runs after each write so the page refetches the evaluation, the
  * chart and this list; `refreshing` is true while that refetch is in flight.
@@ -467,12 +456,15 @@ export function AdjustmentsCard({
   monitorId,
   currency,
   adjustments,
+  totals,
   refreshing,
   onChanged,
 }: {
   monitorId: string;
   currency: string;
   adjustments: ApiAdjustment[];
+  /** What the alert threshold carries, one entry per day it changes. */
+  totals: AdjustmentTotal[];
   refreshing: boolean;
   onChanged: () => void;
 }) {
@@ -480,12 +472,13 @@ export function AdjustmentsCard({
   const [month, setMonth] = useState(today.slice(0, 7));
   const [rowError, setRowError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<ApiAdjustment | null>(null);
   const { selectedTxnId, selectTransaction } = useSelectedTransaction();
   const [search, setSearch] = useState("");
   const tokens = useMemo(() => searchTokens(search), [search]);
   const searching = tokens.length > 0;
 
-  const days = groupAdjustmentsByDay(adjustments, month);
+  const days = groupAdjustmentsByDay(adjustments, totals, month);
   const busy = deletingId != null || refreshing;
   const monthTotal = days.length > 0 ? days[days.length - 1].runningTotal : 0;
   const results = searching ? searchAdjustmentsByMonth(adjustments, tokens) : [];
@@ -508,8 +501,19 @@ export function AdjustmentsCard({
     }
   }
 
-  const removeButton = (adjustment: ApiAdjustment) => (
+  const rowActions = (adjustment: ApiAdjustment) => (
     <div className="flex justify-end text-muted-foreground">
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`Cambiar término de la variación del ${formatPlainDateEs(
+          adjustment.transactionDate
+        )} (${adjustment.description})`}
+        disabled={busy}
+        onClick={() => setEditing(adjustment)}
+      >
+        <Pencil />
+      </Button>
       <Button
         variant="ghost"
         size="icon-xs"
@@ -531,11 +535,9 @@ export function AdjustmentsCard({
         <CardTitle>Variaciones</CardTitle>
         <CardDescription>
           Transacciones que este monitor ignora, como un gasto reembolsado o
-          una compra puntual. Desde su fecha (o desde el día 1, si eliges
-          otro mes) hasta fin de mes, cada umbral se
-          corre para que la comparación quede como si la transacción no
-          hubiera ocurrido (al tipo de cambio de hoy); el mes siguiente parte
-          sin variaciones. El efecto y los totales son los del umbral de
+          una compra puntual. Desde su fecha hasta su término (fin de mes, si
+          no eliges otro), cada umbral se corre para que la comparación quede como si la transacción no
+          hubiera ocurrido (al tipo de cambio de hoy). El efecto y los totales son los del umbral de
           alerta.
         </CardDescription>
         {/* A search covers every month: the month picker steps aside. */}
@@ -578,8 +580,7 @@ export function AdjustmentsCard({
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
-                Coincidencias de todos los meses. Los totales del día y del mes
-                se ven sin búsqueda.
+                Coincidencias de todos los meses. Los totales se ven sin búsqueda.
               </p>
               <Table>
                 <TableHeader>
@@ -588,7 +589,7 @@ export function AdjustmentsCard({
                     <TableHead>Transacción</TableHead>
                     <TableHead className="text-right">Monto</TableHead>
                     <TableHead className="text-right">Efecto en el umbral</TableHead>
-                    <TableHead className="w-12"></TableHead>
+                    <TableHead className="w-16"></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -605,7 +606,7 @@ export function AdjustmentsCard({
                       {group.entries.map((adjustment) => (
                         <TableRow key={adjustment.id}>
                           <TableCell>
-                            {formatPlainDateEs(getAdjustmentDay(adjustment))}
+                            {formatPlainDateEs(adjustment.transactionDate)}
                           </TableCell>
                           <TableCell className="whitespace-normal">
                             <AdjustmentTransaction
@@ -625,7 +626,7 @@ export function AdjustmentsCard({
                               currency={currency}
                             />
                           </TableCell>
-                          <TableCell>{removeButton(adjustment)}</TableCell>
+                          <TableCell>{rowActions(adjustment)}</TableCell>
                         </TableRow>
                       ))}
                     </Fragment>
@@ -650,41 +651,55 @@ export function AdjustmentsCard({
                   <TableHead className="text-right">Efecto en el umbral</TableHead>
                   <TableHead className="text-right">Total del día</TableHead>
                   <TableHead className="text-right">Acumulado</TableHead>
-                  <TableHead className="w-12"></TableHead>
+                  <TableHead className="w-16"></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {days.map((day) => (
                   <Fragment key={day.day}>
-                    {day.entries.map((adjustment, index) => {
-                      const span = day.entries.length;
+                    {[
+                      ...day.entries.map((adjustment) => ({ adjustment, ended: false })),
+                      ...day.ended.map((adjustment) => ({ adjustment, ended: true })),
+                    ].map(({ adjustment, ended }, index, rows) => {
+                      const span = rows.length;
                       // Shared day cells sit at the top of a multi-entry day.
                       const spanAlign = span > 1 ? "align-top" : "";
                       return (
-                        <TableRow key={adjustment.id}>
+                        <TableRow key={`${adjustment.id}-${ended}`}>
                           {index === 0 && (
                             <TableCell rowSpan={span} className={spanAlign}>
                               {formatPlainDateEs(day.day)}
                             </TableCell>
                           )}
-                          <TableCell className="whitespace-normal">
-                            <AdjustmentTransaction
-                              adjustment={adjustment}
-                              onOpen={selectTransaction}
-                            />
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {formatAmount(
-                              adjustment.productCurrency,
-                              adjustment.amount
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            <AdjustmentEffect
-                              adjustment={adjustment}
-                              currency={currency}
-                            />
-                          </TableCell>
+                          {ended ? (
+                            <TableCell
+                              colSpan={3}
+                              className="whitespace-normal text-muted-foreground"
+                            >
+                              Deja de aplicar: {adjustment.description}
+                            </TableCell>
+                          ) : (
+                            <>
+                              <TableCell className="whitespace-normal">
+                                <AdjustmentTransaction
+                                  adjustment={adjustment}
+                                  onOpen={selectTransaction}
+                                />
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {formatAmount(
+                                  adjustment.productCurrency,
+                                  adjustment.amount
+                                )}
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                <AdjustmentEffect
+                                  adjustment={adjustment}
+                                  currency={currency}
+                                />
+                              </TableCell>
+                            </>
+                          )}
                           {index === 0 && (
                             <>
                               <TableCell
@@ -704,7 +719,7 @@ export function AdjustmentsCard({
                               </TableCell>
                             </>
                           )}
-                          <TableCell>{removeButton(adjustment)}</TableCell>
+                          <TableCell>{!ended && rowActions(adjustment)}</TableCell>
                         </TableRow>
                       );
                     })}
@@ -714,7 +729,7 @@ export function AdjustmentsCard({
             </Table>
             {rowError && <p role="alert" className="text-sm text-destructive">{rowError}</p>}
             <p className="text-sm text-muted-foreground">
-              Total del mes:{" "}
+              Total a fin de mes:{" "}
               <span className="font-medium tabular-nums text-foreground">
                 <Shift currency={currency} value={monthTotal} />
               </span>
@@ -722,6 +737,17 @@ export function AdjustmentsCard({
           </>
         )}
       </CardContent>
+      {editing && (
+        <EditAdjustmentEndDialog
+          key={editing.id}
+          adjustment={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            onChanged();
+          }}
+        />
+      )}
       <TransactionDetailSheet
         transactionId={selectedTxnId}
         onClose={() => selectTransaction(null)}

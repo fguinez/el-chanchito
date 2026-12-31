@@ -12,6 +12,9 @@ const fake = createFakeDb();
 vi.mock("@/lib/db", () => ({ db: fake.db }));
 
 const { POST } = await import("@/app/api/monitors/[id]/adjustments/route");
+const { PATCH } = await import(
+  "@/app/api/monitors/[id]/adjustments/[adjustmentId]/route"
+);
 const { GET: candidatesGET } = await import(
   "@/app/api/monitors/[id]/adjustments/candidates/route"
 );
@@ -20,6 +23,7 @@ const MONITOR_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CHECKING_ID = "11111111-1111-4111-8111-111111111111";
 const CARD_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_ID = "33333333-3333-4333-8333-333333333333";
+const ADJUSTMENT_ID = "88888888-8888-4888-8888-888888888888";
 const TXN_ID = "44444444-4444-4444-8444-444444444444";
 const TXN_2_ID = "55555555-5555-4555-8555-555555555555";
 const TXN_3_ID = "66666666-6666-4666-8666-666666666666";
@@ -28,7 +32,9 @@ interface World {
   monitor: { expression: string; thresholds: { severity: string; expression: string }[] } | null;
   /** The monitor vanishes after this many monitor lookups (FK race). */
   monitorLookups?: number;
-  txn: { productId: string; deletedAt: Date | null } | null;
+  txn: { productId: string; transactionDate: string; deletedAt: Date | null } | null;
+  /** The PATCH lookup: the linked transaction's date. */
+  linked: { transactionDate: string } | null;
   candidates: Record<string, unknown>[];
   links: { transactionId: string }[];
   insertError?: Error;
@@ -55,7 +61,12 @@ function respond(query: RecordedQuery): unknown {
     return world.candidates;
   }
   if (query.op === "select" && target === monitorAdjustments) {
+    const selected = query.calls[0].args[0] as Record<string, unknown>;
+    if ("transactionDate" in selected) return world.linked ? [world.linked] : [];
     return world.links;
+  }
+  if (query.op === "update") {
+    return [{ id: ADJUSTMENT_ID, ...(argOf(query, "set") as object) }];
   }
   if (query.op === "insert") {
     if (world.insertError) throw world.insertError;
@@ -120,7 +131,8 @@ beforeEach(() => {
       expression: `@{${CHECKING_ID}:balance} - @{${CARD_ID}:owed}`,
       thresholds: [{ severity: "alert", expression: "1000000" }],
     },
-    txn: { productId: CHECKING_ID, deletedAt: null },
+    txn: { productId: CHECKING_ID, transactionDate: "2026-07-30", deletedAt: null },
+    linked: { transactionDate: "2026-07-30" },
     candidates: [],
     links: [],
   };
@@ -139,19 +151,24 @@ describe("POST /api/monitors/[id]/adjustments", () => {
     });
   });
 
-  it("stores the month to apply it to as its first day", async () => {
-    const response = await post({
-      transactionId: TXN_ID,
-      effectiveMonth: "2026-08-15",
-    });
+  it.each(["2026-07-30", "2026-08-31"])("stores the end date %s", async (endDate) => {
+    const response = await post({ transactionId: TXN_ID, endDate });
 
     expect(response.status).toBe(201);
     const insert = fake.queries.find((q) => q.op === "insert")!;
-    expect(argOf(insert, "values")).toMatchObject({ effectiveMonth: "2026-08-01" });
+    expect(argOf(insert, "values")).toMatchObject({ endDate });
+  });
+
+  it("rejects an end date before the transaction", async () => {
+    const response = await post({ transactionId: TXN_ID, endDate: "2026-07-29" });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ field: "endDate" });
+    expect(fake.queries.some((q) => q.op === "insert")).toBe(false);
   });
 
   it.each([
-    [{ transactionId: TXN_ID, effectiveMonth: "2026-13-01" }, "effectiveMonth"],
+    [{ transactionId: TXN_ID, endDate: "2026-13-01" }, "endDate"],
     [{}, "transactionId"],
     [{ transactionId: "txn-1" }, "transactionId"],
     [{ transactionId: TXN_ID, amount: 1000000 }, null],
@@ -181,7 +198,7 @@ describe("POST /api/monitors/[id]/adjustments", () => {
 
   it.each([
     ["missing", null],
-    ["soft-deleted", { productId: CHECKING_ID, deletedAt: new Date() }],
+    ["soft-deleted", { productId: CHECKING_ID, transactionDate: "2026-07-30", deletedAt: new Date() }],
   ])("rejects a %s transaction", async (_label, txn) => {
     world.txn = txn;
     const response = await post({ transactionId: TXN_ID });
@@ -199,7 +216,7 @@ describe("POST /api/monitors/[id]/adjustments", () => {
       severity: "warning",
       expression: `@{${OTHER_ID}:balance} * 0.5`,
     });
-    world.txn = { productId: OTHER_ID, deletedAt: null };
+    world.txn = { productId: OTHER_ID, transactionDate: "2026-07-30", deletedAt: null };
     const response = await post({ transactionId: TXN_ID });
     expect(response.status).toBe(201);
   });
@@ -223,7 +240,7 @@ describe("POST /api/monitors/[id]/adjustments", () => {
   });
 
   it("rejects a transaction of a product the monitor does not read", async () => {
-    world.txn = { productId: OTHER_ID, deletedAt: null };
+    world.txn = { productId: OTHER_ID, transactionDate: "2026-07-30", deletedAt: null };
     const response = await post({ transactionId: TXN_ID });
 
     expect(response.status).toBe(400);
@@ -243,6 +260,50 @@ describe("POST /api/monitors/[id]/adjustments", () => {
     await expect(response.json()).resolves.toMatchObject({
       field: "transactionId",
     });
+  });
+});
+
+describe("PATCH /api/monitors/[id]/adjustments/[adjustmentId]", () => {
+  function patch(body: unknown, adjustmentId = ADJUSTMENT_ID) {
+    const request = new NextRequest(
+      new URL(
+        `https://dashboard.example/api/monitors/${MONITOR_ID}/adjustments/${adjustmentId}`
+      ),
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    );
+    return PATCH(request, {
+      params: Promise.resolve({ id: MONITOR_ID, adjustmentId }),
+    });
+  }
+
+  it.each(["2026-08-15", null])("changes the end date to %s", async (endDate) => {
+    const response = await patch({ endDate });
+
+    expect(response.status).toBe(200);
+    const update = fake.queries.find((q) => q.op === "update")!;
+    expect(argOf(update, "set")).toMatchObject({ endDate });
+    expect(whereParams(update)).toEqual([ADJUSTMENT_ID, MONITOR_ID]);
+  });
+
+  it.each([{ endDate: "2026-07-29" }, { endDate: "" }, {}])(
+    "rejects %j",
+    async (body) => {
+      const response = await patch(body);
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ field: "endDate" });
+      expect(fake.queries.some((q) => q.op === "update")).toBe(false);
+    }
+  );
+
+  it("is a 404 when the variación is not the monitor's", async () => {
+    world.linked = null;
+    expect((await patch({ endDate: null })).status).toBe(404);
+    expect((await patch({ endDate: null }, "a1")).status).toBe(400);
   });
 });
 
