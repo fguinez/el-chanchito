@@ -3,13 +3,17 @@
 // call it with today's catalog and rates.
 
 import type { ProductKind } from "@chanchito/product-model";
-import type { ApiMonitorAdjustment, MonitorAdjustmentRow } from "./adjustments";
+import type {
+  AdjustmentTotal,
+  ApiMonitorAdjustment,
+  MonitorAdjustmentRow,
+} from "./adjustments";
 import {
   primaryThresholdIndex,
   thresholdShift,
   type EvalContext,
 } from "./evaluate";
-import { getAdjustmentDay } from "./dates";
+import { getAdjustmentEnd, getNextDay, isAdjustmentInRange } from "./dates";
 import { ExprError, collectRefs, parseExpression, type Expr } from "./expr";
 import type { MonitorAdjustment } from "./types";
 import { undoMoves } from "./undo";
@@ -68,10 +72,26 @@ export function affectsMonitor(
   );
 }
 
+/** What undoing some variaciones together shifts the monitor's primary
+ *  threshold by, with `ctx`; null when there is no data to compute it. */
+function buildPrimaryShift(
+  monitor: MonitorExpressions,
+  ctx: EvalContext
+): (adjustments: readonly MonitorAdjustment[]) => number | null {
+  const left = parseOrNull(monitor.expression);
+  const primary = monitor.thresholds[primaryThresholdIndex(monitor.thresholds)];
+  const threshold = primary ? parseOrNull(primary.expression) : null;
+  if (left == null || (primary != null && threshold == null)) return () => null;
+  return (adjustments) => {
+    const result = thresholdShift(left, threshold, adjustments, ctx);
+    return result.ok ? result.value : null;
+  };
+}
+
 /**
  * Each row's current effect on the monitor's primary threshold (the alert
  * one, as the evaluation's `adjustment`), evaluated with `ctx` (today's
- * products and rates) whatever the row's month, so a past month still shows
+ * products and rates) whatever the row's dates, so a past month still shows
  * what its variaciones would move now. A variación of a product the monitor
  * does not read has effect 0; null when there is no data to compute it.
  */
@@ -80,43 +100,37 @@ export function withEffects(
   monitor: MonitorExpressions,
   ctx: EvalContext
 ): ApiMonitorAdjustment[] {
-  const left = parseOrNull(monitor.expression);
-  const primary = monitor.thresholds[primaryThresholdIndex(monitor.thresholds)];
-  const threshold = primary ? parseOrNull(primary.expression) : null;
-  const usable = left != null && (primary == null || threshold != null);
-  // One combined shift per day, shared by that day's rows.
-  const monthToDate = new Map<string, number | null>();
-  const live = rows.filter((row) => !row.deleted);
-  const shift = (adjustments: readonly MonitorAdjustment[]) => {
-    if (!usable) return null;
-    const result = thresholdShift(left, threshold, adjustments, ctx);
-    return result.ok ? result.value : null;
-  };
+  const shift = buildPrimaryShift(monitor, ctx);
+  return rows.map((row) => ({
+    ...row,
+    affects: affectsMonitor(
+      monitor,
+      row.productId,
+      ctx.products.get(row.productId)?.kind
+    ),
+    effect: row.deleted ? null : shift([row]),
+  }));
+}
 
-  return rows.map((row) => {
-    const kind = ctx.products.get(row.productId)?.kind;
-    const affects = affectsMonitor(monitor, row.productId, kind);
-    if (row.deleted) {
-      return { ...row, affects, effect: null, monthToDateEffect: null };
-    }
-    const day = getAdjustmentDay(row);
-    if (!monthToDate.has(day)) {
-      const month = day.slice(0, 7);
-      monthToDate.set(
-        day,
-        shift(
-          live.filter((a) => {
-            const start = getAdjustmentDay(a);
-            return start.slice(0, 7) === month && start <= day;
-          })
-        )
-      );
-    }
-    return {
-      ...row,
-      affects,
-      effect: shift([row]),
-      monthToDateEffect: monthToDate.get(day) ?? null,
-    };
+/**
+ * The combined shift of the variaciones in effect, as steps: one entry per
+ * day the set changes (one starts, or the day after one ends), oldest first,
+ * each holding until the next. Evaluated with `ctx`, like withEffects.
+ */
+export function buildAdjustmentTotals(
+  rows: readonly MonitorAdjustmentRow[],
+  monitor: MonitorExpressions,
+  ctx: EvalContext
+): AdjustmentTotal[] {
+  const shift = buildPrimaryShift(monitor, ctx);
+  const live = rows.filter(
+    (row) => !row.deleted && row.transactionDate <= getAdjustmentEnd(row)
+  );
+  const days = new Set(
+    live.flatMap((row) => [row.transactionDate, getNextDay(getAdjustmentEnd(row))])
+  );
+  return [...days].sort().map((day) => {
+    const inEffect = live.filter((row) => isAdjustmentInRange(row, day));
+    return { day, total: inEffect.length === 0 ? 0 : shift(inEffect) };
   });
 }

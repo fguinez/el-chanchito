@@ -478,14 +478,15 @@ from **Monitores > Nuevo monitor**. In a CLP monitor the "Monto fijo" and "Rampa
 mensual" amounts are typed like any other peso amount (`45.000` is 45000);
 inside an expression "." is the decimal point, so write `45000` there.
 
-**Variaciones** are transactions a monitor ignores for the month, like the
+**Variaciones** are transactions a monitor ignores for a while, like the
 "Variaciones" column of the old planning sheet: a reimbursed expense, a
 one-off purchase paid from savings. On the monitor's page, the
 **Variaciones** card's "Agregar variación" button searches the transactions
 of the products the monitor uses, in its equation or a threshold (by
 description or amount, month by month), and links the one you pick:
 
-- From the transaction's date to the end of its month, every threshold
+- From the transaction's date to the end of its month (or the date you pick
+  in "Ignorar hasta"), every threshold
   shifts so the comparison reads as if the transaction never happened: an
   ignored expense on the checking account lowers a balance floor by its
   amount, an ignored card purchase does the same through `- owed`, a
@@ -493,23 +494,26 @@ description or amount, month by month), and links the one you pick:
   same product moves with it. The monitor's value stays the real one; the
   status, the margin, the history chart and the Inicio card all use the
   shifted thresholds.
-- To count it in a different month (a purchase from the last days of December
-  that you pay in January), turn on "Aplicar en otro mes" in the dialog and
-  pick the month before adding it. It then applies from day 1 to the end of
-  that month, and not in its own; the transaction keeps its date.
+- "Ignorar hasta" can be any day from the transaction's on, that day
+  included, with shortcuts for the end of its month and of the next one (a
+  purchase from the last days of December that you pay in January). Pick the
+  day before a reimbursement arrives to stop ignoring the purchase then. The
+  pencil next to a variación changes it later.
 - A transaction in a foreign currency (a USD card purchase) converts at the
   same rate the monitor uses for that product, on every evaluation: its
   effect follows the live rate, it is never frozen.
 - The card shows each transaction with its product and amount, its current
   effect on the alert threshold in the monitor's currency, each day's total
-  and the month-to-date sum. A transaction whose product the monitor no
+  and the running sum. A transaction whose product the monitor no
   longer reads says "no afecta a la expresión actual"; a deleted transaction
   stops applying and is flagged so you can remove it. Clicking a description
   opens the transaction's detail panel.
-- A new month starts with none; the card's arrows browse other months.
+- The card's arrows browse other months. A variación that covers several
+  months shows in each, from day 1 after the first; one that ends mid-month
+  gets a "Deja de aplicar" row the day after.
 - The card's search box finds variaciones of every month by their original or
-  displayed description, grouped by month (the day and month totals show
-  without a search).
+  displayed description, grouped by month (the totals show without a
+  search).
 
 For example (synthetic figures), with a balance floor that ramps down through
 the month, ignoring a $ 1.000.000 purchase on the 15th lowers the floor by
@@ -1442,9 +1446,9 @@ All API routes are under `/api/`:
 | GET/POST | `/api/monitors` | Monitors with their current evaluation (line-chart monitors add a 30-day sparkline); create |
 | GET/PUT/DELETE | `/api/monitors/[id]` | One monitor with its history (`?days=N` or `?from=&to=`), referencias and variaciones; update; delete |
 | POST | `/api/monitors/preview` | Validate and evaluate an unsaved monitor (`monitorId` applies that monitor's variaciones) |
-| GET/POST | `/api/monitors/[id]/adjustments` | Variaciones with their transaction and current effect (`?month=YYYY-MM`); link one from `{ transactionId, effectiveMonth? }` (`effectiveMonth`: any `YYYY-MM-DD` day of the month to apply it to, instead of the transaction's own; 400 if the monitor does not reference its product, 409 if already linked) |
+| GET/POST | `/api/monitors/[id]/adjustments` | Variaciones with their transaction and current effect, and `totals` per day they change (`?month=YYYY-MM`); link one from `{ transactionId, endDate? }` (`endDate`: last `YYYY-MM-DD` day to ignore it, by default its month's last; 400 if it is before the transaction or the monitor does not reference its product, 409 if already linked) |
 | GET | `/api/monitors/[id]/adjustments/candidates` | Transactions of the monitor's products (equation or thresholds) that can become variaciones (`?q=`, `?month=YYYY-MM`, `?limit=`) |
-| DELETE | `/api/monitors/[id]/adjustments/[adjustmentId]` | Unlink one variación (the transaction stays) |
+| PATCH/DELETE | `/api/monitors/[id]/adjustments/[adjustmentId]` | Change its last day from `{ endDate }` (null = its month's last); unlink one variación (the transaction stays) |
 | GET | `/api/institutions` | Institutions + nested products (balances included) + CLP subtotals |
 | GET/PATCH | `/api/institutions/[slug]` | One institution, same shape as a list item; edit `name`, `kind`, `country`, `url` |
 | GET/PATCH | `/api/institutions/[slug]/products/[product]` | One product (with its `defaultName`) plus its balance history, recent transactions (shown `description` and original `rawDescription`) and, for a stock, its daily closes (`prices`: `{date, price}` oldest first, empty without a ticker); edit `name` (`null` resets it to `defaultName`), `slug`, `parentProductId`, `isActive`, `displayOrder`, and for a credit card `statementDay` / `dueDay` (1 to 31, `null` clears; merged into `attributes`) |

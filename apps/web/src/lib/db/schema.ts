@@ -744,7 +744,7 @@ export const monitors = pgTable("monitors", {
 });
 
 // Monitor adjustments ("variaciones", V040): a transaction to ignore for one
-// monitor. From its transaction_date to the end of that month, every
+// monitor. From its transaction_date to its end_date, every
 // threshold shifts so the comparison reads as if it never happened on its
 // product. Applied on read (see lib/monitors/evaluate thresholdShift).
 export const monitorAdjustments = pgTable(
@@ -759,8 +759,8 @@ export const monitorAdjustments = pgTable(
     transactionId: uuid("transaction_id")
       .notNull()
       .references(() => transactions.id, { onDelete: "cascade" }),
-    // First day of the month to apply it to (V062); null = its date's month.
-    effectiveMonth: date("effective_month"),
+    // Last day it applies (V063); null = the end of its date's month.
+    endDate: date("end_date"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

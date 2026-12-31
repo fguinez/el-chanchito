@@ -176,9 +176,9 @@ in its product's currency, and `lib/monitors/undo.ts` maps each product kind
 to the metric fields a transaction moves and in which direction (asset-style
 fields such as `balance`, `available` or `nav` undo with `-amount`; debt-style
 `owed` undoes with `+amount`; limits, rates and counts do not move). On each
-day, the variaciones whose `transaction_date` falls in that day's month, on
-or before it (or, with an `effective_month` of another month (V062), all of
-that month instead), are undone on their products' raw values before the engine
+day, the variaciones that cover it (from their `transaction_date` to their
+`end_date` (V063), or to the end of the transaction's month without one, both
+days included) are undone on their products' raw values before the engine
 converts the references into the monitor currency (same rates as the product
 itself, so a USD purchase follows the live rate). The difference becomes a
 per-threshold shift, and the value itself stays real:
@@ -208,8 +208,8 @@ evaluation, the history replay, the list sparklines and the edit preview
 calendar days (see [Calendar days](#calendar-days)), the same unit as
 `DAY_OF_MONTH()`. The monitor detail page
 manages them ("Variaciones" card) through `/api/monitors/[id]/adjustments`,
-which reports each one's current effect on the alert threshold
-(`lib/monitors/effects.ts`), and picks transactions of the products the left
+which reports each one's current effect on the alert threshold and the
+combined shift per day it changes (`lib/monitors/effects.ts`), and picks transactions of the products the left
 expression or any threshold references from
 `/api/monitors/[id]/adjustments/candidates`.
 
@@ -381,8 +381,9 @@ monitors                      monitor_adjustments
   currency                      transaction_id FK (cascade)
   expression (uuid refs)          -> transactions.id
   thresholds JSONB              unique (monitor_id, transaction_id)
-    [{severity, comparator,     -- the transaction, undone, shifts
-      expression}]              --   every threshold to month end
+    [{severity, comparator,     end_date (null = month end)
+      expression}]              -- the transaction, undone, shifts
+                                --   every threshold until end_date
   display JSONB
   is_active
 
@@ -658,7 +659,8 @@ rubro counts like a reported one.
 | `V059__automation_rubro_groups.sql` | the rubro condition's `values` also take `group:<slug>` tokens naming a `merchant_category_groups` row (stored, never expanded); `automation_json_is_list` accepts a code or a well-formed token, a trigger on `automations` refuses an unknown group; `automation_condition_matches` matches the code or `'group:' || merchant_category_group(code)`; no data changes; idempotent |
 | `V060__assigned_merchant_category.sql` | transactions gain `assigned_merchant_category_code` (4-digit CHECK, known code only), `assigned_merchant_category_automation_id` (provenance, indexed) and `assigned_merchant_category_is_manual`; `merchant_category_code_is_known()`, `transaction_merchant_category()` (the effective rubro: source code, else assigned) and triggers that refuse an unknown code or a new assigned code on a row with a source code; the rubro condition (codes and V059 groups) matches the effective rubro; automation action `set_merchant_category`; replaces the validity, matching, apply, manual-edit, reset, recompute, scope and preview functions (signatures kept); no data changes; idempotent |
 | `V061__csv_import_full_hash_keys.sql` | re-keys `csv_import` transactions from the truncated base64 key to `csv_{sha256(date\|description\|amount)}_{n}`, soft-deleted rows included; the original date is read back from the old key, so an edited date does not matter; a row whose old key no longer matches its content (an edited amount under a short description) keeps it; deletes nothing; idempotent |
-| `V062__monitor_adjustment_effective_month.sql` | monitor_adjustments.effective_month: optional month (first day) a variación applies to instead of its transaction's; idempotent |
+| `V062__monitor_adjustment_effective_month.sql` | monitor_adjustments.effective_month: optional month (first day) a variación applies to instead of its transaction's (replaced by V063); idempotent |
+| `V063__monitor_adjustment_end_date.sql` | monitor_adjustments.end_date: optional last day a variación applies (null = its transaction's month end); a row with a later `effective_month` now ends that month, one with an earlier month goes back to the default; drops `effective_month`; idempotent |
 
 ## Scraper Architecture
 

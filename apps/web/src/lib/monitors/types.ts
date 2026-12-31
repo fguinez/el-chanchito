@@ -24,17 +24,15 @@ export type MonitorDisplay = {
 export type MonitorStatus = "ok" | "warning" | "breached" | "no_data";
 
 /** A variación (V040): one transaction to ignore for a monitor. From its
- *  `transactionDate` (YYYY-MM-DD, a local day) to the end of that calendar
- *  month, every threshold shifts by what undoing it on its product changes
- *  in the comparison (see evaluate.ts adjustmentOnDate). A new month
- *  starts with none, like DAY_OF_MONTH() ramps. With an `effectiveMonth` of
- *  another month it applies to that whole month instead (getAdjustmentDay). */
+ *  `transactionDate` (YYYY-MM-DD, a local day) to its `endDate`, both
+ *  included, every threshold shifts by what undoing it on its product changes
+ *  in the comparison (see evaluate.ts adjustmentOnDate). */
 export type MonitorAdjustment = {
   transactionId: string;
   productId: string;
   transactionDate: string;
-  /** First day (YYYY-MM-01) of the month to apply it to; null = its date's. */
-  effectiveMonth?: string | null;
+  /** Last day (YYYY-MM-DD) it applies; null = its date's month end. */
+  endDate?: string | null;
   /** Signed, in the product's currency, as the transaction stores it. */
   amount: number;
   /** The transaction was soft-deleted: the link stays but never applies. */

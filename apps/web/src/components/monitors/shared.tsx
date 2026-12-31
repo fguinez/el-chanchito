@@ -86,8 +86,8 @@ export interface HistoryPoint {
   thresholds: ThresholdEvaluation[];
 }
 
-/** A variación: a transaction the monitor ignores. From its date to the end
- *  of that month, every threshold shifts so the comparison reads as if it
+/** A variación: a transaction the monitor ignores. From its date to its
+ *  end date, every threshold shifts so the comparison reads as if it
  *  never happened (see GET /api/monitors/[id]/adjustments). */
 export interface ApiAdjustment {
   id: string;
@@ -101,8 +101,8 @@ export interface ApiAdjustment {
   /** The scraped (or manual) text, which the card's search also matches. */
   rawDescription: string;
   transactionDate: string;
-  /** First day of the month it applies to; null = its date's month. */
-  effectiveMonth: string | null;
+  /** Last day it applies; null = the end of its date's month. */
+  endDate: string | null;
   amount: number;
   productId: string;
   productName: string;
@@ -117,8 +117,6 @@ export interface ApiAdjustment {
   /** Its own shift of the alert threshold right now, in the monitor
    *  currency; null without data. */
   effect: number | null;
-  /** The month's shift through its day; null without data. */
-  monthToDateEffect: number | null;
 }
 
 /** A transaction that can become a variación (GET .../candidates). */

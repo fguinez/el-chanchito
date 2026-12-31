@@ -48,6 +48,7 @@ import {
   type HistoryPoint,
   type MonitorReference,
 } from "@/components/monitors/shared";
+import type { AdjustmentTotal } from "@/lib/monitors/adjustments";
 import { AdjustmentsCard } from "@/components/monitors/AdjustmentsCard";
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 import { institutionLabel } from "@/lib/institution-labels";
@@ -60,6 +61,7 @@ import { dayStartMs, rangeQuery } from "@/components/charts/x-axis-range";
 
 interface MonitorDetail extends ApiMonitor {
   adjustments: ApiAdjustment[];
+  adjustmentTotals: AdjustmentTotal[];
   history: HistoryPoint[];
   references: MonitorReference[];
 }
@@ -67,7 +69,7 @@ interface MonitorDetail extends ApiMonitor {
 const isMonitorDetail = (body: MonitorDetail) =>
   isMonitor(body) &&
   isListOf(body.history, (point) => Array.isArray(point.thresholds)) &&
-  [body.adjustments, body.references].every(Array.isArray);
+  [body.adjustments, body.adjustmentTotals, body.references].every(Array.isArray);
 
 /** Recharts rows: the value plus one column per threshold severity. */
 function buildChartData(history: HistoryPoint[]) {
@@ -425,6 +427,7 @@ export default function MonitorDetailPage() {
         monitorId={monitor.id}
         currency={monitor.currency}
         adjustments={monitor.adjustments}
+        totals={monitor.adjustmentTotals}
         refreshing={historyLoading}
         onChanged={() => setReloadKey((key) => key + 1)}
       />

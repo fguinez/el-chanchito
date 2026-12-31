@@ -11,6 +11,7 @@ import {
 import { searchTokens } from "@/lib/transaction-search";
 import {
   affectsMonitor,
+  buildAdjustmentTotals,
   monitorProductIds,
   withEffects,
 } from "@/lib/monitors/effects";
@@ -189,7 +190,7 @@ describe("withEffects", () => {
       transactionId: `${id}-txn`,
       productId,
       transactionDate,
-      effectiveMonth: null,
+      endDate: null,
       amount,
       deleted,
       createdAt: "2026-07-20T12:00:00.000Z",
@@ -212,37 +213,44 @@ describe("withEffects", () => {
   });
   const expression = monitor(`@{${CHECKING_ID}:balance} - @{${CARD_ID}:owed}`);
 
-  it("gives each row its own effect and a month-to-date total", () => {
+  it("gives each row its own effect", () => {
     const rows = [
       row("a", CHECKING_ID, "2026-07-03", -1000000),
       row("b", CARD_ID, "2026-07-15", -1234.56),
-      row("c", CHECKING_ID, "2026-07-15", 999999),
       row("d", CHECKING_ID, "2026-07-16", -2500000, true),
-      row("e", CHECKING_ID, "2026-08-01", -1000000),
     ];
-    const result = withEffects(rows, expression, ctx);
     expect(
-      result.map((r) => [r.id, r.affects, r.effect, r.monthToDateEffect])
+      withEffects(rows, expression, ctx).map((r) => [r.id, r.affects, r.effect])
     ).toEqual([
-      ["a", true, -1000000, -1000000],
+      ["a", true, -1000000],
       // 1234.56 USD at 900 CLP.
-      ["b", true, -1111104, -1111105],
-      ["c", true, 999999, -1111105],
-      ["d", true, null, null],
-      // Another month: its own total starts over.
-      ["e", true, -1000000, -1000000],
+      ["b", true, -1111104],
+      ["d", true, null],
     ]);
   });
 
-  it("totals one with another month in that month", () => {
+  it("totals the ones in effect on each day that changes", () => {
     const rows = [
-      { ...row("a", CHECKING_ID, "2026-07-30", -1000000), effectiveMonth: "2026-08-01" },
-      row("b", CHECKING_ID, "2026-07-31", -999999),
-      row("c", CHECKING_ID, "2026-08-02", -2500000),
+      { ...row("a", CHECKING_ID, "2026-07-03", -1000000), endDate: "2026-07-14" },
+      { ...row("b", CARD_ID, "2026-07-15", -1234.56), endDate: "2026-08-10" },
+      row("c", CHECKING_ID, "2026-07-15", 999999),
+      row("d", CHECKING_ID, "2026-07-16", -2500000, true),
+      { ...row("e", CHECKING_ID, "2026-07-20", -2500000), endDate: "2026-07-19" },
     ];
-    const result = withEffects(rows, expression, ctx);
-    expect(result.map((r) => r.monthToDateEffect)).toEqual([
-      -1000000, -999999, -3500000,
+    expect(buildAdjustmentTotals(rows, expression, ctx)).toEqual([
+      { day: "2026-07-03", total: -1000000 },
+      // "a" ended the day before "b" and "c" start.
+      { day: "2026-07-15", total: -111105 },
+      { day: "2026-08-01", total: -1111104 },
+      { day: "2026-08-11", total: 0 },
+    ]);
+  });
+
+  it("has no total without data, except once nothing applies", () => {
+    const rows = [row("a", CHECKING_ID, "2026-07-03", -1000000)];
+    expect(buildAdjustmentTotals(rows, monitor("1 +"), ctx)).toEqual([
+      { day: "2026-07-03", total: null },
+      { day: "2026-08-01", total: 0 },
     ]);
   });
 
@@ -290,49 +298,77 @@ describe("withEffects", () => {
 });
 
 describe("groupAdjustmentsByDay", () => {
-  const adjustments = [
-    { id: "a", transactionDate: "2026-07-15", deleted: false, monthToDateEffect: -10000 },
-    { id: "b", transactionDate: "2026-07-03", deleted: false, monthToDateEffect: 30000 },
-    { id: "c", transactionDate: "2026-07-15", deleted: false, monthToDateEffect: -10000 },
-    { id: "d", transactionDate: "2026-07-20", deleted: true, monthToDateEffect: null },
-    { id: "e", transactionDate: "2026-08-01", deleted: false, monthToDateEffect: 999999 },
-  ];
-
-  it("groups per day with day and month-to-date totals from the effects", () => {
-    const days = groupAdjustmentsByDay(adjustments, "2026-07");
-    expect(
-      days.map((d) => ({
-        date: d.day,
-        ids: d.entries.map((e) => e.id),
-        dayTotal: d.dayTotal,
-        runningTotal: d.runningTotal,
-      }))
-    ).toEqual([
-      { date: "2026-07-03", ids: ["b"], dayTotal: 30000, runningTotal: 30000 },
-      {
-        date: "2026-07-15",
-        ids: ["a", "c"],
-        dayTotal: -40000,
-        runningTotal: -10000,
-      },
-      // Only a deleted one: nothing changes that day.
-      { date: "2026-07-20", ids: ["d"], dayTotal: 0, runningTotal: -10000 },
+  const entry = (
+    id: string,
+    transactionDate: string,
+    endDate: string | null = null,
+    deleted = false
+  ) => ({ id, transactionDate, endDate, deleted });
+  const summarize = (days: ReturnType<typeof groupAdjustmentsByDay<ReturnType<typeof entry>>>) =>
+    days.map((d) => [
+      d.day,
+      d.entries.map((e) => e.id),
+      d.ended.map((e) => e.id),
+      d.dayTotal,
+      d.runningTotal,
     ]);
+
+  it("groups per day with day and running totals", () => {
+    const adjustments = [
+      entry("a", "2026-07-15"),
+      entry("b", "2026-07-03"),
+      entry("c", "2026-07-15"),
+      entry("d", "2026-07-20", null, true),
+      entry("e", "2026-08-01"),
+    ];
+    const totals = [
+      { day: "2026-07-03", total: 30000 },
+      { day: "2026-07-15", total: -10000 },
+      { day: "2026-08-01", total: 999999 },
+      { day: "2026-09-01", total: 0 },
+    ];
+    expect(summarize(groupAdjustmentsByDay(adjustments, totals, "2026-07"))).toEqual([
+      ["2026-07-03", ["b"], [], 30000, 30000],
+      ["2026-07-15", ["a", "c"], [], -40000, -10000],
+      // Only a deleted one: nothing changes that day.
+      ["2026-07-20", ["d"], [], 0, -10000],
+    ]);
+    expect(summarize(groupAdjustmentsByDay(adjustments, totals, "2026-08"))).toEqual([
+      ["2026-08-01", ["e"], [], 999999, 999999],
+    ]);
+    expect(groupAdjustmentsByDay(adjustments, totals, "2026-09")).toEqual([]);
   });
 
-  it("lists one with another month on that month's first day", () => {
-    const moved = [{ ...adjustments[1], effectiveMonth: "2026-08-01" }];
-    expect(groupAdjustmentsByDay(moved, "2026-07")).toEqual([]);
-    expect(groupAdjustmentsByDay(moved, "2026-08").map((d) => d.day)).toEqual([
-      "2026-08-01",
+  it("lists a longer one in every month it covers, and where it ends", () => {
+    const adjustments = [entry("a", "2026-07-30", "2026-09-10")];
+    const totals = [
+      { day: "2026-07-30", total: -1000000 },
+      { day: "2026-09-11", total: 0 },
+    ];
+    const month = (m: string) => summarize(groupAdjustmentsByDay(adjustments, totals, m));
+    expect(month("2026-07")).toEqual([["2026-07-30", ["a"], [], -1000000, -1000000]]);
+    expect(month("2026-08")).toEqual([["2026-08-01", ["a"], [], -1000000, -1000000]]);
+    expect(month("2026-09")).toEqual([
+      ["2026-09-01", ["a"], [], -1000000, -1000000],
+      ["2026-09-11", [], ["a"], 1000000, 0],
     ]);
+    expect(month("2026-10")).toEqual([]);
+  });
+
+  it("lists one that ends before it starts only on its date", () => {
+    const adjustments = [entry("a", "2026-07-20", "2026-06-15")];
+    expect(summarize(groupAdjustmentsByDay(adjustments, [], "2026-07"))).toEqual([
+      ["2026-07-20", ["a"], [], 0, 0],
+    ]);
+    expect(groupAdjustmentsByDay(adjustments, [], "2026-06")).toEqual([]);
   });
 
   it("propagates a missing total as null", () => {
     const days = groupAdjustmentsByDay(
+      [entry("a", "2026-07-01"), entry("b", "2026-07-02")],
       [
-        { transactionDate: "2026-07-01", deleted: false, monthToDateEffect: null },
-        { transactionDate: "2026-07-02", deleted: false, monthToDateEffect: 0.3 },
+        { day: "2026-07-01", total: null },
+        { day: "2026-07-02", total: 0.3 },
       ],
       "2026-07"
     );
@@ -340,11 +376,6 @@ describe("groupAdjustmentsByDay", () => {
       [null, null],
       [null, 0.3],
     ]);
-  });
-
-  it("keeps only the requested month", () => {
-    expect(groupAdjustmentsByDay(adjustments, "2026-08")).toHaveLength(1);
-    expect(groupAdjustmentsByDay(adjustments, "2026-09")).toEqual([]);
   });
 });
 
@@ -372,11 +403,11 @@ describe("searchAdjustmentsByMonth", () => {
   it("lists a month's matches in the month view's order", () => {
     // Out of date order on purpose, with two entries on one day.
     const mixed = [
-      { id: "late", transactionDate: "2026-07-20", description: "Compra de prueba", rawDescription: "COMPRA UNO", deleted: false, monthToDateEffect: null },
-      { id: "early", transactionDate: "2026-07-02", description: "Compra de prueba", rawDescription: "COMPRA DOS", deleted: false, monthToDateEffect: null },
-      { id: "late-2", transactionDate: "2026-07-20", description: "Compra de prueba", rawDescription: "COMPRA TRES", deleted: false, monthToDateEffect: null },
+      { id: "late", transactionDate: "2026-07-20", description: "Compra de prueba", rawDescription: "COMPRA UNO", deleted: false },
+      { id: "early", transactionDate: "2026-07-02", description: "Compra de prueba", rawDescription: "COMPRA DOS", deleted: false },
+      { id: "late-2", transactionDate: "2026-07-20", description: "Compra de prueba", rawDescription: "COMPRA TRES", deleted: false },
     ];
-    const monthView = groupAdjustmentsByDay(mixed, "2026-07").flatMap((day) =>
+    const monthView = groupAdjustmentsByDay(mixed, [], "2026-07").flatMap((day) =>
       day.entries.map((e) => e.id)
     );
     expect(monthView).toEqual(["early", "late", "late-2"]);

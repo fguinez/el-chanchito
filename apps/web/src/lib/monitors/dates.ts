@@ -12,17 +12,34 @@ export function formatLocalDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/** The day a variación starts applying: the first of its own month (V062) when
- *  that differs from its transaction's, else the transaction's date. */
-export function getAdjustmentDay(adjustment: {
+/** Last day of a YYYY-MM-DD day's month. */
+export function getMonthEnd(day: string): string {
+  const [year, month] = day.split("-").map(Number);
+  return formatLocalDate(new Date(year, month, 0));
+}
+
+/** The calendar day after a YYYY-MM-DD day. */
+export function getNextDay(day: string): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return formatLocalDate(new Date(year, month - 1, date + 1));
+}
+
+/** The days a variación covers: it starts on its transaction's date. */
+export type AdjustmentRange = {
   transactionDate: string;
-  effectiveMonth?: string | null;
-}): string {
-  const { transactionDate, effectiveMonth } = adjustment;
-  return effectiveMonth != null &&
-    effectiveMonth.slice(0, 7) !== transactionDate.slice(0, 7)
-    ? effectiveMonth
-    : transactionDate;
+  /** Last day it applies (YYYY-MM-DD); null = its transaction's month end. */
+  endDate?: string | null;
+};
+
+/** The last day a variación applies. Before its transaction's date (one whose
+ *  date was edited past the end) it never applies. */
+export function getAdjustmentEnd({ transactionDate, endDate }: AdjustmentRange): string {
+  return endDate ?? getMonthEnd(transactionDate);
+}
+
+/** Whether a variación covers `day`, both ends included. */
+export function isAdjustmentInRange(adjustment: AdjustmentRange, day: string): boolean {
+  return adjustment.transactionDate <= day && day <= getAdjustmentEnd(adjustment);
 }
 
 /** True for a well-formed YYYY-MM-DD string naming a real calendar day

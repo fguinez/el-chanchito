@@ -193,6 +193,7 @@ const RESPONSES: Record<string, unknown> = {
       noDataReason: null,
     },
     adjustments: [],
+    adjustmentTotals: [],
     references: [],
     history: [],
   },
