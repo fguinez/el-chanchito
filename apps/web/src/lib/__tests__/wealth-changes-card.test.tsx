@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WealthChangesCard } from "@/components/wealth/wealth-changes-card";
@@ -193,13 +193,13 @@ describe("WealthChangesCard", () => {
 
     const older = show(POINTS.with(2, { ...POINTS[2], patrimonio: 4999 }));
     await screen.findByRole("list", { name: "Cambios de registro" });
-    expect(older).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(older).toHaveBeenCalledTimes(1));
   });
 
   it("notices a debt that differs from the chart's", async () => {
     const onOutdated = show(POINTS.with(2, { ...POINTS[2], deuda: 499 }));
     await screen.findByRole("list", { name: "Cambios de registro" });
-    expect(onOutdated).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onOutdated).toHaveBeenCalledTimes(1));
   });
 
   it("asks again when the chart's totals for those dates move", async () => {
