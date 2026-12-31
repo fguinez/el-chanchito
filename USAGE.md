@@ -493,6 +493,10 @@ description or amount, month by month), and links the one you pick:
   same product moves with it. The monitor's value stays the real one; the
   status, the margin, the history chart and the Inicio card all use the
   shifted thresholds.
+- To count it in a different month (a purchase from the last days of December
+  that you pay in January), turn on "Aplicar en otro mes" in the dialog and
+  pick the month before adding it. It then applies from day 1 to the end of
+  that month, and not in its own; the transaction keeps its date.
 - A transaction in a foreign currency (a USD card purchase) converts at the
   same rate the monitor uses for that product, on every evaluation: its
   effect follows the live rate, it is never frozen.
@@ -1438,7 +1442,7 @@ All API routes are under `/api/`:
 | GET/POST | `/api/monitors` | Monitors with their current evaluation (line-chart monitors add a 30-day sparkline); create |
 | GET/PUT/DELETE | `/api/monitors/[id]` | One monitor with its history (`?days=N` or `?from=&to=`), referencias and variaciones; update; delete |
 | POST | `/api/monitors/preview` | Validate and evaluate an unsaved monitor (`monitorId` applies that monitor's variaciones) |
-| GET/POST | `/api/monitors/[id]/adjustments` | Variaciones with their transaction and current effect (`?month=YYYY-MM`); link one from `{ transactionId }` (400 if the monitor does not reference its product, 409 if already linked) |
+| GET/POST | `/api/monitors/[id]/adjustments` | Variaciones with their transaction and current effect (`?month=YYYY-MM`); link one from `{ transactionId, effectiveMonth? }` (`effectiveMonth`: any `YYYY-MM-DD` day of the month to apply it to, instead of the transaction's own; 400 if the monitor does not reference its product, 409 if already linked) |
 | GET | `/api/monitors/[id]/adjustments/candidates` | Transactions of the monitor's products (equation or thresholds) that can become variaciones (`?q=`, `?month=YYYY-MM`, `?limit=`) |
 | DELETE | `/api/monitors/[id]/adjustments/[adjustmentId]` | Unlink one variación (the transaction stays) |
 | GET | `/api/institutions` | Institutions + nested products (balances included) + CLP subtotals |

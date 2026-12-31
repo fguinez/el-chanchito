@@ -13,6 +13,7 @@ import {
   isUniqueViolation,
   parseMonthParam,
 } from "@/lib/monitors/adjustments";
+import { getAdjustmentDay } from "@/lib/monitors/dates";
 import { monitorProductIds, withEffects } from "@/lib/monitors/effects";
 import { createMonitorAdjustmentSchema } from "@/lib/api/schemas";
 import { failureBody, parseJsonBody } from "@/lib/api/validation";
@@ -69,7 +70,7 @@ export async function GET(request: NextRequest, { params }: Context) {
         selected == null
           ? adjustments
           : adjustments.filter((a) =>
-              a.transactionDate.startsWith(`${selected}-`)
+              getAdjustmentDay(a).startsWith(`${selected}-`)
             ),
     });
   } catch (error) {
@@ -80,7 +81,8 @@ export async function GET(request: NextRequest, { params }: Context) {
 
 /**
  * POST /api/monitors/[id]/adjustments: ignore a transaction for this monitor,
- * from `{ transactionId }`. 400 `{ error, field, issues }` when the
+ * from `{ transactionId, effectiveMonth? }` (a YYYY-MM-DD day of the month to
+ * apply it to, instead of the transaction's own). 400 `{ error, field, issues }` when the
  * transaction does not exist, was deleted, or belongs to a product neither
  * the left expression nor any threshold references; 409 when it is already
  * linked; 404 if the monitor is gone. 201 with the stored link.
@@ -93,7 +95,7 @@ export async function POST(request: NextRequest, { params }: Context) {
     }
     const parsed = await parseJsonBody(request, createMonitorAdjustmentSchema);
     if (!parsed.ok) return parsed.response;
-    const { transactionId } = parsed.data;
+    const { transactionId, effectiveMonth } = parsed.data;
 
     const [monitor] = await db
       .select({ expression: monitors.expression, thresholds: monitors.thresholds })
@@ -131,7 +133,7 @@ export async function POST(request: NextRequest, { params }: Context) {
 
     const [created] = await db
       .insert(monitorAdjustments)
-      .values({ monitorId: id, transactionId })
+      .values({ monitorId: id, transactionId, effectiveMonth })
       .returning();
     return NextResponse.json(created, { status: 201 });
   } catch (error) {

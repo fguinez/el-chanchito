@@ -139,7 +139,19 @@ describe("POST /api/monitors/[id]/adjustments", () => {
     });
   });
 
+  it("stores the month to apply it to as its first day", async () => {
+    const response = await post({
+      transactionId: TXN_ID,
+      effectiveMonth: "2026-08-15",
+    });
+
+    expect(response.status).toBe(201);
+    const insert = fake.queries.find((q) => q.op === "insert")!;
+    expect(argOf(insert, "values")).toMatchObject({ effectiveMonth: "2026-08-01" });
+  });
+
   it.each([
+    [{ transactionId: TXN_ID, effectiveMonth: "2026-13-01" }, "effectiveMonth"],
     [{}, "transactionId"],
     [{ transactionId: "txn-1" }, "transactionId"],
     [{ transactionId: TXN_ID, amount: 1000000 }, null],

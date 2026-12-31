@@ -101,6 +101,8 @@ export interface ApiAdjustment {
   /** The scraped (or manual) text, which the card's search also matches. */
   rawDescription: string;
   transactionDate: string;
+  /** First day of the month it applies to; null = its date's month. */
+  effectiveMonth: string | null;
   amount: number;
   productId: string;
   productName: string;

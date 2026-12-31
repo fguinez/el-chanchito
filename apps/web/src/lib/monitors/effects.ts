@@ -9,6 +9,7 @@ import {
   thresholdShift,
   type EvalContext,
 } from "./evaluate";
+import { getAdjustmentDay } from "./dates";
 import { ExprError, collectRefs, parseExpression, type Expr } from "./expr";
 import type { MonitorAdjustment } from "./types";
 import { undoMoves } from "./undo";
@@ -98,15 +99,16 @@ export function withEffects(
     if (row.deleted) {
       return { ...row, affects, effect: null, monthToDateEffect: null };
     }
-    const day = row.transactionDate;
+    const day = getAdjustmentDay(row);
     if (!monthToDate.has(day)) {
       const month = day.slice(0, 7);
       monthToDate.set(
         day,
         shift(
-          live.filter(
-            (a) => a.transactionDate.slice(0, 7) === month && a.transactionDate <= day
-          )
+          live.filter((a) => {
+            const start = getAdjustmentDay(a);
+            return start.slice(0, 7) === month && start <= day;
+          })
         )
       );
     }

@@ -759,6 +759,8 @@ export const monitorAdjustments = pgTable(
     transactionId: uuid("transaction_id")
       .notNull()
       .references(() => transactions.id, { onDelete: "cascade" }),
+    // First day of the month to apply it to (V062); null = its date's month.
+    effectiveMonth: date("effective_month"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

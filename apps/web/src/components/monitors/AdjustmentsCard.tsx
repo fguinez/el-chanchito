@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadError } from "@/components/ui/load-error";
 import { SearchInput } from "@/components/ui/search-input";
+import { Switch } from "@/components/ui/switch";
 import { InstitutionLogo } from "@/components/institutions/institution-logo";
 import { TransactionDetailSheet } from "@/components/transactions/transaction-detail-sheet";
 import { useSelectedTransaction } from "@/components/transactions/use-selected-transaction";
@@ -38,7 +39,7 @@ import {
   groupAdjustmentsByDay,
   searchAdjustmentsByMonth,
 } from "@/lib/monitors/adjustments";
-import { formatLocalDate } from "@/lib/monitors/dates";
+import { formatLocalDate, getAdjustmentDay } from "@/lib/monitors/dates";
 import { getJson } from "@/lib/api-json";
 import { cn, formatAmount, formatPlainDateEs } from "@/lib/utils";
 import { descriptionTitle, searchTokens } from "@/lib/transaction-search";
@@ -66,13 +67,16 @@ function monthLabel(month: string): string {
 /** Previous/next month arrows around the month's name. */
 function MonthNav({
   month,
+  label,
   onChange,
 }: {
   month: string;
+  /** Names the group when a view has more than one. */
+  label?: string;
   onChange: (month: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
+    <div role="group" aria-label={label} className="flex items-center gap-1">
       <Button
         variant="ghost"
         size="icon-sm"
@@ -139,6 +143,8 @@ function AddAdjustmentDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(initialMonth);
+  // The month to apply it to (YYYY-MM); null = the transaction's own.
+  const [effectiveMonth, setEffectiveMonth] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [state, setState] = useState<CandidatesState>({ status: "loading" });
@@ -187,6 +193,7 @@ function AddAdjustmentDialog({
     setOpen(next);
     if (next) {
       setMonth(initialMonth);
+      setEffectiveMonth(null);
       setSearch("");
       setQuery("");
       setError(null);
@@ -201,7 +208,10 @@ function AddAdjustmentDialog({
       const res = await fetch(`/api/monitors/${monitorId}/adjustments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transactionId: candidate.id }),
+        body: JSON.stringify({
+          transactionId: candidate.id,
+          effectiveMonth: effectiveMonth && `${effectiveMonth}-01`,
+        }),
       });
       if (!res.ok) {
         setError(await linkError(res));
@@ -209,7 +219,7 @@ function AddAdjustmentDialog({
         return;
       }
       setOpen(false);
-      onAdded(candidate.transactionDate.slice(0, 7));
+      onAdded(effectiveMonth ?? candidate.transactionDate.slice(0, 7));
     } catch {
       setError("No se pudo agregar la variación.");
     } finally {
@@ -256,6 +266,24 @@ function AddAdjustmentDialog({
               setState({ status: "loading" });
             }}
           />
+        </div>
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <Switch
+              checked={effectiveMonth != null}
+              onCheckedChange={(checked) =>
+                setEffectiveMonth(checked ? shiftMonth(month, 1) : null)
+              }
+            />
+            Aplicar en otro mes
+          </label>
+          {effectiveMonth != null && (
+            <MonthNav
+              label="Mes en que aplica"
+              month={effectiveMonth}
+              onChange={setEffectiveMonth}
+            />
+          )}
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div
@@ -396,6 +424,11 @@ function AdjustmentTransaction({
         institutionName={adjustment.institutionName}
         productName={adjustment.productName}
       />
+      {getAdjustmentDay(adjustment) !== adjustment.transactionDate && (
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          Transacción del {formatPlainDateEs(adjustment.transactionDate)}
+        </div>
+      )}
     </>
   );
 }
@@ -498,7 +531,8 @@ export function AdjustmentsCard({
         <CardTitle>Variaciones</CardTitle>
         <CardDescription>
           Transacciones que este monitor ignora, como un gasto reembolsado o
-          una compra puntual. Desde su fecha hasta fin de mes, cada umbral se
+          una compra puntual. Desde su fecha (o desde el día 1, si eliges
+          otro mes) hasta fin de mes, cada umbral se
           corre para que la comparación quede como si la transacción no
           hubiera ocurrido (al tipo de cambio de hoy); el mes siguiente parte
           sin variaciones. El efecto y los totales son los del umbral de
@@ -571,7 +605,7 @@ export function AdjustmentsCard({
                       {group.entries.map((adjustment) => (
                         <TableRow key={adjustment.id}>
                           <TableCell>
-                            {formatPlainDateEs(adjustment.transactionDate)}
+                            {formatPlainDateEs(getAdjustmentDay(adjustment))}
                           </TableCell>
                           <TableCell className="whitespace-normal">
                             <AdjustmentTransaction
@@ -621,7 +655,7 @@ export function AdjustmentsCard({
               </TableHeader>
               <TableBody>
                 {days.map((day) => (
-                  <Fragment key={day.transactionDate}>
+                  <Fragment key={day.day}>
                     {day.entries.map((adjustment, index) => {
                       const span = day.entries.length;
                       // Shared day cells sit at the top of a multi-entry day.
@@ -630,7 +664,7 @@ export function AdjustmentsCard({
                         <TableRow key={adjustment.id}>
                           {index === 0 && (
                             <TableCell rowSpan={span} className={spanAlign}>
-                              {formatPlainDateEs(day.transactionDate)}
+                              {formatPlainDateEs(day.day)}
                             </TableCell>
                           )}
                           <TableCell className="whitespace-normal">
