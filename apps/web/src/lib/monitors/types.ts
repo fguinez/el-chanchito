@@ -27,11 +27,14 @@ export type MonitorStatus = "ok" | "warning" | "breached" | "no_data";
  *  `transactionDate` (YYYY-MM-DD, a local day) to the end of that calendar
  *  month, every threshold shifts by what undoing it on its product changes
  *  in the comparison (see evaluate.ts adjustmentOnDate). A new month
- *  starts with none, like DAY_OF_MONTH() ramps. */
+ *  starts with none, like DAY_OF_MONTH() ramps. With an `effectiveMonth` of
+ *  another month it applies to that whole month instead (getAdjustmentDay). */
 export type MonitorAdjustment = {
   transactionId: string;
   productId: string;
   transactionDate: string;
+  /** First day (YYYY-MM-01) of the month to apply it to; null = its date's. */
+  effectiveMonth?: string | null;
   /** Signed, in the product's currency, as the transaction stores it. */
   amount: number;
   /** The transaction was soft-deleted: the link stays but never applies. */

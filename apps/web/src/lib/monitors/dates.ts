@@ -12,6 +12,19 @@ export function formatLocalDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/** The day a variación starts applying: the first of its own month (V062) when
+ *  that differs from its transaction's, else the transaction's date. */
+export function getAdjustmentDay(adjustment: {
+  transactionDate: string;
+  effectiveMonth?: string | null;
+}): string {
+  const { transactionDate, effectiveMonth } = adjustment;
+  return effectiveMonth != null &&
+    effectiveMonth.slice(0, 7) !== transactionDate.slice(0, 7)
+    ? effectiveMonth
+    : transactionDate;
+}
+
 /** True for a well-formed YYYY-MM-DD string naming a real calendar day
  *  (rejects e.g. 2026-02-31, which Date.UTC would silently roll over). */
 export function isValidDay(dateStr: string): boolean {

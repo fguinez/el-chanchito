@@ -189,6 +189,7 @@ describe("withEffects", () => {
       transactionId: `${id}-txn`,
       productId,
       transactionDate,
+      effectiveMonth: null,
       amount,
       deleted,
       createdAt: "2026-07-20T12:00:00.000Z",
@@ -230,6 +231,18 @@ describe("withEffects", () => {
       ["d", true, null, null],
       // Another month: its own total starts over.
       ["e", true, -1000000, -1000000],
+    ]);
+  });
+
+  it("totals one with another month in that month", () => {
+    const rows = [
+      { ...row("a", CHECKING_ID, "2026-07-30", -1000000), effectiveMonth: "2026-08-01" },
+      row("b", CHECKING_ID, "2026-07-31", -999999),
+      row("c", CHECKING_ID, "2026-08-02", -2500000),
+    ];
+    const result = withEffects(rows, expression, ctx);
+    expect(result.map((r) => r.monthToDateEffect)).toEqual([
+      -1000000, -999999, -3500000,
     ]);
   });
 
@@ -289,7 +302,7 @@ describe("groupAdjustmentsByDay", () => {
     const days = groupAdjustmentsByDay(adjustments, "2026-07");
     expect(
       days.map((d) => ({
-        date: d.transactionDate,
+        date: d.day,
         ids: d.entries.map((e) => e.id),
         dayTotal: d.dayTotal,
         runningTotal: d.runningTotal,
@@ -304,6 +317,14 @@ describe("groupAdjustmentsByDay", () => {
       },
       // Only a deleted one: nothing changes that day.
       { date: "2026-07-20", ids: ["d"], dayTotal: 0, runningTotal: -10000 },
+    ]);
+  });
+
+  it("lists one with another month on that month's first day", () => {
+    const moved = [{ ...adjustments[1], effectiveMonth: "2026-08-01" }];
+    expect(groupAdjustmentsByDay(moved, "2026-07")).toEqual([]);
+    expect(groupAdjustmentsByDay(moved, "2026-08").map((d) => d.day)).toEqual([
+      "2026-08-01",
     ]);
   });
 

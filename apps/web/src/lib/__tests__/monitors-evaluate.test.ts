@@ -734,6 +734,21 @@ describe("variaciones: thresholdShift and adjustmentOnDate", () => {
       expect(adjustmentOnDate([], expr, null, ctx())).toEqual(zero);
     });
 
+    it.each([
+      ["not in the transaction's month", "2026-08-01", new Date(2026, 6, 31), 0],
+      ["from the first day of its month", "2026-08-01", new Date(2026, 7, 1), -999999],
+      ["until the end of its month", "2026-08-01", new Date(2026, 7, 31), -999999],
+      ["not after its month", "2026-08-01", new Date(2026, 8, 1), 0],
+      ["on an earlier month too", "2026-06-01", new Date(2026, 5, 1), -999999],
+      ["from its date when the month is its own", "2026-07-01", new Date(2026, 6, 29), 0],
+    ])("with its own month: %s", (_label, effectiveMonth, date, expected) => {
+      const moved = [txn(CHECKING_ID, "2026-07-30", -999999, { effectiveMonth })];
+      expect(adjustmentOnDate(moved, expr, null, ctx({ date }))).toEqual({
+        ok: true,
+        value: expected,
+      });
+    });
+
     it("lists only the ones in effect", () => {
       expect(
         adjustmentsInEffect(adjustments, new Date(2026, 6, 15)).map(

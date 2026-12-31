@@ -502,9 +502,11 @@ export const wealthChangesQuerySchema = z
   });
 
 /** POST /api/monitors/[id]/adjustments: the transaction to ignore,
- *  lowercased as Postgres returns ids. */
+ *  lowercased as Postgres returns ids, and optionally the month to apply it
+ *  to (any day of it) instead of its own. */
 export const createMonitorAdjustmentSchema = z.object({
   transactionId: rowId.transform((id) => id.toLowerCase()),
+  effectiveMonth: month.nullish(),
 });
 
 /** Largest page GET /api/monitors/[id]/adjustments/candidates returns. */

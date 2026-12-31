@@ -7,6 +7,7 @@
 // adjustmentOnDate) and undo.ts.
 
 import { matchesTransactionSearch } from "@/lib/transaction-search";
+import { getAdjustmentDay } from "./dates";
 import type { MonitorAdjustment } from "./types";
 import type { ValidationResult } from "./validate";
 
@@ -84,12 +85,14 @@ export type ApiMonitorAdjustment = MonitorAdjustmentRow & {
 
 type GroupableAdjustment = {
   transactionDate: string;
+  effectiveMonth?: string | null;
   deleted: boolean;
   monthToDateEffect: number | null;
 };
 
 export type AdjustmentDay<A extends GroupableAdjustment> = {
-  transactionDate: string;
+  /** The day its variaciones start applying (see getAdjustmentDay). */
+  day: string;
   /** That day's variaciones, in the order given. */
   entries: A[];
   /** What the day added to the month's shift; null if it has no data. */
@@ -99,7 +102,7 @@ export type AdjustmentDay<A extends GroupableAdjustment> = {
   runningTotal: number | null;
 };
 
-/** One month's (YYYY-MM) variaciones grouped per transaction day, oldest day
+/** One month's (YYYY-MM) variaciones grouped per starting day, oldest day
  *  first; totals come from the server's monthToDateEffect. A day with only
  *  deleted transactions carries the previous day's total. */
 export function groupAdjustmentsByDay<A extends GroupableAdjustment>(
@@ -108,15 +111,16 @@ export function groupAdjustmentsByDay<A extends GroupableAdjustment>(
 ): AdjustmentDay<A>[] {
   const byDay = new Map<string, A[]>();
   for (const adjustment of adjustments) {
-    if (!adjustment.transactionDate.startsWith(`${month}-`)) continue;
-    const entries = byDay.get(adjustment.transactionDate) ?? [];
+    const day = getAdjustmentDay(adjustment);
+    if (!day.startsWith(`${month}-`)) continue;
+    const entries = byDay.get(day) ?? [];
     entries.push(adjustment);
-    byDay.set(adjustment.transactionDate, entries);
+    byDay.set(day, entries);
   }
 
   let previous: number | null = 0;
-  return [...byDay.keys()].sort().map((transactionDate) => {
-    const entries = byDay.get(transactionDate)!;
+  return [...byDay.keys()].sort().map((day) => {
+    const entries = byDay.get(day)!;
     const live = entries.find((a) => !a.deleted);
     const runningTotal = live ? live.monthToDateEffect : previous;
     const dayTotal =
@@ -124,7 +128,7 @@ export function groupAdjustmentsByDay<A extends GroupableAdjustment>(
         ? null
         : Number((runningTotal - previous).toFixed(8)) || 0;
     previous = runningTotal;
-    return { transactionDate, entries, dayTotal, runningTotal };
+    return { day, entries, dayTotal, runningTotal };
   });
 }
 
@@ -134,7 +138,12 @@ export function groupAdjustmentsByDay<A extends GroupableAdjustment>(
  *  (groupAdjustmentsByDay: oldest day first, a day's entries in the order
  *  given), so turning the search on or off never reorders a month's rows. */
 export function searchAdjustmentsByMonth<
-  A extends { transactionDate: string; description: string; rawDescription: string },
+  A extends {
+    transactionDate: string;
+    effectiveMonth?: string | null;
+    description: string;
+    rawDescription: string;
+  },
 >(adjustments: readonly A[], tokens: readonly string[]): { month: string; entries: A[] }[] {
   const byMonth = new Map<string, A[]>();
   for (const adjustment of adjustments) {
@@ -147,7 +156,7 @@ export function searchAdjustmentsByMonth<
     ) {
       continue;
     }
-    const month = adjustment.transactionDate.slice(0, 7);
+    const month = getAdjustmentDay(adjustment).slice(0, 7);
     const entries = byMonth.get(month) ?? [];
     entries.push(adjustment);
     byMonth.set(month, entries);
@@ -160,12 +169,9 @@ export function searchAdjustmentsByMonth<
       // A stable sort: same-day entries keep the order given.
       entries: byMonth
         .get(month)!
-        .sort((a, b) =>
-          a.transactionDate < b.transactionDate
-            ? -1
-            : a.transactionDate > b.transactionDate
-              ? 1
-              : 0
-        ),
+        .sort((a, b) => {
+          const [dayA, dayB] = [getAdjustmentDay(a), getAdjustmentDay(b)];
+          return dayA < dayB ? -1 : dayA > dayB ? 1 : 0;
+        }),
     }));
 }
